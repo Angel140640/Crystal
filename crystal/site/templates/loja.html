@@ -1,0 +1,135 @@
+{% extends "_base.html" %}
+
+{% set active_page = 'loja' %}
+{% block title %}Loja | Crystal Bot{% endblock %}
+
+{% block extra_style %}
+        .store-container { max-width: 1200px; margin: 0 auto; padding: 100px 20px 80px; }
+        .store-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 22px;
+            margin-top: 40px;
+        }
+        .store-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 20px;
+            padding: 30px;
+            text-align: center;
+            transition: transform 0.25s ease, border-color 0.25s ease;
+        }
+        .store-card:hover { transform: translateY(-8px); border-color: var(--purple); }
+        .store-card h3 { font-size: 1.35rem; margin-bottom: 12px; }
+        .store-card .price { font-size: 1.15rem; color: var(--purple); font-weight: 700; margin-bottom: 16px; display: block; }
+        .store-card .stock { font-size: 0.88rem; color: var(--text-muted); margin-bottom: 22px; display: block; }
+        .buy-btn {
+            background: var(--gradient);
+            color: #fff;
+            padding: 12px 25px;
+            border-radius: 999px;
+            font-weight: 700;
+            display: inline-block;
+            width: 100%;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .buy-btn:hover { transform: scale(1.03); box-shadow: 0 10px 24px rgba(139,92,246,0.35); }
+
+        .section-title { text-align: center; margin-bottom: 40px; }
+        .section-title h2 { font-size: clamp(1.8rem, 4vw, 2.4rem); margin-bottom: 10px; font-weight: 900; }
+        .section-title p { color: var(--text-muted); }
+
+        .perks-card { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 20px; padding: 40px; margin-bottom: 40px; }
+        .perks-card h3 { color: var(--purple); margin-bottom: 20px; }
+        .perks-list { list-style: none; padding: 0; text-align: left; max-width: 600px; margin: 0 auto; }
+        .perks-list li { margin-bottom: 14px; display: flex; align-items: center; gap: 10px; color: var(--text); }
+        .perks-list i { color: var(--purple); }
+        .perks-note { margin-top: 20px; font-size: 0.85rem; color: var(--text-muted); }
+        .store-footnote { text-align: center; margin-top: 20px; color: var(--text-muted); font-size: 0.9rem; }
+{% endblock %}
+
+{% block content %}
+    <div class="store-container">
+        <div class="section-title">
+            <h2>Loja de <span class="gradient-text">Rubis!</span></h2>
+            <p>Compre Rubis de forma segura e prática por aqui na lojinha de Rubis da <strong>Crystal</strong>!</p>
+        </div>
+
+        <div class="store-grid">
+            <div class="store-card">
+                <h3>10k Rubis</h3>
+                <span class="price">R$ 1,99</span>
+                <span class="stock">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+            </div>
+            <div class="store-card">
+                <h3>30k Rubis</h3>
+                <span class="price">R$ 4,99</span>
+                <span class="stock">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+            </div>
+            <div class="store-card">
+                <h3>50k Rubis</h3>
+                <span class="price">R$ 7,99</span>
+                <span class="stock">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+            </div>
+            <div class="store-card">
+                <h3>75k Rubis</h3>
+                <span class="price">R$ 11,99</span>
+                <span class="stock">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+            </div>
+            <div class="store-card">
+                <h3>100k Rubis</h3>
+                <span class="price">R$ 14,99</span>
+                <span class="stock">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+            </div>
+        </div>
+
+        <div class="store-footnote">
+            <p>Lembrando que isto pode sofrer alterações com o tempo!</p>
+            <p>Além de ser uma forma segura de comprar seus Rubis, também ajuda a <strong>Crystal ★</strong> a ficar online!</p>
+            <p><strong>Caso tenha interesse em comprar abra ticket no servidor!</strong></p>
+        </div>
+
+        <div style="margin-top: 90px;" class="section-title">
+            <h2>Torne-se <span class="gradient-text">Premium</span></h2>
+            <p>Ajude a manter a Crystal funcionando e ganhe vantagens exclusivas!</p>
+        </div>
+
+        <div class="perks-card">
+            <h3>Vantagens:</h3>
+            <ul class="perks-list">
+                <li><i class="fi fi-rr-bolt"></i> Multiplicador em comandos como /daily e /trabalhar</li>
+                <li><i class="fi fi-rr-time-fast"></i> Sem cooldowns em geral</li>
+                <li><i class="fi fi-rr-calendar-star"></i> Novos comandos como /weekly (um daily semanal)</li>
+                <li><i class="fi fi-rr-medal"></i> Um Título especial aqui no servidor</li>
+                <li><i class="fi fi-rr-shield-check"></i> Um cargo especial aqui no servidor</li>
+                <li><i class="fi fi-rr-sparkles"></i> E muito mais vantagens!</li>
+            </ul>
+            <p class="perks-note">Por enquanto é isso! Mas futuramente pode haver novas mudanças</p>
+            <p style="margin-top: 20px; font-weight: 700;">Então não perca tempo! Já compre seu plano agora!</p>
+        </div>
+
+        <div class="section-title">
+            <h3>Tabela de Preços:</h3>
+        </div>
+
+        <div class="store-grid">
+            <div class="store-card">
+                <h3>Plano Semanal</h3>
+                <span class="price">R$ 9,99</span>
+                <span class="stock">7 Dias de Vantagens</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Comprar Agora</a>
+            </div>
+            <div class="store-card">
+                <h3>Plano Mensal</h3>
+                <span class="price">R$ 21,90</span>
+                <span class="stock">30 Dias de Vantagens</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Comprar Agora</a>
+            </div>
+        </div>
+    </div>
+{% endblock %}
