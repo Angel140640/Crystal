@@ -1,0 +1,16 @@
+[Unit]
+Description=Crystal - API (api.crystalbot.xyz)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/crystal/api
+ExecStart=/usr/bin/python3 app.py
+Restart=on-failure
+RestartSec=5
+Environment=PORT=3000
+EnvironmentFile=/opt/crystal/api/.env
+
+[Install]
+WantedBy=multi-user.target

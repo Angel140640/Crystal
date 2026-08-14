@@ -1,0 +1,16 @@
+[Unit]
+Description=Crystal - Site (site.crystalbot.xyz)
+After=network.target crystal-api.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/crystal/site
+ExecStart=/usr/bin/python3 app.py
+Restart=on-failure
+RestartSec=5
+Environment=PORT=8000
+EnvironmentFile=/opt/crystal/site/.env
+
+[Install]
+WantedBy=multi-user.target
