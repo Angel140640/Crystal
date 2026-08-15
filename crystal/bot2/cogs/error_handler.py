@@ -6,14 +6,35 @@ em qualquer cog do bot, e responde com uma mensagem padronizada com o
 código do erro (ver utils/erros.py), em vez de deixar o Discord mostrar
 um erro cru ou o bot simplesmente não responder nada.
 
-Erros de botões/selects/modais são tratados à parte, pela CrystalView
-em utils/base_view.py (cada View precisa herdar dela).
+Erros DENTRO do callback de um botão/select (uma exceção acontece
+enquanto o bot está processando o clique) são tratados à parte, pela
+CrystalView em utils/base_view.py (cada View precisa herdar dela).
+
+Já esse arquivo aqui cobre outro caso, de forma global — sem precisar
+que nenhuma View herde de nada: quando alguém clica num botão ou
+seleciona uma opção e o bot simplesmente NÃO responde nada (a view
+expirou e foi descartada da memória, o bot reiniciou e perdeu a view,
+etc). Nesse caso o Discord mostra pro usuário aquele erro genérico de
+"a interação falhou" / "o aplicativo não respondeu" — a gente intercepta
+isso e manda a nossa própria mensagem no lugar.
 """
+import asyncio
+
 import discord
 from discord.ext import commands
 from discord import app_commands
 
 from utils.erros import registrar, mensagem_usuario
+
+# Quanto tempo esperar, depois de um clique em botão/select, antes de
+# assumir que ninguém vai responder. Discord dá só 3s de prazo real;
+# 2.5s deixa folga suficiente pra uma view normal responder primeiro,
+# sem correr risco de a gente responder em cima de uma resposta válida.
+ESPERA_FALLBACK_COMPONENTE = 2.5
+
+MENSAGEM_INTERACAO_SUMIDA = (
+    "⏰ **Essa interação expirou!** Execute o comando novamente."
+)
 
 
 class ErrorHandler(commands.Cog):
@@ -72,6 +93,28 @@ class ErrorHandler(commands.Cog):
             },
         )
         await self._responder(interaction, codigo, incidente)
+
+    @commands.Cog.listener()
+    async def on_interaction(self, interaction: discord.Interaction):
+        """
+        Dispara pra QUALQUER interação, mesmo as que nenhuma view vai
+        pegar. Só nos importa clique em botão ou seleção de menu
+        (discord.InteractionType.component cobre os dois).
+        """
+        if interaction.type is not discord.InteractionType.component:
+            return
+
+        await asyncio.sleep(ESPERA_FALLBACK_COMPONENTE)
+
+        # Se algum código (View, callback, etc) já respondeu dentro do
+        # prazo, não faz nada — isso aqui é só o plano B.
+        if interaction.response.is_done():
+            return
+
+        try:
+            await interaction.response.send_message(MENSAGEM_INTERACAO_SUMIDA, ephemeral=True)
+        except discord.HTTPException:
+            pass  # a interação pode já ter expirado de verdade nesse ponto
 
 
 async def setup(bot):
