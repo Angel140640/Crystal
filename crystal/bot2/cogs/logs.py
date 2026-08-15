@@ -13,9 +13,9 @@ class LogsCog(commands.Cog):
         # =========================================================================
         # CONFIGURAÇÃO DE CANAIS DE LOG DOS SERVIDORES E DASHBOARD
         # =========================================================================
-        self.CHANNEL_GUILD_JOIN = 1533563234639155210  # Log quando o bot entra
+        self.CHANNEL_GUILD_JOIN = 1533976490272624812  # Log quando o bot entra
         self.CHANNEL_GUILD_REMOVE = (
-            1533563280851734640  # Log quando o bot sai/é removido
+            1533976624004075574  # Log quando o bot sai/é removido
         )
         self.CHANNEL_DASHBOARD = (
             1533563330483191898  # Log de eventos/alterações na Dashboard
@@ -27,23 +27,23 @@ class LogsCog(commands.Cog):
         # =========================================================================
         self.COMMAND_CATEGORY_CHANNELS = {
             # --- Imagem 1 ---
-            "Moderação": 1533563755231707266,
-            "Administração": 1533563807874551848,
-            "Utilidade": 1533563855404269648,
-            "Diversão": 1533563907753639957,
-            "Economia": 1533563958093676706,
+            "Moderação": 1533976742140706856,
+            "Administração": 1533976791851466922,
+            "Utilidade": 1534215929431458032,
+            "Diversão": 1534216089196826624,
+            "Economia": 1534217405189066922,
             # --- Imagem 2 ---
-            "Música": 1533563993057398898,
-            "Premium": 1533564029698703361,
-            "Configuração": 1533564082123313192,
-            "Tickets": 1533564123026296882,
+            "Música": 1534217563989475519,
+            "Premium": 1534217620046479462,
+            "Configuração": 1534217729840517190,
+            "Tickets": 1534217801693265952,
             # --- Imagem 3 ---
-            "Registro": 1533564189052895312,
-            "Níveis": 1533564242563698688,
-            "IA Moderação": 1533564296460763288,
-            "Parcerias": 1533564337061630044,
+            "Registro": 1534217864041730119,
+            "Níveis": 1534217938612260925,
+            "IA Moderação": 1534218022535954452,
+            "Parcerias": 1534218081604206613,
             # --- Categoria Padrão (Fallback) ---
-            "Geral": 1533564390731677696,
+            "Geral": 1534218118304632965,
         }
 
 # =========================================================================
