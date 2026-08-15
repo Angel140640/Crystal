@@ -109,7 +109,7 @@ class NumberButton(discord.ui.Button):
         )
 
         self.style = discord.ButtonStyle.success
-        self.label = f"✓ {self.number}"
+        self.label = f"✓"
         self.disabled = True
 
         card_doc = await cards_col.find_one({"channel_id": view.channel_id, "player_id": view.player_id})
@@ -162,10 +162,7 @@ class BingoCardView(CrystalView):
         if self.message is None:
             return
         try:
-            await self.message.edit(
-                content="⏰ **Essa cartela expirou!** Execute `/bingo entrar` novamente se a partida ainda estiver rolando.",
-                view=self,
-            )
+            await self.message.edit(view=self)
         except discord.HTTPException:
             pass
 
