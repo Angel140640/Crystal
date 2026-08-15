@@ -152,10 +152,7 @@ class AjudaView(CrystalView):
         for item in self.children:
             item.disabled = True  # type: ignore
         try:
-            await self.message.edit(
-                content="⏰ **Esse painel de ajuda expirou!** Execute o comando novamente.",
-                view=self,
-            )
+            await self.message.edit(view=self)
         except Exception:
             pass
 
