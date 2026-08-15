@@ -203,7 +203,7 @@ class Utilidades(commands.Cog):
         embed = discord.Embed(title="🤖 Informações da Crystal", color=discord.Color.from_str("#a78bfa"))
         embed.set_thumbnail(url=self.bot.user.display_avatar.url)
 
-        embed.add_field(name="👾 Cluster", value="`crystal`")
+        embed.add_field(name="👾 Cluster", value="`arcane`")
         embed.add_field(name="🏠 Servidores", value=f"`{guilds}`", inline=True)
         embed.add_field(name="👥 Usuários", value=f"`{total_users}`", inline=True)
         embed.add_field(name="📡 Latência", value=f"`{round(self.bot.latency * 1000)}ms`", inline=True)
@@ -238,7 +238,7 @@ class Utilidades(commands.Cog):
                 f"📡 API: `{round(self.bot.latency * 1000)}ms`\n"
                 f"💬 Mensagem: `{round((end - start) * 1000)}ms`\n"
                 f"💎 Shard: `{shard_id}/{total_shards}`\n"
-                f"☁️ Cluster: `#crystal`"
+                f"☁️ Cluster: `#arcane`"
             )
         )
 
