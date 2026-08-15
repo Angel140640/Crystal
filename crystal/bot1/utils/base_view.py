@@ -3,10 +3,11 @@ View base reutilizável.
 
 Qualquer View do bot que herdar disso ganha de graça:
 1. Quando o tempo dela acaba (timeout), os botões/menus da mensagem
-   original são desativados e a mensagem é editada avisando que a
-   interação expirou — em vez de deixar os componentes "mortos" na tela
-   (que é o que faz o Discord mostrar aquele erro genérico de interação
-   quando alguém clica depois).
+   original são desativados silenciosamente (sem editar o conteúdo nem
+   mandar mensagem nenhuma — só fica com aparência de "desligado"). O
+   aviso de "essa interação expirou" só aparece depois, ephemeral, se
+   alguém realmente clicar num botão morto (isso é feito globalmente
+   em cogs/error_handler.py, não aqui).
 2. Se o callback de um botão/select/modal quebrar, mostra a mesma
    mensagem de erro padronizada (com código) que os comandos normais
    mostram, em vez de nada acontecer ou o Discord mostrar erro cru.
@@ -44,10 +45,10 @@ class CrystalView(discord.ui.View):
             return
 
         try:
-            await self.message.edit(
-                content="⏰ **Essa interação expirou!** Execute o comando novamente.",
-                view=self,
-            )
+            # Só desativa os componentes — sem editar content/embed, sem
+            # avisar nada. O aviso de expiração só aparece se alguém de
+            # fato clicar depois (ephemeral, tratado no error_handler.py).
+            await self.message.edit(view=self)
         except discord.HTTPException:
             pass  # mensagem já apagada, sem permissão pra editar, etc.
 
