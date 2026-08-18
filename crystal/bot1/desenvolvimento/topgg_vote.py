@@ -1,3 +1,4 @@
+import os
 import time
 import asyncio
 import discord
@@ -12,6 +13,7 @@ from utils.db import db, users
 VOTE_COOLDOWN_SECONDS = 12 * 60 * 60
 VOTE_VIP_DAYS_SECONDS = 3 * 24 * 60 * 60
 VOTE_REWARD_RUBIS = 50_000
+TOPGG_AUTH = os.getenv("TOPGG_AUTH")
 
 
 class VotarView(discord.ui.LayoutView):
@@ -70,6 +72,8 @@ class TopGGRewards(commands.Cog):
         self._webhook_task: asyncio.Task | None = None
 
     async def cog_load(self):
+        if not TOPGG_AUTH:
+            print("⚠️ TOPGG_AUTH não definido no .env — webhook do Top.gg vai recusar tudo por segurança.")
         self._webhook_task = asyncio.create_task(self.start_webhook())
 
     async def cog_unload(self):
@@ -94,6 +98,10 @@ class TopGGRewards(commands.Cog):
             print(f"❌ Erro ao iniciar webhook do Top.gg: {e}")
 
     async def handle_vote(self, request: web.Request):
+        auth_header = request.headers.get("Authorization")
+        if not TOPGG_AUTH or auth_header != TOPGG_AUTH:
+            return web.Response(status=401, text="Não autorizado.")
+
         try:
             data = await request.json()
         except Exception:
