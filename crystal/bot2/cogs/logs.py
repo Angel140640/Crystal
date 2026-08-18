@@ -7,7 +7,7 @@ class LogsCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.PORTA_HTTP = 2052
+        self.PORTA_HTTP = 8050
         self.site = None
 
         # =========================================================================
