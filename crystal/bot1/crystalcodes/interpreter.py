@@ -1,0 +1,370 @@
+"""
+Crystal Codes — Interpreter
+Percorre a AST (montada pelo parser) e executa de fato, chamando as
+funções nativas de builtins.py e manipulando objetos discord.py de
+verdade. Um `Interpreter` é criado por execução de evento/comando —
+curto prazo, sem estado entre chamadas (quem guarda estado entre
+execuções é o `Environment` global, ver crystal_codes_engine.py).
+"""
+from __future__ import annotations
+
+import time
+
+from . import ast_nodes as ast
+from .runtime import CrystalCodesRuntimeError, cc_str
+from .builtins import BUILTINS
+
+# ── limites de segurança (evita que um script trave o bot) ──────────────────
+MAX_CHAMADAS_POR_EXECUCAO = 200      # funções nativas chamadas num único evento/comando
+MAX_SEGUNDOS_POR_EXECUCAO = 8        # tempo de parede por execução
+MAX_ITERACOES_LOOP = 500             # por laço (repetir/para cada/enquanto)
+
+
+class ReturnSignal(Exception):
+    def __init__(self, value):
+        self.value = value
+
+
+class Environment:
+    __slots__ = ("vars", "parent")
+
+    def __init__(self, parent: "Environment | None" = None):
+        self.vars: dict = {}
+        self.parent = parent
+
+    def define(self, name: str, value):
+        self.vars[name] = value
+
+    def get(self, name: str):
+        env = self
+        while env is not None:
+            if name in env.vars:
+                return env.vars[name]
+            env = env.parent
+        raise KeyError(name)
+
+    def set_existing(self, name: str, value):
+        env = self
+        while env is not None:
+            if name in env.vars:
+                env.vars[name] = value
+                return
+            env = env.parent
+        # não existia em nenhum escopo visível: cria como variável local aqui mesmo
+        self.vars[name] = value
+
+
+def truthy(value) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value != ""
+    if isinstance(value, list):
+        return len(value) > 0
+    return True
+
+
+def _get_field(value, campo: str, line: int):
+    if isinstance(value, list) and campo == "tamanho":
+        return float(len(value))
+    if isinstance(value, dict):
+        if campo in value:
+            return value[campo]
+        raise CrystalCodesRuntimeError(f"objeto não tem o campo '{campo}'", line)
+    getter = getattr(value, "get", None)
+    if callable(getter) and not isinstance(value, dict):
+        try:
+            return getter(campo)
+        except CrystalCodesRuntimeError as e:
+            e.line = e.line or line
+            raise
+    raise CrystalCodesRuntimeError(
+        f"não é possível acessar '.{campo}' em um valor do tipo {type(value).__name__}", line,
+    )
+
+
+class Interpreter:
+    """
+    Uma instância por execução (um evento disparado ou um comando usado).
+    `global_env` é compartilhado entre execuções do mesmo servidor — é onde
+    moram as `var global` (ver crystal_codes_engine.py, que persiste os
+    nomes marcados como sujos no Mongo depois da execução).
+    """
+
+    def __init__(self, *, bot, guild, global_env: Environment, lapidacoes: dict,
+                 xp_users, economy, mod_config, faceta_nome: str = ""):
+        self.bot = bot
+        self.guild = guild
+        self.global_env = global_env
+        self.lapidacoes = lapidacoes  # nome -> ast.LapidarDecl
+        self.xp_users = xp_users
+        self.economy = economy
+        self.mod_config = mod_config
+        self.faceta_nome = faceta_nome
+
+        self.dirty_globals: set[str] = set()
+        self._pending_logs: list[str] = []
+        self._budget_calls = 0
+        self._budget_started = time.monotonic()
+        self._interaction = None  # setado pelo engine quando é execução de `comando`
+
+    # ── infraestrutura de segurança / logs ──────────────────────────────────
+
+    async def checar_orcamento(self, line: int):
+        self._budget_calls += 1
+        if self._budget_calls > MAX_CHAMADAS_POR_EXECUCAO:
+            raise CrystalCodesRuntimeError(
+                "limite de operações por execução atingido — script interrompido por segurança", line,
+            )
+        if time.monotonic() - self._budget_started > MAX_SEGUNDOS_POR_EXECUCAO:
+            raise CrystalCodesRuntimeError(
+                "tempo máximo de execução atingido — script interrompido por segurança", line,
+            )
+
+    def avisar_nao_implementado(self, nome_funcao: str, line: int):
+        self._pending_logs.append(
+            f"⚠️ `{nome_funcao}()` ainda não é suportada nesta versão do motor (linha {line})."
+        )
+
+    async def registrar_log(self, texto: str):
+        self._pending_logs.append(cc_str(texto))
+
+    async def responder_comando(self, texto: str):
+        if self._interaction is None:
+            self._pending_logs.append(f"(responder chamado fora de um comando: {texto})")
+            return
+        if self._interaction.response.is_done():
+            await self._interaction.followup.send(texto)
+        else:
+            await self._interaction.response.send_message(texto)
+
+    # ── chamadas de função ──────────────────────────────────────────────────
+
+    async def _eval_args(self, args_nodes: list, kwargs_nodes: dict, env: Environment):
+        args = [await self.eval_expr(a, env) for a in args_nodes]
+        kwargs = {k: await self.eval_expr(v, env) for k, v in kwargs_nodes.items()}
+        return args, kwargs
+
+    async def call_lapidar(self, nome: str, args: list, line: int):
+        if nome not in self.lapidacoes:
+            raise CrystalCodesRuntimeError(f"função desconhecida: '{nome}'", line)
+        decl: ast.LapidarDecl = self.lapidacoes[nome]
+        local_env = Environment(parent=self.global_env)
+        for i, pname in enumerate(decl.parametros):
+            local_env.define(pname, args[i] if i < len(args) else None)
+        try:
+            await self.exec_block(decl.corpo, local_env)
+        except ReturnSignal as r:
+            return r.value
+        return None
+
+    async def eval_call(self, nome: str, args_nodes: list, kwargs_nodes: dict, env: Environment, line: int):
+        args, kwargs = await self._eval_args(args_nodes, kwargs_nodes, env)
+        if nome in BUILTINS:
+            try:
+                return await BUILTINS[nome](self, env, args, kwargs, line)
+            except CrystalCodesRuntimeError:
+                raise
+            except Exception as e:  # qualquer erro do discord.py etc vira erro "amigável"
+                raise CrystalCodesRuntimeError(f"erro ao executar {nome}(): {e}", line)
+        if nome in self.lapidacoes:
+            return await self.call_lapidar(nome, args, line)
+        raise CrystalCodesRuntimeError(f"função desconhecida: '{nome}'", line)
+
+    # ── expressões ────────────────────────────────────────────────────────
+
+    async def eval_expr(self, node, env: Environment):
+        if isinstance(node, ast.Literal):
+            return node.valor
+
+        if isinstance(node, ast.ListLiteral):
+            return [await self.eval_expr(i, env) for i in node.itens]
+
+        if isinstance(node, ast.TemplateString):
+            partes = []
+            for kind, val in node.partes:
+                if kind == "lit":
+                    partes.append(val)
+                else:
+                    partes.append(cc_str(await self.eval_expr(val, env)))
+            return "".join(partes)
+
+        if isinstance(node, ast.Identifier):
+            try:
+                return env.get(node.nome)
+            except KeyError:
+                raise CrystalCodesRuntimeError(f"variável '{node.nome}' não definida", node.line)
+
+        if isinstance(node, ast.MemberAccess):
+            alvo = await self.eval_expr(node.alvo, env)
+            return _get_field(alvo, node.campo, node.line)
+
+        if isinstance(node, ast.Call):
+            return await self.eval_call(node.nome, node.args, node.kwargs, env, node.line)
+
+        if isinstance(node, ast.UnaryOp):
+            if node.op == "nao":
+                return not truthy(await self.eval_expr(node.expr, env))
+            if node.op == "-":
+                v = await self.eval_expr(node.expr, env)
+                if not isinstance(v, (int, float)):
+                    raise CrystalCodesRuntimeError("'-' só funciona com números", node.line)
+                return -v
+
+        if isinstance(node, ast.BinOp):
+            return await self._eval_binop(node, env)
+
+        raise CrystalCodesRuntimeError(f"nó de expressão não suportado: {type(node).__name__}", 0)
+
+    async def _eval_binop(self, node: ast.BinOp, env: Environment):
+        if node.op == "e":
+            esq = await self.eval_expr(node.esq, env)
+            if not truthy(esq):
+                return False
+            return truthy(await self.eval_expr(node.dire, env))
+        if node.op == "ou":
+            esq = await self.eval_expr(node.esq, env)
+            if truthy(esq):
+                return True
+            return truthy(await self.eval_expr(node.dire, env))
+
+        esq = await self.eval_expr(node.esq, env)
+        dire = await self.eval_expr(node.dire, env)
+
+        try:
+            if node.op == "+":
+                if isinstance(esq, str) or isinstance(dire, str):
+                    return cc_str(esq) + cc_str(dire)
+                if isinstance(esq, list) and isinstance(dire, list):
+                    return esq + dire
+                return esq + dire
+            if node.op == "-":
+                return esq - dire
+            if node.op == "*":
+                return esq * dire
+            if node.op == "/":
+                if dire == 0:
+                    raise CrystalCodesRuntimeError("divisão por zero", node.line)
+                return esq / dire
+            if node.op == "%":
+                if dire == 0:
+                    raise CrystalCodesRuntimeError("divisão por zero", node.line)
+                return esq % dire
+            if node.op == "==":
+                return esq == dire
+            if node.op == "!=":
+                return esq != dire
+            if node.op == ">":
+                return esq > dire
+            if node.op == "<":
+                return esq < dire
+            if node.op == ">=":
+                return esq >= dire
+            if node.op == "<=":
+                return esq <= dire
+        except CrystalCodesRuntimeError:
+            raise
+        except TypeError:
+            raise CrystalCodesRuntimeError(
+                f"não é possível usar '{node.op}' entre esses tipos de valor", node.line,
+            )
+
+        raise CrystalCodesRuntimeError(f"operador desconhecido: {node.op}", node.line)
+
+    # ── statements ────────────────────────────────────────────────────────
+
+    async def exec_block(self, stmts: list, env: Environment):
+        for stmt in stmts:
+            await self.exec_stmt(stmt, env)
+
+    async def exec_stmt(self, node, env: Environment):
+        if isinstance(node, ast.VarDecl):
+            env.define(node.nome, await self.eval_expr(node.expr, env))
+            return
+
+        if isinstance(node, ast.Assign):
+            value = await self.eval_expr(node.expr, env)
+            env.set_existing(node.nome, value)
+            if node.nome in self.global_env.vars:
+                self.dirty_globals.add(node.nome)
+            return
+
+        if isinstance(node, ast.IfStmt):
+            for cond, corpo in node.ramos:
+                if cond is None or truthy(await self.eval_expr(cond, env)):
+                    await self.exec_block(corpo, Environment(parent=env))
+                    return
+            return
+
+        if isinstance(node, ast.RepeatStmt):
+            n = await self.eval_expr(node.quantidade, env)
+            n = int(min(max(n, 0), MAX_ITERACOES_LOOP))
+            for _ in range(n):
+                await self.checar_orcamento(node.line)
+                await self.exec_block(node.corpo, Environment(parent=env))
+            return
+
+        if isinstance(node, ast.ForEachStmt):
+            iteravel = await self.eval_expr(node.iteravel, env)
+            if not isinstance(iteravel, list):
+                raise CrystalCodesRuntimeError("'para cada ... em ...' precisa de uma lista", node.line)
+            for item in iteravel[:MAX_ITERACOES_LOOP]:
+                await self.checar_orcamento(node.line)
+                child = Environment(parent=env)
+                child.define(node.var_nome, item)
+                await self.exec_block(node.corpo, child)
+            return
+
+        if isinstance(node, ast.WhileStmt):
+            count = 0
+            while truthy(await self.eval_expr(node.condicao, env)):
+                count += 1
+                if count > MAX_ITERACOES_LOOP:
+                    raise CrystalCodesRuntimeError(
+                        "'enquanto' excedeu o limite de iterações (possível loop infinito)", node.line,
+                    )
+                await self.checar_orcamento(node.line)
+                await self.exec_block(node.corpo, Environment(parent=env))
+            return
+
+        if isinstance(node, ast.ReturnStmt):
+            value = await self.eval_expr(node.expr, env) if node.expr is not None else None
+            raise ReturnSignal(value)
+
+        if isinstance(node, ast.LapidarCall):
+            args, _kwargs = await self._eval_args(node.args, node.kwargs, env)
+            await self.call_lapidar(node.nome, args, node.line)
+            return
+
+        if isinstance(node, ast.ExprStmt):
+            await self.eval_expr(node.expr, env)
+            return
+
+        raise CrystalCodesRuntimeError(f"statement não suportado: {type(node).__name__}", 0)
+
+    # ── pontos de entrada ────────────────────────────────────────────────
+
+    async def run_quando(self, decl: ast.QuandoDecl, valores: list):
+        env = Environment(parent=self.global_env)
+        for i, pname in enumerate(decl.parametros):
+            env.define(pname, valores[i] if i < len(valores) else None)
+        try:
+            await self.exec_block(decl.corpo, env)
+        except ReturnSignal:
+            pass
+
+    async def run_comando(self, decl: ast.ComandoDecl, ctx_obj, valores_parametros: list, interaction):
+        self._interaction = interaction
+        env = Environment(parent=self.global_env)
+        nomes = decl.executar_params or ["ctx"]
+        env.define(nomes[0], ctx_obj)
+        for i, pname in enumerate(nomes[1:]):
+            env.define(pname, valores_parametros[i] if i < len(valores_parametros) else None)
+        try:
+            await self.exec_block(decl.corpo, env)
+        except ReturnSignal:
+            pass
