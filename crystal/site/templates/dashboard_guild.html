@@ -1,0 +1,3467 @@
+{% extends "_base.html" %}
+
+{% set active_page = 'dashboard' %}
+{% block title %}{{ guild.name }} | Dashboard Crystal{% endblock %}
+
+{% block extra_style %}
+.guild-icon-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--gradient);
+    color: #fff;
+    font-size: 1.3rem;
+    font-weight: 900;
+}
+
+.dash-guild-header {
+    padding: 32px 8% 0;
+}
+
+.back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 0.9rem;
+    font-weight: 500;
+    margin-bottom: 24px;
+    transition: color 0.2s;
+}
+
+.back-link:hover { color: var(--purple); }
+
+.guild-hero {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding-bottom: 32px;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.guild-hero-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: 2px solid rgba(139,92,246,0.3);
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.guild-hero-name {
+    font-size: 1.6rem;
+    font-weight: 900;
+    color: var(--text);
+}
+
+.guild-hero-meta {
+    font-size: 0.88rem;
+    color: var(--text-muted);
+    margin-top: 4px;
+}
+
+.dash-layout {
+    display: flex;
+    gap: 0;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 0 80px;
+    min-height: calc(100vh - 240px);
+}
+
+/* ─── Sidebar ─── */
+.dash-sidebar {
+    width: 220px;
+    flex-shrink: 0;
+    padding: 32px 20px;
+    border-right: 1px solid var(--card-border);
+    position: sticky;
+    top: 70px;
+    height: fit-content;
+}
+
+.dash-sidenav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.dash-sidenav-item {
+    display: block;
+    padding: 11px 14px;
+    border-radius: 10px;
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 0.9rem;
+    font-weight: 500;
+    transition: background 0.2s, color 0.2s;
+}
+
+.dash-sidenav-item:hover {
+    background: rgba(139,92,246,0.08);
+    color: var(--purple);
+}
+
+.dash-sidenav-item.active {
+    background: rgba(139,92,246,0.14);
+    color: var(--purple);
+    font-weight: 700;
+}
+
+/* ─── Menu hambúrguer (substitui a sidebar fixa) ─── */
+.dash-menu-bar {
+    padding: 18px 8% 0;
+    display: flex;
+    justify-content: flex-start;
+    position: relative;
+}
+
+.dash-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    color: var(--text);
+    padding: 11px 18px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 0.92rem;
+    cursor: pointer;
+}
+
+.dash-menu-btn:hover { border-color: var(--purple); color: var(--purple); }
+.dash-menu-btn .dash-menu-current { color: var(--purple); }
+.dash-menu-btn i { font-size: 1.05rem; }
+
+.dash-menu-panel {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 8%;
+    z-index: 50;
+    width: min(360px, 90vw);
+    max-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    background: var(--bg-alt);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+    transition: max-height 0.28s ease, opacity 0.2s ease;
+}
+
+.dash-menu-panel.open {
+    max-height: 80vh;
+    overflow-y: auto;
+    opacity: 1;
+    padding: 10px;
+}
+
+.dash-menu-panel .dash-sidenav {
+    gap: 3px;
+}
+
+.dash-menu-panel .dash-sidenav-item {
+    font-size: 0.9rem;
+}
+
+.dash-menu-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.35);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+    z-index: 40;
+}
+
+.dash-menu-overlay.open { opacity: 1; pointer-events: auto; }
+
+/* ─── Content ─── */
+.dash-content {
+    flex: 1;
+    padding: 16px 40px 32px;
+    min-width: 0;
+    width: 100%;
+}
+
+.dash-section {
+    display: none;
+}
+
+.dash-section.active {
+    display: block;
+}
+
+/* ─── Cards ─── */
+.dash-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 32px;
+    margin-bottom: 24px;
+}
+
+.dash-card-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.dash-card-icon {
+    font-size: 1.8rem;
+    line-height: 1;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.dash-card-title {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--text);
+    margin-bottom: 6px;
+}
+
+.dash-card-desc {
+    font-size: 0.88rem;
+    color: var(--text-muted);
+    line-height: 1.6;
+}
+
+/* ─── Form elements ─── */
+.form-group {
+    margin-bottom: 22px;
+}
+
+.form-label {
+    display: block;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--purple);
+    margin-bottom: 8px;
+    letter-spacing: 0.4px;
+}
+
+.toggle-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+}
+
+.form-input,
+.form-select,
+.form-textarea {
+    width: 100%;
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 10px;
+    padding: 11px 14px;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.92rem;
+    outline: none;
+    transition: border-color 0.2s, background 0.2s;
+    box-sizing: border-box;
+}
+
+.form-input:focus,
+.form-select:focus,
+.form-textarea:focus {
+    border-color: var(--purple);
+    background: rgba(139,92,246,0.08);
+}
+
+.form-select option {
+    background: var(--bg-alt);
+    color: var(--text);
+}
+
+.form-textarea {
+    resize: vertical;
+    min-height: 80px;
+    line-height: 1.6;
+}
+
+.form-hint {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin-top: 6px;
+    display: block;
+    line-height: 1.5;
+}
+
+.form-hint code {
+    background: rgba(139,92,246,0.1);
+    border: 1px solid rgba(139,92,246,0.2);
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: var(--purple);
+    font-size: 0.8rem;
+}
+
+.form-divider {
+    border: none;
+    border-top: 1px solid var(--card-border);
+    margin: 24px 0;
+}
+
+/* ─── Placeholder chips ─── */
+.placeholder-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.ph-label {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+
+.chip {
+    background: rgba(79,140,255,0.08);
+    border: 1px solid rgba(79,140,255,0.2);
+    border-radius: 6px;
+    padding: 3px 8px;
+    cursor: pointer;
+    transition: background 0.2s;
+    font-family: inherit;
+}
+
+.chip:hover {
+    background: rgba(79,140,255,0.15);
+}
+
+.chip code {
+    color: #4F8CFF;
+    font-size: 0.78rem;
+    font-family: 'Courier New', monospace;
+}
+
+/* ─── Toggle switch ─── */
+.toggle {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex-shrink: 0;
+}
+
+.toggle input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.toggle-slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: var(--input-border);
+    border-radius: 24px;
+    transition: 0.3s;
+    border: 1px solid var(--card-border);
+}
+
+.toggle-slider:before {
+    content: '';
+    position: absolute;
+    height: 16px;
+    width: 16px;
+    left: 3px;
+    bottom: 3px;
+    background: var(--text-muted);
+    border-radius: 50%;
+    transition: 0.3s;
+}
+
+.toggle input:checked + .toggle-slider {
+    background: rgba(124,58,237,0.4);
+    border-color: rgba(124,58,237,0.6);
+}
+
+.toggle input:checked + .toggle-slider:before {
+    background: #8B5CF6;
+    transform: translateX(20px);
+}
+
+/* ─── Role checklist ─── */
+.role-checklist {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 6px;
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 10px;
+}
+
+.role-check-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+}
+
+.role-check-item:hover {
+    background: rgba(139,92,246,0.08);
+}
+
+.role-check-item input {
+    accent-color: var(--purple);
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.role-dot {
+    display: none;
+}
+
+/* ─── Save button ─── */
+.btn-save {
+    padding: 11px 28px;
+    border: none;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #7c3aed, #2563eb);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.2s;
+    box-shadow: 0 4px 20px rgba(124,58,237,0.3);
+}
+
+.btn-save:hover {
+    opacity: 0.88;
+    transform: translateY(-1px);
+}
+
+/* ─── Toast ─── */
+.toast {
+    position: fixed;
+    bottom: 32px;
+    left: 50%;
+    transform: translateX(-50%) translateY(100px);
+    background: #1a1a2e;
+    border: 1px solid var(--input-border);
+    border-radius: 12px;
+    padding: 14px 24px;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--text);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    z-index: 9999;
+    transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1), opacity 0.3s;
+    opacity: 0;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.toast.toast-ok { border-color: rgba(52,211,153,0.3); color: #6ee7b7; }
+.toast.toast-err { border-color: rgba(248,113,113,0.3); color: #fca5a5; }
+.toast.toast-show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+/* ─── Responsive dashboard ─── */
+@media (max-width: 900px) {
+    .dash-layout {
+        flex-direction: column;
+    }
+
+    .dash-menu-bar {
+        padding: 16px 20px 0;
+    }
+
+    .dash-menu-panel {
+        left: 20px;
+    }
+
+    .dash-content {
+        padding: 16px 24px 24px;
+    }
+
+    .dash-card {
+        padding: 22px;
+    }
+
+    .guild-hero-name { font-size: 1.3rem; }
+}
+
+@media (max-width: 600px) {
+    .nav-username { display: none; }
+
+    .dash-guild-header {
+        padding: 20px 5%;
+    }
+
+    .guild-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* ══════════════════════════════════════════
+   EMBED BUILDER — DASHBOARD
+══════════════════════════════════════════ */
+
+/* Mode selector */
+.msg-mode-group {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+}
+
+.msg-mode-btn {
+    padding: 7px 18px;
+    border-radius: 8px;
+    border: 1.5px solid var(--input-border);
+    background: var(--input-bg);
+    color: var(--text-muted);
+    font-size: 0.83rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.18s;
+    font-family: inherit;
+}
+
+.msg-mode-btn:hover {
+    border-color: rgba(88,101,242,0.5);
+    color: var(--text);
+}
+
+.msg-mode-btn.active {
+    background: rgba(88,101,242,0.18);
+    border-color: var(--purple);
+    color: var(--purple);
+}
+
+/* Embed builder grid */
+.embed-builder-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 20px;
+}
+
+@media (max-width: 640px) {
+    .embed-builder-grid { grid-template-columns: 1fr; }
+    .embed-builder-grid .form-group[style*="grid-column"] { grid-column: 1 !important; }
+}
+
+/* Color picker row */
+.color-pick-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.color-pick-input {
+    width: 44px;
+    height: 38px;
+    border: 1.5px solid var(--input-border);
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    padding: 2px;
+}
+
+.color-pick-label {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    font-family: monospace;
+}
+
+/* Discord embed preview */
+.discord-embed-preview {
+    display: flex;
+    background: #2b2d31;
+    border-radius: 4px;
+    overflow: hidden;
+    min-height: 60px;
+    max-width: 440px;
+    border: 1px solid var(--card-border);
+    margin-top: 6px;
+}
+
+.dep-bar {
+    width: 4px;
+    flex-shrink: 0;
+    background: var(--gradient);
+    border-radius: 4px 0 0 4px;
+}
+
+.dep-body {
+    padding: 10px 14px;
+    flex: 1;
+    min-width: 0;
+}
+
+.dep-title {
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--text);
+    margin-bottom: 4px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.dep-title:empty { display: none; }
+
+.dep-desc {
+    font-size: 0.82rem;
+    color: #dbdee1;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.4;
+}
+
+.dep-desc:empty { display: none; }
+
+.dep-footer {
+    font-size: 0.72rem;
+    color: #87898c;
+    margin-top: 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.dep-footer:empty { display: none; }
+
+.dep-image {
+    display: block;
+    max-width: 100%;
+    border-radius: 4px;
+    margin-top: 8px;
+}
+
+.dep-body { position: relative; padding-right: 90px; }
+
+.dep-thumb-wrap {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+}
+
+.dep-thumb {
+    width: 64px;
+    height: 64px;
+    border-radius: 6px;
+    object-fit: cover;
+}
+
+.dep-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.dep-field { grid-column: 1 / -1; }
+.dep-field-inline { grid-column: span 1; }
+
+.dep-field-name {
+    font-weight: 700;
+    font-size: 0.8rem;
+    color: var(--text);
+    margin-bottom: 2px;
+}
+
+.dep-field-value {
+    font-size: 0.8rem;
+    color: #dbdee1;
+    line-height: 1.4;
+}
+
+.dep-code-block {
+    display: block;
+    background: rgba(0,0,0,0.3);
+    padding: 6px 8px;
+    border-radius: 4px;
+    font-family: monospace;
+    white-space: pre-wrap;
+    margin: 4px 0;
+}
+
+.var-menu-select {
+    display: block;
+    margin-top: 6px;
+    max-width: 260px;
+    background: var(--input-bg);
+    color: var(--text-muted);
+    border: 1px solid var(--card-border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+/* Color group alignment */
+.eb-color-group {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   EMBED FIELDS + SELECT OPTIONS — DASHBOARD
+══════════════════════════════════════════════════════════════════ */
+
+.field-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 6px;
+}
+
+.field-item-content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.field-item-name {
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.field-item-value {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 320px;
+}
+
+.field-item-inline {
+    font-size: 0.7rem;
+    color: var(--purple);
+    font-weight: 600;
+    background: rgba(88,101,242,0.13);
+    border-radius: 4px;
+    padding: 1px 6px;
+    display: inline-block;
+    margin-top: 2px;
+    width: fit-content;
+}
+
+.field-item-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.field-item-actions .chip {
+    padding: 4px 8px;
+    font-size: 0.75rem;
+}
+
+.btn-add-field {
+    margin-top: 8px;
+    padding: 7px 16px;
+    border-radius: 8px;
+    border: 1.5px dashed var(--input-border);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    width: 100%;
+    font-family: inherit;
+    transition: all 0.18s;
+}
+
+.btn-add-field:hover {
+    border-color: var(--purple);
+    color: var(--purple);
+    background: rgba(139,92,246,0.08);
+}
+
+.embed-field-form {
+    margin-top: 10px;
+    padding: 14px;
+    background: var(--card-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 10px;
+}
+
+.field-inline-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.83rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 9px 14px;
+    background: var(--input-bg);
+    border: 1.5px solid var(--input-border);
+    border-radius: 8px;
+}
+
+.field-inline-label input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--purple);
+}
+
+/* Select Options List (Tickets) */
+.select-options-list {
+    margin-bottom: 4px;
+}
+
+.no-items-hint {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    font-style: italic;
+    margin: 4px 0 8px;
+}
+{% endblock %}
+
+{% block nav_extra %}
+        <div class="nav-user">
+        {% if user.avatar %}
+        <img class="nav-avatar" src="https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png" alt="avatar">
+        {% else %}
+        <div class="nav-avatar nav-avatar-default">{{ user.username[0] }}</div>
+        {% endif %}
+            <span class="nav-username">{{ user.username }}</span>
+            <a href="/logout" class="nav-logout">Sair</a>
+        </div>
+{% endblock %}
+
+{% block drawer_extra %}
+        <a href="/logout" class="drawer-link" style="color:#f87171; margin-top: 10px;"><i class="fi fi-rr-sign-out-alt"></i> Sair</a>
+{% endblock %}
+
+{% block content %}
+<div id="toast" class="toast"></div>
+
+<div id="toast" class="toast"></div>
+
+<!-- GUILD HEADER -->
+<div class="dash-guild-header">
+    <a href="/dashboard" class="back-link">‹ Voltar</a>
+    <div class="guild-hero">
+        {% if guild.icon_url %}
+        <img class="guild-hero-icon" src="{{ guild.icon_url }}" alt="{{ guild.name }}">
+        {% else %}
+        <div class="guild-hero-icon guild-icon-placeholder">{{ guild.name[0] }}</div>
+        {% endif %}
+        <div>
+            <h1 class="guild-hero-name">{{ guild.name }}</h1>
+            <p class="guild-hero-meta">{{ guild.member_count }} membros &nbsp;·&nbsp; ID: {{ guild.id }}</p>
+        </div>
+    </div>
+</div>
+
+<!-- MENU HAMBÚRGUER (substitui a antiga sidebar de botões) -->
+<div class="dash-menu-overlay" id="dashMenuOverlay"></div>
+<div class="dash-menu-bar">
+    <button class="dash-menu-btn" id="dashMenuBtn" type="button" aria-label="Abrir menu de seções">
+        <i class="fi fi-rr-menu-burger"></i> Seções <span class="dash-menu-current" id="dashMenuCurrent">· ⚙️ Geral</span>
+    </button>
+    <div class="dash-menu-panel" id="dashMenuPanel">
+        <nav class="dash-sidenav">
+            <a class="dash-sidenav-item active" data-tab="geral" href="#">⚙️ Geral</a>
+            <a class="dash-sidenav-item" data-tab="logs" href="#">📋 Logs de Moderação</a>
+            <a class="dash-sidenav-item" data-tab="welcome" href="#">👋 Boas-vindas</a>
+            <a class="dash-sidenav-item" data-tab="leave" href="#">🚪 Saída de Membros</a>
+            <a class="dash-sidenav-item" data-tab="tickets" href="#">🎫 Tickets</a>
+            <a class="dash-sidenav-item" data-tab="xp" href="#">⭐ Sistema de XP</a>
+            <a class="dash-sidenav-item" data-tab="parcerias" href="#">🤝 Parcerias</a>
+            <a class="dash-sidenav-item" data-tab="iamod" href="#">🤖 IA Moderação</a>
+            <a class="dash-sidenav-item" data-tab="comandos" href="#">🧩 Comandos Personalizados</a>
+            <a class="dash-sidenav-item" data-tab="crystalcodes-tokens" href="#">🔑 Crystal Codes — Tokens</a>
+            <a class="dash-sidenav-item" data-tab="crystalcodes-arquivos" href="#">📁 Crystal Codes — Arquivos</a>
+            <a class="dash-sidenav-item" data-tab="premium" href="#">💎 Premium</a>
+        </nav>
+    </div>
+</div>
+
+<!-- LAYOUT -->
+<div class="dash-layout">
+
+    <!-- CONTENT -->
+    <main class="dash-content">
+
+        <!-- ── GERAL ── -->
+        <section class="dash-section active" id="tab-geral">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">⚙️</span>
+                    <div>
+                        <h2 class="dash-card-title">Configurações Gerais</h2>
+                        <p class="dash-card-desc">Prefixo para comandos de texto do bot.</p>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Prefixo do Bot</label>
+                    <input class="form-input" id="geral-prefix" type="text" maxlength="5" value="{{ cfg.prefix }}" placeholder="*">
+                    <span class="form-hint">Máximo 5 caracteres. Padrão: <code>*</code></span>
+                </div>
+                <button class="btn-save" onclick="save('geral')">💾 Salvar</button>
+            </div>
+        </section>
+
+        <!-- ── LOGS ── -->
+        <section class="dash-section" id="tab-logs">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">📋</span>
+                    <div>
+                        <h2 class="dash-card-title">Logs de Moderação</h2>
+                        <p class="dash-card-desc">Canal onde as ações de moderação (ban, mute, kick, warn) serão registradas.</p>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Canal de Logs</label>
+                    <select class="form-select" id="logs-channel">
+                        <option value="">— Desativado —</option>
+                        {% for ch in channels %}
+                        <option value="{{ ch.id }}" {% if cfg.log_channel == ch.id %}selected{% endif %}># {{ ch.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button class="btn-save" onclick="save('logs')">💾 Salvar</button>
+            </div>
+        </section>
+
+        <!-- ── BOAS-VINDAS ── -->
+        <section class="dash-section" id="tab-welcome">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">👋</span>
+                    <div>
+                        <h2 class="dash-card-title">Boas-vindas</h2>
+                        <p class="dash-card-desc">Mensagem enviada quando alguém entra no servidor.</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Ativar boas-vindas</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="welcome-enabled" {% if cfg.welcome_enabled %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Canal de boas-vindas</label>
+                    <select class="form-select" id="welcome-channel">
+                        <option value="">— Nenhum —</option>
+                        {% for ch in channels %}
+                        <option value="{{ ch.id }}" {% if cfg.welcome_channel == ch.id %}selected{% endif %}># {{ ch.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Mensagem do canal</label>
+                    <div class="msg-mode-group" id="wc-mode-grp">
+                        <button type="button" class="msg-mode-btn" data-val="text">💬 Texto</button>
+                        <button type="button" class="msg-mode-btn" data-val="embed">🎨 Embed</button>
+                        <button type="button" class="msg-mode-btn" data-val="both">📋 Ambos</button>
+                    </div>
+                    <input type="hidden" id="wc-mode" value="{{ cfg.welcome_mode }}">
+                </div>
+
+                <div id="wc-text-panel">
+                    <div class="form-group">
+                        <div class="placeholder-chips">
+                            <span class="ph-label">Variáveis:</span>
+                            <button type="button" class="chip" onclick="insertVar('welcome-message','{user}')"><code>{user}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('welcome-message','{user.name}')"><code>{user.name}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('welcome-message','{user.id}')"><code>{user.id}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('welcome-message','{guild}')"><code>{guild}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('welcome-message','{guild.size}')"><code>{guild.size}</code></button>
+                        </div>
+                        <textarea class="form-textarea" id="welcome-message" data-var-ctx="member" rows="3" placeholder="Bem-vindo ao {guild}, {user}!">{{ cfg.welcome_message }}</textarea>
+                    </div>
+                </div>
+
+                <div id="wc-embed-panel">
+                    <div class="embed-builder-grid">
+                        <div class="form-group">
+                            <label class="form-label">Título</label>
+                            <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                                <button type="button" class="chip" onclick="insertVar('wc-embed-title','{user.name}')"><code>{user.name}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('wc-embed-title','{guild}')"><code>{guild}</code></button>
+                            </div>
+                            <input class="form-input" id="wc-embed-title" data-var-ctx="member" type="text" placeholder="👋 Bem-vindo!" value="{{ cfg.welcome_embed.title }}">
+                        </div>
+                        <div class="form-group eb-color-group">
+                            <label class="form-label">Cor</label>
+                            <div class="color-pick-row">
+                                <input type="color" class="color-pick-input" id="wc-embed-color" value="{{ cfg.welcome_embed.color or '#5865F2' }}">
+                                <span class="color-pick-label" id="wc-embed-color-label">{{ cfg.welcome_embed.color or '#5865F2' }}</span>
+                            </div>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Descrição</label>
+                            <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                                <button type="button" class="chip" onclick="insertVar('wc-embed-desc','{user}')"><code>{user}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('wc-embed-desc','{user.name}')"><code>{user.name}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('wc-embed-desc','{guild}')"><code>{guild}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('wc-embed-desc','{guild.size}')"><code>{guild.size}</code></button>
+                            </div>
+                            <textarea class="form-textarea" id="wc-embed-desc" data-var-ctx="member" rows="3" placeholder="Seja bem-vindo ao **{guild}**, {user}! 🎉">{{ cfg.welcome_embed.description }}</textarea>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Rodapé</label>
+                            <input class="form-input" id="wc-embed-footer" data-var-ctx="member" type="text" placeholder="Você é o membro #{guild.size}" value="{{ cfg.welcome_embed.footer }}">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Thumbnail</label>
+                            <select class="form-select" id="wc-embed-thumbnail">
+                                <option value="" {% if not cfg.welcome_embed.thumbnail %}selected{% endif %}>— Nenhuma —</option>
+                                <option value="user_avatar" {% if cfg.welcome_embed.thumbnail == 'user_avatar' %}selected{% endif %}>Avatar do membro</option>
+                                <option value="guild_icon" {% if cfg.welcome_embed.thumbnail == 'guild_icon' %}selected{% endif %}>Ícone do servidor</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Imagem (URL, opcional)</label>
+                            <input class="form-input" id="wc-embed-image" type="text" placeholder="https://..." value="{{ cfg.welcome_embed.image }}">
+                        </div>
+                        <!-- FIELDS -->
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Fields do Embed</label>
+                            <div class="select-options-list" id="wc-embed-fields-list"></div>
+                            <button type="button" class="btn-add-field" id="wc-add-field-btn" onclick="openAddField('wc')">➕ Adicionar Field</button>
+                            <div class="embed-field-form" id="wc-field-form" style="display:none">
+                                <input type="hidden" id="wc-field-edit-idx" value="-1">
+                                <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
+                                    <input class="form-input" id="wc-field-name" data-var-ctx="member" placeholder="Nome do field">
+                                    <label class="field-inline-label"><input type="checkbox" id="wc-field-inline"> Inline</label>
+                                </div>
+                                <textarea class="form-textarea" id="wc-field-value" data-var-ctx="member" rows="2" placeholder="Valor do field" style="margin-top:8px"></textarea>
+                                <div style="display:flex;gap:8px;margin-top:8px">
+                                    <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveField('wc')">✅ OK</button>
+                                    <button type="button" class="msg-mode-btn" onclick="cancelField('wc')">❌ Cancelar</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Pré-visualização</label>
+                        <div class="discord-embed-preview">
+                            <div class="dep-bar" id="wc-dep-bar"></div>
+                            <div class="dep-body">
+                                <div class="dep-title" id="wc-dep-title"></div>
+                                <div class="dep-desc" id="wc-dep-desc"></div>
+                                <div class="dep-thumb-wrap"><img class="dep-thumb" id="wc-dep-thumb" alt="" style="display:none"></div>
+                                <div class="dep-fields" id="wc-dep-fields"></div>
+                                <div class="dep-footer" id="wc-dep-footer"></div>
+                                <img class="dep-image" id="wc-dep-image" alt="" style="display:none">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-divider"></div>
+
+                <!-- DM -->
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Enviar DM ao entrar</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="welcome-dm" {% if cfg.welcome_dm %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Mensagem da DM</label>
+                    <div class="msg-mode-group" id="wd-mode-grp">
+                        <button type="button" class="msg-mode-btn" data-val="text">💬 Texto</button>
+                        <button type="button" class="msg-mode-btn" data-val="embed">🎨 Embed</button>
+                        <button type="button" class="msg-mode-btn" data-val="both">📋 Ambos</button>
+                    </div>
+                    <input type="hidden" id="wd-mode" value="{{ cfg.welcome_dm_mode }}">
+                </div>
+
+                <div id="wd-text-panel">
+                    <div class="form-group">
+                        <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                            <button type="button" class="chip" onclick="insertVar('welcome-dm-msg','{user.name}')"><code>{user.name}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('welcome-dm-msg','{guild}')"><code>{guild}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('welcome-dm-msg','{guild.size}')"><code>{guild.size}</code></button>
+                        </div>
+                        <textarea class="form-textarea" id="welcome-dm-msg" data-var-ctx="member" rows="3" placeholder="Olá {user.name}, bem-vindo ao {guild}!">{{ cfg.welcome_dm_msg }}</textarea>
+                    </div>
+                </div>
+
+                <div id="wd-embed-panel">
+                    <div class="embed-builder-grid">
+                        <div class="form-group">
+                            <label class="form-label">Título</label>
+                            <input class="form-input" id="wd-embed-title" data-var-ctx="member" type="text" placeholder="👋 Bem-vindo!" value="{{ cfg.welcome_dm_embed.title }}">
+                        </div>
+                        <div class="form-group eb-color-group">
+                            <label class="form-label">Cor</label>
+                            <div class="color-pick-row">
+                                <input type="color" class="color-pick-input" id="wd-embed-color" value="{{ cfg.welcome_dm_embed.color or '#5865F2' }}">
+                                <span class="color-pick-label" id="wd-embed-color-label">{{ cfg.welcome_dm_embed.color or '#5865F2' }}</span>
+                            </div>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Descrição</label>
+                            <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                                <button type="button" class="chip" onclick="insertVar('wd-embed-desc','{user.name}')"><code>{user.name}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('wd-embed-desc','{guild}')"><code>{guild}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('wd-embed-desc','{guild.size}')"><code>{guild.size}</code></button>
+                            </div>
+                            <textarea class="form-textarea" id="wd-embed-desc" data-var-ctx="member" rows="3" placeholder="Olá {user.name}, bem-vindo ao {guild}!">{{ cfg.welcome_dm_embed.description }}</textarea>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Rodapé</label>
+                            <input class="form-input" id="wd-embed-footer" data-var-ctx="member" type="text" placeholder="Aproveite o servidor!" value="{{ cfg.welcome_dm_embed.footer }}">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Thumbnail</label>
+                            <select class="form-select" id="wd-embed-thumbnail">
+                                <option value="" {% if not cfg.welcome_dm_embed.thumbnail %}selected{% endif %}>— Nenhuma —</option>
+                                <option value="user_avatar" {% if cfg.welcome_dm_embed.thumbnail == 'user_avatar' %}selected{% endif %}>Avatar do membro</option>
+                                <option value="guild_icon" {% if cfg.welcome_dm_embed.thumbnail == 'guild_icon' %}selected{% endif %}>Ícone do servidor</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Imagem (URL, opcional)</label>
+                            <input class="form-input" id="wd-embed-image" type="text" placeholder="https://..." value="{{ cfg.welcome_dm_embed.image }}">
+                        </div>
+                        <!-- FIELDS -->
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Fields do Embed</label>
+                            <div class="select-options-list" id="wd-embed-fields-list"></div>
+                            <button type="button" class="btn-add-field" id="wd-add-field-btn" onclick="openAddField('wd')">➕ Adicionar Field</button>
+                            <div class="embed-field-form" id="wd-field-form" style="display:none">
+                                <input type="hidden" id="wd-field-edit-idx" value="-1">
+                                <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
+                                    <input class="form-input" id="wd-field-name" data-var-ctx="member" placeholder="Nome do field">
+                                    <label class="field-inline-label"><input type="checkbox" id="wd-field-inline"> Inline</label>
+                                </div>
+                                <textarea class="form-textarea" id="wd-field-value" data-var-ctx="member" rows="2" placeholder="Valor do field" style="margin-top:8px"></textarea>
+                                <div style="display:flex;gap:8px;margin-top:8px">
+                                    <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveField('wd')">✅ OK</button>
+                                    <button type="button" class="msg-mode-btn" onclick="cancelField('wd')">❌ Cancelar</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Pré-visualização</label>
+                        <div class="discord-embed-preview">
+                            <div class="dep-bar" id="wd-dep-bar"></div>
+                            <div class="dep-body">
+                                <div class="dep-title" id="wd-dep-title"></div>
+                                <div class="dep-desc" id="wd-dep-desc"></div>
+                                <div class="dep-thumb-wrap"><img class="dep-thumb" id="wd-dep-thumb" alt="" style="display:none"></div>
+                                <div class="dep-fields" id="wd-dep-fields"></div>
+                                <div class="dep-footer" id="wd-dep-footer"></div>
+                                <img class="dep-image" id="wd-dep-image" alt="" style="display:none">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <button class="btn-save" onclick="save('welcome')">💾 Salvar</button>
+            </div>
+        </section>
+
+        <!-- ── SAÍDA ── -->
+        <section class="dash-section" id="tab-leave">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🚪</span>
+                    <div>
+                        <h2 class="dash-card-title">Saída de Membros</h2>
+                        <p class="dash-card-desc">Mensagem enviada quando alguém sai do servidor.</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Ativar mensagem de saída</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="leave-enabled" {% if cfg.leave_enabled %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Canal de saída</label>
+                    <select class="form-select" id="leave-channel">
+                        <option value="">— Nenhum —</option>
+                        {% for ch in channels %}
+                        <option value="{{ ch.id }}" {% if cfg.leave_channel == ch.id %}selected{% endif %}># {{ ch.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Mensagem de saída</label>
+                    <div class="msg-mode-group" id="lv-mode-grp">
+                        <button type="button" class="msg-mode-btn" data-val="text">💬 Texto</button>
+                        <button type="button" class="msg-mode-btn" data-val="embed">🎨 Embed</button>
+                        <button type="button" class="msg-mode-btn" data-val="both">📋 Ambos</button>
+                    </div>
+                    <input type="hidden" id="lv-mode" value="{{ cfg.leave_mode }}">
+                </div>
+
+                <div id="lv-text-panel">
+                    <div class="form-group">
+                        <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                            <button type="button" class="chip" onclick="insertVar('leave-message','{user}')"><code>{user}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('leave-message','{user.name}')"><code>{user.name}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('leave-message','{guild}')"><code>{guild}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('leave-message','{guild.size}')"><code>{guild.size}</code></button>
+                        </div>
+                        <textarea class="form-textarea" id="leave-message" data-var-ctx="member" rows="3" placeholder="{user.name} saiu do servidor.">{{ cfg.leave_message }}</textarea>
+                    </div>
+                </div>
+
+                <div id="lv-embed-panel">
+                    <div class="embed-builder-grid">
+                        <div class="form-group">
+                            <label class="form-label">Título</label>
+                            <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                                <button type="button" class="chip" onclick="insertVar('lv-embed-title','{user.name}')"><code>{user.name}</code></button>
+                            </div>
+                            <input class="form-input" id="lv-embed-title" data-var-ctx="member" type="text" placeholder="👋 {user.name} saiu..." value="{{ cfg.leave_embed.title }}">
+                        </div>
+                        <div class="form-group eb-color-group">
+                            <label class="form-label">Cor</label>
+                            <div class="color-pick-row">
+                                <input type="color" class="color-pick-input" id="lv-embed-color" value="{{ cfg.leave_embed.color or '#f87171' }}">
+                                <span class="color-pick-label" id="lv-embed-color-label">{{ cfg.leave_embed.color or '#f87171' }}</span>
+                            </div>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Descrição</label>
+                            <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                                <button type="button" class="chip" onclick="insertVar('lv-embed-desc','{user.name}')"><code>{user.name}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('lv-embed-desc','{guild}')"><code>{guild}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('lv-embed-desc','{guild.size}')"><code>{guild.size}</code></button>
+                            </div>
+                            <textarea class="form-textarea" id="lv-embed-desc" data-var-ctx="member" rows="3" placeholder="**{user.name}** saiu do servidor. Ficamos com {guild.size} membros.">{{ cfg.leave_embed.description }}</textarea>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Rodapé</label>
+                            <input class="form-input" id="lv-embed-footer" data-var-ctx="member" type="text" placeholder="Até mais!" value="{{ cfg.leave_embed.footer }}">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Thumbnail</label>
+                            <select class="form-select" id="lv-embed-thumbnail">
+                                <option value="" {% if not cfg.leave_embed.thumbnail %}selected{% endif %}>— Nenhuma —</option>
+                                <option value="user_avatar" {% if cfg.leave_embed.thumbnail == 'user_avatar' %}selected{% endif %}>Avatar do membro</option>
+                                <option value="guild_icon" {% if cfg.leave_embed.thumbnail == 'guild_icon' %}selected{% endif %}>Ícone do servidor</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Imagem (URL, opcional)</label>
+                            <input class="form-input" id="lv-embed-image" type="text" placeholder="https://..." value="{{ cfg.leave_embed.image }}">
+                        </div>
+                        <!-- FIELDS -->
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Fields do Embed</label>
+                            <div class="select-options-list" id="lv-embed-fields-list"></div>
+                            <button type="button" class="btn-add-field" id="lv-add-field-btn" onclick="openAddField('lv')">➕ Adicionar Field</button>
+                            <div class="embed-field-form" id="lv-field-form" style="display:none">
+                                <input type="hidden" id="lv-field-edit-idx" value="-1">
+                                <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
+                                    <input class="form-input" id="lv-field-name" data-var-ctx="member" placeholder="Nome do field">
+                                    <label class="field-inline-label"><input type="checkbox" id="lv-field-inline"> Inline</label>
+                                </div>
+                                <textarea class="form-textarea" id="lv-field-value" data-var-ctx="member" rows="2" placeholder="Valor do field" style="margin-top:8px"></textarea>
+                                <div style="display:flex;gap:8px;margin-top:8px">
+                                    <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveField('lv')">✅ OK</button>
+                                    <button type="button" class="msg-mode-btn" onclick="cancelField('lv')">❌ Cancelar</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Pré-visualização</label>
+                        <div class="discord-embed-preview">
+                            <div class="dep-bar" id="lv-dep-bar"></div>
+                            <div class="dep-body">
+                                <div class="dep-title" id="lv-dep-title"></div>
+                                <div class="dep-desc" id="lv-dep-desc"></div>
+                                <div class="dep-thumb-wrap"><img class="dep-thumb" id="lv-dep-thumb" alt="" style="display:none"></div>
+                                <div class="dep-fields" id="lv-dep-fields"></div>
+                                <div class="dep-footer" id="lv-dep-footer"></div>
+                                <img class="dep-image" id="lv-dep-image" alt="" style="display:none">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <button class="btn-save" onclick="save('leave')">💾 Salvar</button>
+            </div>
+        </section>
+
+        <!-- ── TICKETS ── -->
+        <section class="dash-section" id="tab-tickets">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🎫</span>
+                    <div>
+                        <h2 class="dash-card-title">Sistema de Tickets</h2>
+                        <p class="dash-card-desc">Configure cargos de staff, categoria e o canal de logs.</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Canal de logs dos Tickets</label>
+                    <select class="form-select" id="ticket-log">
+                        <option value="">— Desativado —</option>
+                        {% for ch in channels %}
+                        <option value="{{ ch.id }}" {% if cfg.ticket_log == ch.id %}selected{% endif %}># {{ ch.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Nome da Categoria</label>
+                    <input class="form-input" id="ticket-category" type="text" maxlength="100" value="{{ cfg.ticket_category }}" placeholder="Tickets">
+                    <span class="form-hint">Nome da categoria onde os canais de ticket serão criados.</span>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Cargos de Staff</label>
+                    <span class="form-hint" style="display:block;margin-bottom:8px;">Selecione os cargos que terão acesso aos tickets.</span>
+                    <div class="role-checklist" id="ticket-staff-roles">
+                        {% for r in roles %}
+                        <label class="role-check-item">
+                            <input type="checkbox" value="{{ r.id }}" {% if r.id in cfg.ticket_staff_roles %}checked{% endif %}>
+                            <span class="role-dot"></span>
+                            <span>{{ r.name }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <button class="btn-save" onclick="save('tickets')">💾 Salvar</button>
+            </div>
+
+            <!-- LISTA DE PAINÉIS -->
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">📋</span>
+                    <div>
+                        <h2 class="dash-card-title">Painéis de Ticket</h2>
+                        <p class="dash-card-desc">
+                            Painéis enviados neste servidor (<span id="tp-count">{{ (cfg.ticket_paineis or []) | length }}</span>/{{ cfg.ticket_paineis_limite }}).
+                            Editar aqui atualiza a mensagem no Discord automaticamente.
+                        </p>
+                    </div>
+                </div>
+                <div class="select-options-list" id="tp-list"></div>
+                <button type="button" class="btn-add-field" id="tp-add-btn" onclick="openPainelBuilder()">➕ Criar Painel</button>
+            </div>
+
+            <!-- CONSTRUTOR DE PAINEL -->
+            <div class="dash-card" id="tp-builder-card" style="display:none">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🎫</span>
+                    <div>
+                        <h2 class="dash-card-title" id="tp-builder-title">Novo Painel</h2>
+                        <p class="dash-card-desc">Escolha o canal de envio, configure a embed e os itens do painel.</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Canal onde o painel será enviado</label>
+                    <select class="form-select" id="tp-channel">
+                        <option value="">— Selecione um canal —</option>
+                        {% for ch in channels %}
+                        <option value="{{ ch.id }}"># {{ ch.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="form-hint">Ao editar um painel já enviado, o canal não pode ser alterado.</span>
+                </div>
+
+                <div class="form-divider"></div>
+
+                <!-- TIPO DE PAINEL -->
+                <div class="form-group">
+                    <label class="form-label">Tipo de Painel</label>
+                    <div class="msg-mode-group" id="ticket-panel-type-grp">
+                        <button type="button" class="msg-mode-btn" data-val="buttons">🔘 Botões</button>
+                        <button type="button" class="msg-mode-btn" data-val="select">🔽 Menu Suspenso</button>
+                    </div>
+                    <input type="hidden" id="ticket-panel-type" value="buttons">
+                </div>
+
+                <div class="form-divider"></div>
+
+                <!-- EMBED DO PAINEL -->
+                <div class="form-group">
+                    <label class="form-label">Embed do Painel</label>
+                    <div class="embed-builder-grid">
+                        <div class="form-group">
+                            <label class="form-label">Título</label>
+                            <input class="form-input" id="tp-embed-title" type="text" maxlength="256" placeholder="🎫 Suporte">
+                        </div>
+                        <div class="form-group eb-color-group">
+                            <label class="form-label">Cor</label>
+                            <div class="color-pick-row">
+                                <input type="color" class="color-pick-input" id="tp-embed-color" value="#5865F2">
+                                <span class="color-pick-label" id="tp-embed-color-label">#5865F2</span>
+                            </div>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Descrição</label>
+                            <textarea class="form-textarea" id="tp-embed-desc" rows="3" maxlength="4000" placeholder="Clique abaixo para abrir um ticket."></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Rodapé</label>
+                            <input class="form-input" id="tp-embed-footer" type="text" maxlength="2048" placeholder="Crystal Tickets">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Thumbnail (URL, opcional)</label>
+                            <input class="form-input" id="tp-embed-thumbnail" type="text" placeholder="https://...">
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Imagem (URL, opcional)</label>
+                            <input class="form-input" id="tp-embed-image" type="text" placeholder="https://...">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Pré-visualização</label>
+                        <div class="discord-embed-preview">
+                            <div class="dep-bar" id="tp-dep-bar"></div>
+                            <div class="dep-body">
+                                <div class="dep-title" id="tp-dep-title"></div>
+                                <div class="dep-desc" id="tp-dep-desc"></div>
+                                <div class="dep-thumb-wrap">
+                                    <img class="dep-thumb" id="tp-dep-thumb" alt="" style="display:none">
+                                </div>
+                                <div class="dep-footer" id="tp-dep-footer"></div>
+                                <img class="dep-image" id="tp-dep-image" alt="" style="display:none">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-divider"></div>
+
+                <!-- BOTÕES (visível apenas no modo botões) -->
+                <div id="ticket-buttons-panel">
+                    <div class="form-group">
+                        <label class="form-label">Botões do Painel</label>
+                        <span class="form-hint" style="display:block;margin-bottom:8px;">Até 25 botões. Cada um abre um ticket na categoria indicada (opcional).</span>
+                        <div class="select-options-list" id="ticket-buttons-list"></div>
+                        <button type="button" class="btn-add-field" id="ticket-add-btn-btn" onclick="openAddTicketButton()">➕ Adicionar Botão</button>
+                        <div class="embed-field-form" id="ticket-btn-form" style="display:none">
+                            <input type="hidden" id="ticket-btn-edit-idx" value="-1">
+                            <div style="display:grid;grid-template-columns:80px 1fr;gap:8px;margin-top:4px">
+                                <input class="form-input" id="ticket-btn-emoji" placeholder="Emoji" style="text-align:center">
+                                <input class="form-input" id="ticket-btn-label" placeholder="Label (obrigatório, máx 80)">
+                            </div>
+                            <input class="form-input" id="ticket-btn-categoria" placeholder="Categoria do ticket (opcional)" style="margin-top:8px">
+                            <div style="display:flex;gap:8px;margin-top:8px">
+                                <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveTicketButton()">✅ OK</button>
+                                <button type="button" class="msg-mode-btn" onclick="cancelTicketButton()">❌ Cancelar</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SELECT OPTIONS (visível apenas no modo select) -->
+                <div id="ticket-select-panel">
+                    <div class="form-group">
+                        <label class="form-label">Opções do Menu Suspenso</label>
+                        <span class="form-hint" style="display:block;margin-bottom:8px;">Até 25 opções. Cada opção abre um ticket quando selecionada.</span>
+                        <div class="select-options-list" id="ticket-select-options-list"></div>
+                        <button type="button" class="btn-add-field" id="ticket-add-opt-btn" onclick="openAddSelectOption()">➕ Adicionar Opção</button>
+                        <div class="embed-field-form" id="ticket-opt-form" style="display:none">
+                            <input type="hidden" id="ticket-opt-edit-idx" value="-1">
+                            <div style="display:grid;grid-template-columns:80px 1fr;gap:8px;margin-top:4px">
+                                <input class="form-input" id="ticket-opt-emoji" placeholder="Emoji" style="text-align:center">
+                                <input class="form-input" id="ticket-opt-label" placeholder="Label (obrigatório, máx 100)">
+                            </div>
+                            <input class="form-input" id="ticket-opt-description" placeholder="Descrição (opcional, máx 100 chars)" style="margin-top:8px">
+                            <input class="form-input" id="ticket-opt-categoria" placeholder="Categoria do ticket (opcional)" style="margin-top:8px">
+                            <div style="display:flex;gap:8px;margin-top:8px">
+                                <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveSelectOption()">✅ OK</button>
+                                <button type="button" class="msg-mode-btn" onclick="cancelSelectOption()">❌ Cancelar</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="display:flex;gap:10px;margin-top:10px">
+                    <button class="btn-save" onclick="savePainel()">💾 Salvar Painel</button>
+                    <button class="msg-mode-btn" onclick="closePainelBuilder()">❌ Cancelar</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ── XP ── -->
+        <section class="dash-section" id="tab-xp">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">⭐</span>
+                    <div>
+                        <h2 class="dash-card-title">Sistema de XP</h2>
+                        <p class="dash-card-desc">Configure onde e como as notificações de level-up são enviadas.</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Canal de notificação de level-up</label>
+                    <select class="form-select" id="xp-channel">
+                        <option value="">— Mesmo canal da mensagem —</option>
+                        {% for ch in channels %}
+                        <option value="{{ ch.id }}" {% if cfg.xp_channel == ch.id %}selected{% endif %}># {{ ch.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="form-hint">Deixe em branco para notificar no canal onde o membro enviou a mensagem.</span>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Mensagem de level-up</label>
+                    <div class="msg-mode-group" id="xp-mode-grp">
+                        <button type="button" class="msg-mode-btn" data-val="text">💬 Texto</button>
+                        <button type="button" class="msg-mode-btn" data-val="embed">🎨 Embed</button>
+                        <button type="button" class="msg-mode-btn" data-val="both">📋 Ambos</button>
+                    </div>
+                    <input type="hidden" id="xp-mode" value="{{ cfg.xp_mode }}">
+                </div>
+
+                <div id="xp-text-panel">
+                    <div class="form-group">
+                        <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                            <button type="button" class="chip" onclick="insertVar('xp-message','{user}')"><code>{user}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('xp-message','{user.name}')"><code>{user.name}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('xp-message','{level}')"><code>{level}</code></button>
+                            <button type="button" class="chip" onclick="insertVar('xp-message','{guild}')"><code>{guild}</code></button>
+                        </div>
+                        <textarea class="form-textarea" id="xp-message" data-var-ctx="xp" rows="2" placeholder="🎉 {user} subiu para o Nível {level}!">{{ cfg.xp_message }}</textarea>
+                        <span class="form-hint">Deixe em branco para usar o embed padrão.</span>
+                    </div>
+                </div>
+
+                <div id="xp-embed-panel">
+                    <div class="embed-builder-grid">
+                        <div class="form-group">
+                            <label class="form-label">Título</label>
+                            <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                                <button type="button" class="chip" onclick="insertVar('xp-embed-title','{level}')"><code>{level}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('xp-embed-title','{user.name}')"><code>{user.name}</code></button>
+                            </div>
+                            <input class="form-input" id="xp-embed-title" data-var-ctx="xp" type="text" placeholder="🎉 Subiu de Nível!" value="{{ cfg.xp_embed.title }}">
+                        </div>
+                        <div class="form-group eb-color-group">
+                            <label class="form-label">Cor</label>
+                            <div class="color-pick-row">
+                                <input type="color" class="color-pick-input" id="xp-embed-color" value="{{ cfg.xp_embed.color or '#f59e0b' }}">
+                                <span class="color-pick-label" id="xp-embed-color-label">{{ cfg.xp_embed.color or '#f59e0b' }}</span>
+                            </div>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Descrição</label>
+                            <div class="placeholder-chips"><span class="ph-label">Variáveis:</span>
+                                <button type="button" class="chip" onclick="insertVar('xp-embed-desc','{user}')"><code>{user}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('xp-embed-desc','{user.name}')"><code>{user.name}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('xp-embed-desc','{level}')"><code>{level}</code></button>
+                                <button type="button" class="chip" onclick="insertVar('xp-embed-desc','{guild}')"><code>{guild}</code></button>
+                            </div>
+                            <textarea class="form-textarea" id="xp-embed-desc" data-var-ctx="xp" rows="3" placeholder="{user} chegou ao Nível {level}! 🏆">{{ cfg.xp_embed.description }}</textarea>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Rodapé</label>
+                            <input class="form-input" id="xp-embed-footer" data-var-ctx="xp" type="text" placeholder="Continue assim!" value="{{ cfg.xp_embed.footer }}">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Thumbnail</label>
+                            <select class="form-select" id="xp-embed-thumbnail">
+                                <option value="" {% if not cfg.xp_embed.thumbnail %}selected{% endif %}>— Nenhuma —</option>
+                                <option value="user_avatar" {% if cfg.xp_embed.thumbnail == 'user_avatar' %}selected{% endif %}>Avatar do membro</option>
+                                <option value="guild_icon" {% if cfg.xp_embed.thumbnail == 'guild_icon' %}selected{% endif %}>Ícone do servidor</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Imagem (URL, opcional)</label>
+                            <input class="form-input" id="xp-embed-image" type="text" placeholder="https://..." value="{{ cfg.xp_embed.image }}">
+                        </div>
+                        <!-- FIELDS -->
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Fields do Embed</label>
+                            <div class="select-options-list" id="xp-embed-fields-list"></div>
+                            <button type="button" class="btn-add-field" id="xp-add-field-btn" onclick="openAddField('xp')">➕ Adicionar Field</button>
+                            <div class="embed-field-form" id="xp-field-form" style="display:none">
+                                <input type="hidden" id="xp-field-edit-idx" value="-1">
+                                <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
+                                    <input class="form-input" id="xp-field-name" data-var-ctx="xp" placeholder="Nome do field">
+                                    <label class="field-inline-label"><input type="checkbox" id="xp-field-inline"> Inline</label>
+                                </div>
+                                <textarea class="form-textarea" id="xp-field-value" data-var-ctx="xp" rows="2" placeholder="Valor do field" style="margin-top:8px"></textarea>
+                                <div style="display:flex;gap:8px;margin-top:8px">
+                                    <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveField('xp')">✅ OK</button>
+                                    <button type="button" class="msg-mode-btn" onclick="cancelField('xp')">❌ Cancelar</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Pré-visualização</label>
+                        <div class="discord-embed-preview">
+                            <div class="dep-bar" id="xp-dep-bar"></div>
+                            <div class="dep-body">
+                                <div class="dep-title" id="xp-dep-title"></div>
+                                <div class="dep-desc" id="xp-dep-desc"></div>
+                                <div class="dep-thumb-wrap"><img class="dep-thumb" id="xp-dep-thumb" alt="" style="display:none"></div>
+                                <div class="dep-fields" id="xp-dep-fields"></div>
+                                <div class="dep-footer" id="xp-dep-footer"></div>
+                                <img class="dep-image" id="xp-dep-image" alt="" style="display:none">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <button class="btn-save" onclick="save('xp')">💾 Salvar</button>
+            </div>
+        </section>
+
+        <!-- ── PARCERIAS ── -->
+        <section class="dash-section" id="tab-parcerias">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🤝</span>
+                    <div>
+                        <h2 class="dash-card-title">Sistema de Parcerias</h2>
+                        <p class="dash-card-desc">Embed automática publicada quando alguém anuncia uma parceria no canal configurado.</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Ativar sistema de parcerias</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="parceria-status" {% if cfg.parceria_status %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Canal de Parcerias</label>
+                    <select class="form-select" id="parceria-channel">
+                        <option value="">— Nenhum —</option>
+                        {% for ch in channels %}
+                        <option value="{{ ch.id }}" {% if cfg.parceria_channel == ch.id %}selected{% endif %}># {{ ch.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-divider"></div>
+
+                <div class="embed-builder-grid">
+                    <div class="form-group">
+                        <label class="form-label">Título</label>
+                        <input class="form-input" id="pt-embed-title" type="text" maxlength="256" value="{{ cfg.parceria_titulo }}">
+                    </div>
+                    <div class="form-group eb-color-group">
+                        <label class="form-label">Cor</label>
+                        <div class="color-pick-row">
+                            <input type="color" class="color-pick-input" id="pt-embed-color" value="{{ cfg.parceria_cor or '#00ff00' }}">
+                            <span class="color-pick-label" id="pt-embed-color-label">{{ cfg.parceria_cor or '#00ff00' }}</span>
+                        </div>
+                    </div>
+                    <div class="form-group" style="grid-column:1/-1">
+                        <label class="form-label">Descrição</label>
+                        <span class="form-hint" style="display:block;margin-bottom:6px;">
+                            Use <code>{texto}</code> — é substituído pela mensagem que a pessoa mandou no canal.
+                            Não há outras variáveis aqui (esta embed não é por membro).
+                            <button type="button" class="chip" onclick="insertVar('pt-embed-desc','{texto}')"><code>{texto}</code></button>
+                        </span>
+                        <textarea class="form-textarea" id="pt-embed-desc" rows="4" maxlength="4000">{{ cfg.parceria_descricao }}</textarea>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Rodapé</label>
+                        <input class="form-input" id="pt-embed-footer" type="text" maxlength="2048" value="{{ cfg.parceria_footer }}">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Thumbnail (URL)</label>
+                        <input class="form-input" id="pt-embed-thumbnail" type="text" placeholder="https://..." value="{{ cfg.parceria_thumbnail }}">
+                    </div>
+                    <div class="form-group" style="grid-column:1/-1">
+                        <label class="form-label">Banner / Imagem grande (URL)</label>
+                        <input class="form-input" id="pt-embed-image" type="text" placeholder="https://..." value="{{ cfg.parceria_banner }}">
+                    </div>
+                    <div class="form-group" style="grid-column:1/-1">
+                        <label class="form-label">Link de convite padrão (opcional)</label>
+                        <input class="form-input" id="pt-invite" type="text" placeholder="https://discord.gg/..." value="{{ cfg.parceria_invite }}">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Pré-visualização</label>
+                    <div class="discord-embed-preview">
+                        <div class="dep-bar" id="pt-dep-bar"></div>
+                        <div class="dep-body">
+                            <div class="dep-title" id="pt-dep-title"></div>
+                            <div class="dep-desc" id="pt-dep-desc"></div>
+                            <div class="dep-thumb-wrap"><img class="dep-thumb" id="pt-dep-thumb" alt="" style="display:none"></div>
+                            <div class="dep-footer" id="pt-dep-footer"></div>
+                            <img class="dep-image" id="pt-dep-image" alt="" style="display:none">
+                        </div>
+                    </div>
+                </div>
+
+                <button class="btn-save" onclick="save('parcerias')">💾 Salvar</button>
+            </div>
+        </section>
+
+        <!-- ── IA MODERAÇÃO ── -->
+        <section class="dash-section" id="tab-iamod">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🤖</span>
+                    <div>
+                        <h2 class="dash-card-title">IA de Moderação</h2>
+                        <p class="dash-card-desc">Configurações do moderador automático baseado em IA.</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Ativar IA de moderação</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="iamod-ativo" {% if cfg.iamod_ativo %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Bloquear links automaticamente</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="iamod-bloqueador-links" {% if cfg.iamod_bloqueador_links %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Prompt personalizado da IA (opcional)</label>
+                    <textarea class="form-textarea" id="iamod-prompt" rows="3" placeholder="Instruções extras de como a IA deve analisar mensagens neste servidor...">{{ cfg.iamod_prompt }}</textarea>
+                </div>
+
+                <div class="form-divider"></div>
+                <p class="dash-card-desc" style="margin-bottom:12px">Punições progressivas</p>
+
+                <div class="embed-builder-grid">
+                    <div class="form-group">
+                        <label class="form-label">1ª punição</label>
+                        <select class="form-select" id="iamod-warn1">
+                            <option value="mute" {% if cfg.iamod_warn1 == 'mute' %}selected{% endif %}>Mute</option>
+                            <option value="kick" {% if cfg.iamod_warn1 == 'kick' %}selected{% endif %}>Kick</option>
+                            <option value="ban" {% if cfg.iamod_warn1 == 'ban' %}selected{% endif %}>Ban</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Duração do mute (minutos)</label>
+                        <input class="form-input" id="iamod-mute-duracao" type="number" min="1" value="{{ cfg.iamod_mute_duracao }}">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Limite de avisos até punição máxima</label>
+                        <input class="form-input" id="iamod-limite" type="number" min="1" value="{{ cfg.iamod_limite }}">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Punição máxima</label>
+                        <select class="form-select" id="iamod-punicao-limite">
+                            <option value="mute" {% if cfg.iamod_punicao_limite == 'mute' %}selected{% endif %}>Mute</option>
+                            <option value="kick" {% if cfg.iamod_punicao_limite == 'kick' %}selected{% endif %}>Kick</option>
+                            <option value="ban" {% if cfg.iamod_punicao_limite == 'ban' %}selected{% endif %}>Ban</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-divider"></div>
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Punir contas muito novas</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="iamod-cc-ativo" {% if cfg.iamod_cc_ativo %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                </div>
+                <div class="embed-builder-grid">
+                    <div class="form-group">
+                        <label class="form-label">Idade mínima da conta (dias)</label>
+                        <input class="form-input" id="iamod-cc-dias" type="number" min="0" value="{{ cfg.iamod_cc_dias }}">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Punição para contas novas</label>
+                        <select class="form-select" id="iamod-cc-punicao">
+                            <option value="kick" {% if cfg.iamod_cc_punicao == 'kick' %}selected{% endif %}>Kick</option>
+                            <option value="ban" {% if cfg.iamod_cc_punicao == 'ban' %}selected{% endif %}>Ban</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button class="btn-save" onclick="save('iamod')">💾 Salvar</button>
+            </div>
+
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🪤</span>
+                    <div>
+                        <h2 class="dash-card-title">Canais Armadilha</h2>
+                        <p class="dash-card-desc">Qualquer mensagem enviada nesses canais é punida automaticamente (ou avaliada pela IA, se você definir um prompt extra).</p>
+                    </div>
+                </div>
+                <div class="select-options-list" id="iamod-traps-list"></div>
+                <button type="button" class="btn-add-field" id="iamod-add-trap-btn" onclick="openAddTrap()">➕ Adicionar Canal Armadilha</button>
+                <div class="embed-field-form" id="iamod-trap-form" style="display:none">
+                    <input type="hidden" id="iamod-trap-edit-idx" value="-1">
+                    <div style="display:grid;grid-template-columns:1fr 120px;gap:8px">
+                        <select class="form-select" id="iamod-trap-channel">
+                            {% for ch in channels %}
+                            <option value="{{ ch.id }}"># {{ ch.name }}</option>
+                            {% endfor %}
+                        </select>
+                        <select class="form-select" id="iamod-trap-punicao">
+                            <option value="mute">Mute</option>
+                            <option value="kick">Kick</option>
+                            <option value="ban" selected>Ban</option>
+                        </select>
+                    </div>
+                    <input class="form-input" id="iamod-trap-mute-min" type="number" min="1" placeholder="Minutos de mute (se aplicável)" value="1440" style="margin-top:8px">
+                    <input class="form-input" id="iamod-trap-motivo" placeholder="Motivo da punição" style="margin-top:8px">
+                    <textarea class="form-textarea" id="iamod-trap-prompt-extra" rows="2" placeholder="Prompt extra p/ IA avaliar antes de punir (opcional — deixe em branco para punir sempre)" style="margin-top:8px"></textarea>
+                    <div style="display:flex;gap:8px;margin-top:8px">
+                        <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveTrap()">✅ OK</button>
+                        <button type="button" class="msg-mode-btn" onclick="cancelTrap()">❌ Cancelar</button>
+                    </div>
+                </div>
+                <button class="btn-save" style="margin-top:14px" onclick="save('iamod_traps')">💾 Salvar Canais Armadilha</button>
+            </div>
+        </section>
+
+        <!-- ── COMANDOS PERSONALIZADOS ── -->
+        <section class="dash-section" id="tab-comandos">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🧩</span>
+                    <div>
+                        <h2 class="dash-card-title">Comandos Personalizados</h2>
+                        <p class="dash-card-desc">Crie comandos <code>/slash</code> próprios deste servidor: texto, embed e botões de link. Também é possível importar/exportar em JSON.</p>
+                    </div>
+                </div>
+                <div class="select-options-list" id="cc-list"></div>
+                <button type="button" class="btn-add-field" onclick="openCustomCommandBuilder()">➕ Novo Comando</button>
+            </div>
+
+            <div class="dash-card" id="cc-builder-card" style="display:none">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🧩</span>
+                    <div>
+                        <h2 class="dash-card-title" id="cc-builder-title">Novo Comando</h2>
+                        <p class="dash-card-desc">Todos os campos aceitam as variáveis de usuário/servidor.</p>
+                    </div>
+                </div>
+
+                <input type="hidden" id="cc-original-name" value="">
+                <div class="form-group">
+                    <label class="form-label">Nome do comando</label>
+                    <input class="form-input" id="cc-name" type="text" maxlength="32" placeholder="meucomando">
+                    <span class="form-hint">Vira <code>/nome</code>. Só letras, números, - e _ (sem espaços).</span>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Conteúdo</label>
+                    <div class="msg-mode-group" id="cc-mode-grp">
+                        <button type="button" class="msg-mode-btn" data-val="text">💬 Texto</button>
+                        <button type="button" class="msg-mode-btn" data-val="embed">🎨 Embed</button>
+                        <button type="button" class="msg-mode-btn" data-val="both">📋 Ambos</button>
+                    </div>
+                    <input type="hidden" id="cc-mode" value="text">
+                </div>
+
+                <div id="cc-text-panel">
+                    <div class="form-group">
+                        <div class="placeholder-chips" id="cc-text-var-chips"></div>
+                        <textarea class="form-textarea" id="cc-text" data-var-ctx="member" rows="3" placeholder="Olá {user}!"></textarea>
+                    </div>
+                </div>
+
+                <div id="cc-embed-panel">
+                    <div class="embed-builder-grid">
+                        <div class="form-group">
+                            <label class="form-label">Título</label>
+                            <div class="placeholder-chips" id="cc-embed-title-var-chips"></div>
+                            <input class="form-input" id="cc-embed-title" data-var-ctx="member" type="text" maxlength="256">
+                        </div>
+                        <div class="form-group eb-color-group">
+                            <label class="form-label">Cor</label>
+                            <div class="color-pick-row">
+                                <input type="color" class="color-pick-input" id="cc-embed-color" value="#5865F2">
+                                <span class="color-pick-label" id="cc-embed-color-label">#5865F2</span>
+                            </div>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Descrição</label>
+                            <div class="placeholder-chips" id="cc-embed-desc-var-chips"></div>
+                            <textarea class="form-textarea" id="cc-embed-desc" data-var-ctx="member" rows="3" maxlength="4000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Rodapé</label>
+                            <input class="form-input" id="cc-embed-footer" data-var-ctx="member" type="text" maxlength="2048">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Thumbnail</label>
+                            <select class="form-select" id="cc-embed-thumbnail">
+                                <option value="">— Nenhuma —</option>
+                                <option value="user_avatar">Avatar de quem usou</option>
+                                <option value="guild_icon">Ícone do servidor</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column:1/-1">
+                            <label class="form-label">Imagem (URL)</label>
+                            <input class="form-input" id="cc-embed-image" type="text" placeholder="https://...">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Pré-visualização</label>
+                        <div class="discord-embed-preview">
+                            <div class="dep-bar" id="cc-dep-bar"></div>
+                            <div class="dep-body">
+                                <div class="dep-title" id="cc-dep-title"></div>
+                                <div class="dep-desc" id="cc-dep-desc"></div>
+                                <div class="dep-thumb-wrap"><img class="dep-thumb" id="cc-dep-thumb" alt="" style="display:none"></div>
+                                <div class="dep-footer" id="cc-dep-footer"></div>
+                                <img class="dep-image" id="cc-dep-image" alt="" style="display:none">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-divider"></div>
+                <div class="form-group">
+                    <label class="form-label">Botões de Link (até 5)</label>
+                    <div class="select-options-list" id="cc-buttons-list"></div>
+                    <button type="button" class="btn-add-field" id="cc-add-btn-btn" onclick="openAddCcButton()">➕ Adicionar Botão</button>
+                    <div class="embed-field-form" id="cc-btn-form" style="display:none">
+                        <input type="hidden" id="cc-btn-edit-idx" value="-1">
+                        <div style="display:grid;grid-template-columns:80px 1fr;gap:8px">
+                            <input class="form-input" id="cc-btn-emoji" placeholder="Emoji" style="text-align:center">
+                            <input class="form-input" id="cc-btn-label" placeholder="Label (obrigatório)">
+                        </div>
+                        <input class="form-input" id="cc-btn-url" placeholder="https://..." style="margin-top:8px">
+                        <div style="display:flex;gap:8px;margin-top:8px">
+                            <button type="button" class="btn-save" style="padding:6px 18px;font-size:0.82rem" onclick="saveCcButton()">✅ OK</button>
+                            <button type="button" class="msg-mode-btn" onclick="cancelCcButton()">❌ Cancelar</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-divider"></div>
+                <div class="form-group">
+                    <label class="form-label">Importar / Exportar JSON</label>
+                    <span class="form-hint" style="display:block;margin-bottom:6px;">Cole um JSON para preencher o formulário acima, ou gere o JSON do que está no formulário agora.</span>
+                    <textarea class="form-textarea" id="cc-json" rows="6" placeholder='{"name":"meucomando","type":"embed","text":"","embed":{"title":"Olá {user}!"},"buttons":[]}'></textarea>
+                    <div style="display:flex;gap:8px;margin-top:8px">
+                        <button type="button" class="msg-mode-btn" onclick="importCcJson()">⬆️ Aplicar JSON</button>
+                        <button type="button" class="msg-mode-btn" onclick="exportCcJson()">⬇️ Gerar JSON</button>
+                    </div>
+                </div>
+
+                <div style="display:flex;gap:10px;margin-top:10px">
+                    <button class="btn-save" onclick="saveCustomCommand()">💾 Salvar Comando</button>
+                    <button class="msg-mode-btn" onclick="closeCustomCommandBuilder()">❌ Cancelar</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ── PREMIUM ── -->
+        <section class="dash-section" id="tab-premium">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">💎</span>
+                    <div>
+                        <h2 class="dash-card-title">Premium de Servidor</h2>
+                        <p class="dash-card-desc">
+                            Ative o Premium neste servidor usando o seu plano pessoal. Enquanto estiver ativo,
+                            o servidor ganha: até <strong>7 painéis de ticket</strong> (em vez de 3),
+                            até <strong>30 comandos personalizados</strong> (em vez de 20) e
+                            até <strong>15 mensagens automáticas</strong> (em vez de 5).
+                        </p>
+                    </div>
+                </div>
+
+                <div id="premium-locked" style="display:none">
+                    <div class="form-hint" style="font-size:0.95rem;">
+                        ❌ Você precisa ter um plano <strong>Premium pessoal</strong> ativo para ativar o Premium
+                        neste servidor. Adquira o Premium no nosso servidor oficial ou use <code>/vip status</code>
+                        no Discord para conferir seu plano.
+                    </div>
+                </div>
+
+                <div id="premium-content" style="display:none">
+                    <div class="form-group">
+                        <label class="form-label">Status neste servidor</label>
+                        <div id="premium-guild-badge" style="font-weight:600;font-size:1rem;">—</div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Seus servidores com Premium ativo</label>
+                        <div id="premium-count-badge" class="form-hint" style="font-size:0.9rem;">—</div>
+                        <ul id="premium-guild-list" style="margin:6px 0 0 0;padding-left:18px;font-size:0.9rem;color:var(--text-muted, #9ca3af);"></ul>
+                    </div>
+
+                    <div style="display:flex;gap:10px;margin-top:14px;">
+                        <button class="btn-save" id="premium-btn-activate" onclick="activateServerPremium()">💎 Ativar Premium neste servidor</button>
+                        <button class="msg-mode-btn" id="premium-btn-deactivate" onclick="deactivateServerPremium()" style="display:none">🗑️ Remover Premium deste servidor</button>
+                    </div>
+                    <p class="form-hint" id="premium-limit-hint" style="margin-top:10px;"></p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ── CRYSTAL CODES — TOKENS ── -->
+        <section class="dash-section" id="tab-crystalcodes-tokens">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">🔑</span>
+                    <div>
+                        <h2 class="dash-card-title">Tokens da Crystal Codes</h2>
+                        <p class="dash-card-desc">
+                            Gere um token para autorizar seus scripts <strong>Crystal Codes</strong> a rodar
+                            neste servidor. Guarde-o com carinho: ele só é exibido uma vez, na hora da criação.
+                            Veja a <a href="https://docs.crystalbot.xyz/docs/crystal-codes" target="_blank" style="color:var(--purple);">documentação da linguagem</a>
+                            para aprender a escrever seus próprios scripts <code>.cc</code>.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="toggle-label">
+                        <span class="form-label" style="margin-bottom:0;">Execução da Crystal Codes neste servidor</span>
+                        <input type="checkbox" id="crys-engine-toggle" onchange="toggleCrystalCodesEngine()">
+                    </label>
+                    <span class="form-hint" id="crys-engine-hint">Carregando status…</span>
+                </div>
+
+                <hr class="form-divider">
+
+                <div class="form-group">
+                    <label class="form-label">Nome do novo token</label>
+                    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                        <input class="form-input" id="crys-token-name" type="text" maxlength="40" placeholder="ex: script-boas-vindas" style="flex:1; min-width:220px;">
+                        <button class="btn-save" type="button" onclick="createCrystalToken()">➕ Gerar token</button>
+                    </div>
+                    <span class="form-hint">Máximo de <code>5</code> tokens ativos por servidor. Cada token só funciona para <strong>este</strong> servidor (ID <code>{{ guild.id }}</code>).</span>
+                </div>
+
+                <div id="crys-token-reveal" class="form-group" style="display:none;">
+                    <label class="form-label">✅ Copie agora — não será mostrado de novo</label>
+                    <div style="display:flex; gap:8px;">
+                        <input class="form-input" id="crys-token-reveal-value" type="text" readonly style="font-family:monospace;">
+                        <button class="msg-mode-btn" type="button" onclick="copyCrystalToken()">📋 Copiar</button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Tokens ativos</label>
+                    <div id="crys-token-list"><p class="no-items-hint">Carregando…</p></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ── CRYSTAL CODES — ARQUIVOS ── -->
+        <section class="dash-section" id="tab-crystalcodes-arquivos">
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">📁</span>
+                    <div>
+                        <h2 class="dash-card-title">Arquivos da Crystal Codes</h2>
+                        <p class="dash-card-desc">
+                            Gerencie os arquivos <code>.cc</code> deste servidor: faça upload de um <code>.zip</code> com
+                            seus scripts, baixe tudo de volta ou edite um arquivo diretamente aqui pelo navegador.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                        <button class="btn-save" type="button" onclick="document.getElementById('crys-file-upload-input').click()">⬆️ Upload .zip</button>
+                        <input type="file" id="crys-file-upload-input" accept=".zip" style="display:none" onchange="uploadCrystalFiles(this.files[0])">
+                        <button class="msg-mode-btn" type="button" onclick="downloadCrystalFiles()">⬇️ Baixar .zip</button>
+                        <button class="msg-mode-btn" type="button" onclick="openNewCrystalFile()">📄 Novo arquivo</button>
+                    </div>
+                    <span class="form-hint">O upload de um <code>.zip</code> substitui os arquivos com o mesmo nome. Apenas arquivos <code>.cc</code> dentro do zip são importados.</span>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Arquivos (<span id="crys-file-count">0</span>)</label>
+                    <div id="crys-file-list"><p class="no-items-hint">Carregando…</p></div>
+                </div>
+
+                <div id="crys-file-editor" class="form-group" style="display:none;">
+                    <hr class="form-divider">
+                    <label class="form-label">Editando: <span id="crys-file-editor-name">—</span></label>
+                    <textarea class="form-textarea" id="crys-file-editor-content" style="min-height:320px; font-family:monospace; font-size:0.85rem;" placeholder='faceta &quot;minha_faceta&quot; {&#10;    quando membro_entrou(membro) {&#10;        enviar(canal: &quot;#geral&quot;, texto: &quot;Bem-vindo, {membro.mencao}!&quot;)&#10;    }&#10;}'></textarea>
+                    <div style="display:flex; gap:10px; margin-top:12px;">
+                        <button class="btn-save" type="button" onclick="saveCrystalFile()">💾 Salvar arquivo</button>
+                        <button class="msg-mode-btn" type="button" onclick="deleteCrystalFile()" style="color:#f87171;">🗑️ Excluir</button>
+                        <button class="msg-mode-btn" type="button" onclick="closeCrystalFileEditor()">Fechar</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+</div>
+{% endblock %}
+
+{% block extra_script %}
+<script>
+const GUILD_ID = "{{ guild.id }}";
+
+// ── MENU HAMBÚRGUER ─────────────────────────────────────────────────────────
+const dashMenuBtn = document.getElementById('dashMenuBtn');
+const dashMenuPanel = document.getElementById('dashMenuPanel');
+const dashMenuOverlay = document.getElementById('dashMenuOverlay');
+const dashMenuCurrent = document.getElementById('dashMenuCurrent');
+
+function openDashMenu() {
+    dashMenuPanel.classList.add('open');
+    dashMenuOverlay.classList.add('open');
+}
+function closeDashMenu() {
+    dashMenuPanel.classList.remove('open');
+    dashMenuOverlay.classList.remove('open');
+}
+dashMenuBtn.addEventListener('click', () => {
+    dashMenuPanel.classList.contains('open') ? closeDashMenu() : openDashMenu();
+});
+dashMenuOverlay.addEventListener('click', closeDashMenu);
+
+// ── TABS ──────────────────────────────────────────────────────────────────────
+document.querySelectorAll('.dash-sidenav-item').forEach(item => {
+    item.addEventListener('click', e => {
+        e.preventDefault();
+        document.querySelectorAll('.dash-sidenav-item').forEach(i => i.classList.remove('active'));
+        document.querySelectorAll('.dash-section').forEach(s => s.classList.remove('active'));
+        item.classList.add('active');
+        document.getElementById('tab-' + item.dataset.tab).classList.add('active');
+        dashMenuCurrent.textContent = '· ' + item.textContent.trim();
+        closeDashMenu();
+        window.scrollTo({ top: document.querySelector('.dash-menu-bar').offsetTop - 20, behavior: 'smooth' });
+        if (item.dataset.tab === 'crystalcodes-tokens') loadCrystalTokens();
+        if (item.dataset.tab === 'crystalcodes-arquivos') loadCrystalFiles();
+    });
+});
+
+// ── TOAST ─────────────────────────────────────────────────────────────────────
+function showToast(msg, ok = true) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'toast ' + (ok ? 'toast-ok' : 'toast-err') + ' toast-show';
+    clearTimeout(t._timeout);
+    t._timeout = setTimeout(() => t.classList.remove('toast-show'), 3000);
+}
+
+// ── PLACEHOLDER INSERT ────────────────────────────────────────────────────────
+function insertVar(id, value) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const start = el.selectionStart, end = el.selectionEnd;
+    el.value = el.value.substring(0, start) + value + el.value.substring(end);
+    el.focus();
+    el.setSelectionRange(start + value.length, start + value.length);
+    el.dispatchEvent(new Event('input'));
+}
+
+// Catálogo COMPLETO de placeholders suportados pelo bot (não só os que têm
+// atalho/chip na tela) — todos podem ser usados em qualquer campo de texto
+// marcado com data-var-ctx.
+const PLACEHOLDER_CATALOG = {
+    member: [
+        ['{user}', 'Menção do usuário'],
+        ['{user.mention}', 'Menção do usuário'],
+        ['{user.name}', 'Nome de exibição'],
+        ['{user.tag}', 'Nome#0000'],
+        ['{user.id}', 'ID do usuário'],
+        ['{guild}', 'Nome do servidor'],
+        ['{guild.name}', 'Nome do servidor'],
+        ['{server}', 'Nome do servidor'],
+        ['{guild.id}', 'ID do servidor'],
+        ['{guild.size}', 'Quantidade de membros'],
+        ['{members}', 'Quantidade de membros'],
+        ['{member_count}', 'Quantidade de membros'],
+    ],
+    xp: [
+        ['{user}', 'Menção do usuário'],
+        ['{user.name}', 'Nome de exibição'],
+        ['{level}', 'Nível atingido'],
+        ['{guild}', 'Nome do servidor'],
+    ],
+};
+
+function injectPlaceholderMenus() {
+    document.querySelectorAll('[data-var-ctx]').forEach(el => {
+        if (el.dataset.varMenuDone) return;
+        el.dataset.varMenuDone = '1';
+        const ctx = el.dataset.varCtx;
+        const opts = PLACEHOLDER_CATALOG[ctx] || [];
+        if (!opts.length) return;
+        const sel = document.createElement('select');
+        sel.className = 'var-menu-select';
+        sel.innerHTML = '<option value="">➕ Inserir variável...</option>' +
+            opts.map(([v, label]) => `<option value="${v}">${v} — ${label}</option>`).join('');
+        sel.addEventListener('change', () => {
+            if (sel.value) insertVar(el.id, sel.value);
+            sel.value = '';
+        });
+        el.insertAdjacentElement('afterend', sel);
+    });
+}
+injectPlaceholderMenus();
+
+// ── HTML ESCAPE ───────────────────────────────────────────────────────────────
+function escHtml(str) {
+    return (str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// Mapa id -> nome de canal, usado nas listas (painéis de ticket, canais armadilha).
+const CHANNEL_NAMES = {
+    {% for ch in channels %}"{{ ch.id }}": {{ ch.name | tojson }},{% endfor %}
+};
+
+// ── EMBED BUILDER ─────────────────────────────────────────────────────────────
+function initEmbedBuilder(prefix) {
+    const grp        = document.getElementById(prefix + '-mode-grp');
+    const modeInput  = document.getElementById(prefix + '-mode');
+    const textPanel  = document.getElementById(prefix + '-text-panel');
+    const embedPanel = document.getElementById(prefix + '-embed-panel');
+    if (!grp) return;
+
+    function applyMode(mode) {
+        modeInput.value = mode;
+        textPanel.style.display  = (mode === 'embed') ? 'none' : '';
+        embedPanel.style.display = (mode === 'text')  ? 'none' : '';
+        grp.querySelectorAll('.msg-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.val === mode));
+    }
+    grp.querySelectorAll('.msg-mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => applyMode(btn.dataset.val));
+    });
+    applyMode(modeInput.value || 'text');
+
+    const ids = ['title','desc','footer','color','image','thumbnail'];
+    ids.forEach(field => {
+        const el = document.getElementById(prefix + '-embed-' + field);
+        if (el) {
+            el.addEventListener('input', () => updatePreview(prefix));
+            el.addEventListener('change', () => updatePreview(prefix));
+        }
+    });
+    updatePreview(prefix);
+}
+
+// Renderização leve de markdown do Discord (negrito/itálico/riscado/código),
+// só para a pré-visualização ficar parecida com o resultado real.
+function renderDiscordMarkdown(str) {
+    let s = escHtml(str || '');
+    s = s.replace(/```([\s\S]*?)```/g, '<code class="dep-code-block">$1</code>');
+    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    s = s.replace(/__([^_]+)__/g, '<u>$1</u>');
+    s = s.replace(/~~([^~]+)~~/g, '<s>$1</s>');
+    s = s.replace(/\n/g, '<br>');
+    return s;
+}
+
+function updatePreview(prefix) {
+    const g = id => document.getElementById(prefix + '-embed-' + id);
+    const s = id => document.getElementById(prefix + '-dep-' + id);
+    const color     = g('color')     ? g('color').value     : '#5865F2';
+    const title     = g('title')     ? g('title').value     : '';
+    const desc      = g('desc')      ? g('desc').value      : '';
+    const footer    = g('footer')    ? g('footer').value    : '';
+    const image     = g('image')     ? g('image').value     : '';
+    const thumbSel  = g('thumbnail') ? g('thumbnail').value : '';
+
+    if (s('bar'))    s('bar').style.background = color;
+    if (s('title'))  s('title').innerHTML = renderDiscordMarkdown(title);
+    if (s('desc'))   s('desc').innerHTML  = renderDiscordMarkdown(desc);
+    if (s('footer')) s('footer').textContent = footer;
+    if (s('image'))  { s('image').src = image; s('image').style.display = image ? '' : 'none'; }
+
+    if (s('thumb')) {
+        // Mostra um placeholder visual quando a opção é "avatar"/"ícone do servidor",
+        // já que a URL real só existe no Discord — e a URL direta quando informada.
+        let thumbUrl = '';
+        if (thumbSel === 'user_avatar' || thumbSel === 'guild_icon') {
+            thumbUrl = '{{ guild.icon_url or "" }}' || '';
+        } else if (thumbSel && thumbSel.startsWith('http')) {
+            thumbUrl = thumbSel;
+        }
+        s('thumb').src = thumbUrl;
+        s('thumb').style.display = thumbUrl ? '' : 'none';
+    }
+
+    const fieldsWrap = s('fields');
+    if (fieldsWrap) {
+        const fields = (embedFields[prefix] || []);
+        fieldsWrap.innerHTML = fields.map(f => `
+            <div class="dep-field ${f.inline ? 'dep-field-inline' : ''}">
+                <div class="dep-field-name">${renderDiscordMarkdown(f.name)}</div>
+                <div class="dep-field-value">${renderDiscordMarkdown(f.value)}</div>
+            </div>
+        `).join('');
+    }
+
+    const lbl = document.getElementById(prefix + '-embed-color-label');
+    if (lbl) lbl.textContent = color;
+}
+
+// ── EMBED FIELDS ──────────────────────────────────────────────────────────────
+// Precisa ser declarado ANTES de chamar initEmbedBuilder/updatePreview abaixo,
+// já que updatePreview() lê embedFields[prefix] de forma síncrona.
+const embedFields = {
+    wc: {{ (cfg.welcome_embed.get('fields') or []) | tojson }},
+    wd: {{ (cfg.welcome_dm_embed.get('fields') or []) | tojson }},
+    lv: {{ (cfg.leave_embed.get('fields') or []) | tojson }},
+    xp: {{ (cfg.xp_embed.get('fields') or []) | tojson }},
+};
+
+['wc','wd','lv','xp'].forEach(initEmbedBuilder);
+
+
+function renderFields(prefix) {
+    const list = document.getElementById(prefix + '-embed-fields-list');
+    if (!list) return;
+    const fields = embedFields[prefix] || [];
+    if (!fields.length) {
+        list.innerHTML = '<p class="no-items-hint">Nenhum field adicionado.</p>';
+    } else {
+        list.innerHTML = fields.map((f, i) => `
+            <div class="field-item">
+                <div class="field-item-content">
+                    <span class="field-item-name">${escHtml(f.name)}</span>
+                    <span class="field-item-value">${escHtml(f.value)}</span>
+                    ${f.inline ? '<span class="field-item-inline">inline</span>' : ''}
+                </div>
+                <div class="field-item-actions">
+                    <button type="button" class="chip" onclick="editField('${prefix}',${i})">✏️</button>
+                    <button type="button" class="chip" onclick="removeField('${prefix}',${i})" style="color:#f87171">🗑️</button>
+                </div>
+            </div>
+        `).join('');
+    }
+    updatePreview(prefix);
+}
+
+function openAddField(prefix) {
+    document.getElementById(prefix + '-field-edit-idx').value = '-1';
+    document.getElementById(prefix + '-field-name').value = '';
+    document.getElementById(prefix + '-field-value').value = '';
+    document.getElementById(prefix + '-field-inline').checked = false;
+    document.getElementById(prefix + '-field-form').style.display = '';
+    document.getElementById(prefix + '-add-field-btn').style.display = 'none';
+}
+
+function cancelField(prefix) {
+    document.getElementById(prefix + '-field-form').style.display = 'none';
+    document.getElementById(prefix + '-add-field-btn').style.display = '';
+}
+
+function saveField(prefix) {
+    const name  = document.getElementById(prefix + '-field-name').value.trim();
+    const value = document.getElementById(prefix + '-field-value').value.trim();
+    if (!name || !value) { showToast('❌ Nome e valor são obrigatórios!', false); return; }
+    const inline = document.getElementById(prefix + '-field-inline').checked;
+    const field = { name, value, inline };
+    const idx = parseInt(document.getElementById(prefix + '-field-edit-idx').value);
+    if (!embedFields[prefix]) embedFields[prefix] = [];
+    if (idx >= 0) embedFields[prefix][idx] = field;
+    else embedFields[prefix].push(field);
+    cancelField(prefix);
+    renderFields(prefix);
+}
+
+function editField(prefix, i) {
+    const f = embedFields[prefix][i];
+    document.getElementById(prefix + '-field-edit-idx').value = i;
+    document.getElementById(prefix + '-field-name').value  = f.name;
+    document.getElementById(prefix + '-field-value').value = f.value;
+    document.getElementById(prefix + '-field-inline').checked = f.inline;
+    document.getElementById(prefix + '-field-form').style.display = '';
+    document.getElementById(prefix + '-add-field-btn').style.display = 'none';
+}
+
+function removeField(prefix, i) {
+    embedFields[prefix].splice(i, 1);
+    renderFields(prefix);
+}
+
+['wc','wd','lv','xp'].forEach(renderFields);
+
+// ── SELECT OPTIONS (TICKETS) ──────────────────────────────────────────────────
+// Estado do construtor de painel (usado tanto para criar quanto para editar um
+// painel existente — ver openPainelBuilder()/editPainel() mais abaixo).
+let ticketSelectOptions = [];
+
+function renderSelectOptions() {
+    const list = document.getElementById('ticket-select-options-list');
+    if (!list) return;
+    if (!ticketSelectOptions.length) {
+        list.innerHTML = '<p class="no-items-hint">Nenhuma opção adicionada. Adicione até 25 opções.</p>';
+        return;
+    }
+    list.innerHTML = ticketSelectOptions.map((opt, i) => `
+        <div class="field-item">
+            <div class="field-item-content">
+                <span class="field-item-name">${opt.emoji ? escHtml(opt.emoji) + ' ' : ''}${escHtml(opt.label)}</span>
+                ${opt.description ? `<span class="field-item-value">${escHtml(opt.description)}</span>` : ''}
+                ${opt.categoria ? `<span class="field-item-inline">→ ${escHtml(opt.categoria)}</span>` : ''}
+            </div>
+            <div class="field-item-actions">
+                <button type="button" class="chip" onclick="editSelectOption(${i})">✏️</button>
+                <button type="button" class="chip" onclick="removeSelectOption(${i})" style="color:#f87171">🗑️</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function openAddSelectOption() {
+    document.getElementById('ticket-opt-edit-idx').value = '-1';
+    document.getElementById('ticket-opt-emoji').value = '';
+    document.getElementById('ticket-opt-label').value = '';
+    document.getElementById('ticket-opt-description').value = '';
+    document.getElementById('ticket-opt-categoria').value = '';
+    document.getElementById('ticket-opt-form').style.display = '';
+    document.getElementById('ticket-add-opt-btn').style.display = 'none';
+}
+
+function cancelSelectOption() {
+    document.getElementById('ticket-opt-form').style.display = 'none';
+    document.getElementById('ticket-add-opt-btn').style.display = '';
+}
+
+function saveSelectOption() {
+    const label = document.getElementById('ticket-opt-label').value.trim().slice(0, 100);
+    if (!label) { showToast('❌ Label é obrigatório!', false); return; }
+    if (ticketSelectOptions.length >= 25 && parseInt(document.getElementById('ticket-opt-edit-idx').value) < 0) {
+        showToast('❌ Máximo de 25 opções atingido.', false); return;
+    }
+    const opt = {
+        emoji:       document.getElementById('ticket-opt-emoji').value.trim(),
+        label,
+        description: document.getElementById('ticket-opt-description').value.trim().slice(0, 100),
+        categoria:   document.getElementById('ticket-opt-categoria').value.trim(),
+    };
+    const idx = parseInt(document.getElementById('ticket-opt-edit-idx').value);
+    if (idx >= 0) ticketSelectOptions[idx] = opt;
+    else ticketSelectOptions.push(opt);
+    cancelSelectOption();
+    renderSelectOptions();
+}
+
+function editSelectOption(i) {
+    const opt = ticketSelectOptions[i];
+    document.getElementById('ticket-opt-edit-idx').value = i;
+    document.getElementById('ticket-opt-emoji').value = opt.emoji || '';
+    document.getElementById('ticket-opt-label').value = opt.label || '';
+    document.getElementById('ticket-opt-description').value = opt.description || '';
+    document.getElementById('ticket-opt-categoria').value = opt.categoria || '';
+    document.getElementById('ticket-opt-form').style.display = '';
+    document.getElementById('ticket-add-opt-btn').style.display = 'none';
+}
+
+function removeSelectOption(i) {
+    ticketSelectOptions.splice(i, 1);
+    renderSelectOptions();
+}
+
+// ── TICKET PANEL TYPE ─────────────────────────────────────────────────────────
+// Um único listener por botão (registrado uma vez); reaplicável a qualquer
+// momento via applyTicketPanelType(), inclusive ao abrir o construtor para
+// criar ou editar um painel.
+function applyTicketPanelType(type) {
+    const grp         = document.getElementById('ticket-panel-type-grp');
+    const input       = document.getElementById('ticket-panel-type');
+    const selectPanel = document.getElementById('ticket-select-panel');
+    const buttonsPanel = document.getElementById('ticket-buttons-panel');
+    input.value = type;
+    selectPanel.style.display  = (type === 'select')  ? '' : 'none';
+    buttonsPanel.style.display = (type === 'buttons') ? '' : 'none';
+    grp.querySelectorAll('.msg-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.val === type));
+}
+document.getElementById('ticket-panel-type-grp').querySelectorAll('.msg-mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => applyTicketPanelType(btn.dataset.val));
+});
+applyTicketPanelType('buttons');
+renderSelectOptions();
+
+// ── HELPERS ───────────────────────────────────────────────────────────────────
+function val(id)     { const el = document.getElementById(id); return el ? el.value.trim() : ''; }
+function checked(id) { const el = document.getElementById(id); return el ? el.checked : false; }
+
+function getEmbed(prefix) {
+    return {
+        title:       val(prefix + '-embed-title'),
+        description: val(prefix + '-embed-desc'),
+        color:       val(prefix + '-embed-color') || '#5865F2',
+        footer:      val(prefix + '-embed-footer'),
+        thumbnail:   val(prefix + '-embed-thumbnail'),
+        image:       val(prefix + '-embed-image'),
+        fields:      embedFields[prefix] || [],
+    };
+}
+
+// ── SAVE ──────────────────────────────────────────────────────────────────────
+async function save(section) {
+    let payload = { section };
+
+    if (section === 'geral') {
+        payload.prefix = val('geral-prefix') || '*';
+    }
+    else if (section === 'logs') {
+        payload.channel = val('logs-channel');
+    }
+    else if (section === 'welcome') {
+        payload.enabled     = checked('welcome-enabled');
+        payload.channel     = val('welcome-channel');
+        payload.mode        = val('wc-mode') || 'text';
+        payload.message     = val('welcome-message');
+        payload.embed       = getEmbed('wc');
+        payload.dm_enabled  = checked('welcome-dm');
+        payload.dm_mode     = val('wd-mode') || 'text';
+        payload.dm_message  = val('welcome-dm-msg');
+        payload.dm_embed    = getEmbed('wd');
+    }
+    else if (section === 'leave') {
+        payload.enabled = checked('leave-enabled');
+        payload.channel = val('leave-channel');
+        payload.mode    = val('lv-mode') || 'text';
+        payload.message = val('leave-message');
+        payload.embed   = getEmbed('lv');
+    }
+    else if (section === 'tickets') {
+        payload.log_channel    = val('ticket-log');
+        payload.category_name  = val('ticket-category');
+        payload.staff_roles    = Array.from(
+            document.querySelectorAll('#ticket-staff-roles input:checked')
+        ).map(i => i.value);
+    }
+    else if (section === 'xp') {
+        payload.channel = val('xp-channel');
+        payload.mode    = val('xp-mode') || 'text';
+        payload.message = val('xp-message');
+        payload.embed   = getEmbed('xp');
+    }
+    else if (section === 'parcerias') {
+        payload.channel   = val('parceria-channel');
+        payload.status    = checked('parceria-status');
+        payload.titulo    = val('pt-embed-title');
+        payload.descricao = val('pt-embed-desc') || '{texto}';
+        payload.footer    = val('pt-embed-footer');
+        payload.cor       = val('pt-embed-color') || '#00ff00';
+        payload.thumbnail = val('pt-embed-thumbnail');
+        payload.banner    = val('pt-embed-image');
+        payload.invite    = val('pt-invite');
+    }
+    else if (section === 'iamod') {
+        payload.ativo            = checked('iamod-ativo');
+        payload.bloqueador_links = checked('iamod-bloqueador-links');
+        payload.prompt           = val('iamod-prompt');
+        payload.mute_duracao     = val('iamod-mute-duracao') || 60;
+        payload.warn1            = val('iamod-warn1');
+        payload.limite           = val('iamod-limite') || 3;
+        payload.punicao_limite   = val('iamod-punicao-limite');
+        payload.cc_ativo         = checked('iamod-cc-ativo');
+        payload.cc_dias          = val('iamod-cc-dias') || 7;
+        payload.cc_punicao       = val('iamod-cc-punicao');
+    }
+    else if (section === 'iamod_traps') {
+        payload.traps = iamodTraps;
+    }
+
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/save`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const json = await r.json();
+        if (json.ok) showToast('✅ Configuração salva com sucesso!');
+        else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (err) {
+        showToast('❌ Falha na requisição.', false);
+    }
+}
+
+// ── PREMIUM DE SERVIDOR ──────────────────────────────────────────────────────
+// Segue o mesmo padrão de proxy usado no resto da dashboard (fetch em
+// /api/dashboard/... — o backend do site é quem injeta o access_token/user_id
+// da sessão e repassa pro serviço interno). Precisa existir no site:
+//   GET  /api/dashboard/premium/me                -> /internal/user/<user_id>/premium
+//   POST /api/dashboard/<gid>/premium/activate     -> /internal/guild/<gid>/premium/activate
+//   POST /api/dashboard/<gid>/premium/deactivate   -> /internal/guild/<gid>/premium/deactivate
+const SERVER_PREMIUM_ATIVO_INICIAL = {{ 'true' if cfg.server_premium_ativo else 'false' }};
+let premiumMeCache = null;
+
+async function loadPremiumTab() {
+    const locked = document.getElementById('premium-locked');
+    const content = document.getElementById('premium-content');
+
+    try {
+        const r = await fetch('/api/dashboard/premium/me');
+        const json = await r.json();
+        if (!json.ok) throw new Error(json.error || 'erro');
+        premiumMeCache = json;
+
+        if (!json.premium_ativo) {
+            locked.style.display = 'block';
+            content.style.display = 'none';
+            return;
+        }
+
+        locked.style.display = 'none';
+        content.style.display = 'block';
+
+        const guildAtivo = SERVER_PREMIUM_ATIVO_INICIAL || (json.servidores_premium || []).includes(String(GUILD_ID));
+        const badge = document.getElementById('premium-guild-badge');
+        badge.textContent = guildAtivo ? '🟢 Ativo neste servidor' : '🔴 Inativo neste servidor';
+        badge.style.color = guildAtivo ? '#4ade80' : '#f87171';
+
+        const qtd = (json.servidores_premium || []).length;
+        const max = json.max_servidores || 3;
+        document.getElementById('premium-count-badge').textContent = `${qtd}/${max} servidores`;
+
+        const lista = document.getElementById('premium-guild-list');
+        lista.innerHTML = '';
+        (json.servidores_premium || []).forEach(gid => {
+            const li = document.createElement('li');
+            li.textContent = gid === String(GUILD_ID) ? `${gid} (este servidor)` : gid;
+            lista.appendChild(li);
+        });
+
+        const btnAtivar = document.getElementById('premium-btn-activate');
+        const btnRemover = document.getElementById('premium-btn-deactivate');
+        const hint = document.getElementById('premium-limit-hint');
+
+        if (guildAtivo) {
+            btnAtivar.style.display = 'none';
+            btnRemover.style.display = 'inline-block';
+            hint.textContent = '';
+        } else {
+            btnRemover.style.display = 'none';
+            if (qtd >= max) {
+                btnAtivar.disabled = true;
+                hint.textContent = `Você atingiu o limite de ${max} servidores com Premium ativo. Remova o Premium de outro servidor antes de ativar aqui.`;
+            } else {
+                btnAtivar.disabled = false;
+                hint.textContent = `Você pode ativar em mais ${max - qtd} servidor(es).`;
+            }
+        }
+    } catch (err) {
+        locked.style.display = 'block';
+        content.style.display = 'none';
+    }
+}
+
+async function activateServerPremium() {
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/premium/activate`, { method: 'POST' });
+        const json = await r.json();
+        if (json.ok) {
+            showToast('✅ Premium ativado neste servidor!');
+            loadPremiumTab();
+        } else {
+            showToast('❌ ' + (json.error || 'Não foi possível ativar.'), false);
+        }
+    } catch (err) {
+        showToast('❌ Falha na requisição.', false);
+    }
+}
+
+async function deactivateServerPremium() {
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/premium/deactivate`, { method: 'POST' });
+        const json = await r.json();
+        if (json.ok) {
+            showToast('✅ Premium removido deste servidor.');
+            loadPremiumTab();
+        } else {
+            showToast('❌ ' + (json.error || 'Não foi possível remover.'), false);
+        }
+    } catch (err) {
+        showToast('❌ Falha na requisição.', false);
+    }
+}
+
+document.querySelector('.dash-sidenav-item[data-tab="premium"]').addEventListener('click', () => {
+    if (!premiumMeCache) loadPremiumTab();
+});
+
+function getPureEmbed(prefix) {
+    return {
+        title:       val(prefix + '-embed-title'),
+        description: val(prefix + '-embed-desc'),
+        color:       val(prefix + '-embed-color') || '#5865F2',
+        footer:      val(prefix + '-embed-footer'),
+        thumbnail:   val(prefix + '-embed-thumbnail'),
+        image:       val(prefix + '-embed-image'),
+    };
+}
+
+function initPureEmbedBuilder(prefix) {
+    const ids = ['title', 'desc', 'footer', 'color', 'image', 'thumbnail'];
+    ids.forEach(field => {
+        const el = document.getElementById(prefix + '-embed-' + field);
+        if (el) {
+            el.addEventListener('input', () => updatePreview(prefix));
+            el.addEventListener('change', () => updatePreview(prefix));
+        }
+    });
+    updatePreview(prefix);
+}
+['tp', 'pt', 'cc'].forEach(initPureEmbedBuilder);
+
+// ── BOTÕES DO PAINEL DE TICKETS ────────────────────────────────────────────────
+let ticketButtons = [];
+
+function renderTicketButtons() {
+    const list = document.getElementById('ticket-buttons-list');
+    if (!list) return;
+    if (!ticketButtons.length) {
+        list.innerHTML = '<p class="no-items-hint">Nenhum botão adicionado. Adicione até 25.</p>';
+        return;
+    }
+    list.innerHTML = ticketButtons.map((b, i) => `
+        <div class="field-item">
+            <div class="field-item-content">
+                <span class="field-item-name">${b.emoji ? escHtml(b.emoji) + ' ' : ''}${escHtml(b.label)}</span>
+                ${b.categoria ? `<span class="field-item-inline">→ ${escHtml(b.categoria)}</span>` : ''}
+            </div>
+            <div class="field-item-actions">
+                <button type="button" class="chip" onclick="editTicketButton(${i})">✏️</button>
+                <button type="button" class="chip" onclick="removeTicketButton(${i})" style="color:#f87171">🗑️</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function openAddTicketButton() {
+    document.getElementById('ticket-btn-edit-idx').value = '-1';
+    document.getElementById('ticket-btn-emoji').value = '';
+    document.getElementById('ticket-btn-label').value = '';
+    document.getElementById('ticket-btn-categoria').value = '';
+    document.getElementById('ticket-btn-form').style.display = '';
+    document.getElementById('ticket-add-btn-btn').style.display = 'none';
+}
+function cancelTicketButton() {
+    document.getElementById('ticket-btn-form').style.display = 'none';
+    document.getElementById('ticket-add-btn-btn').style.display = '';
+}
+function saveTicketButton() {
+    const label = document.getElementById('ticket-btn-label').value.trim().slice(0, 80);
+    if (!label) { showToast('❌ Label é obrigatório!', false); return; }
+    if (ticketButtons.length >= 25 && parseInt(document.getElementById('ticket-btn-edit-idx').value) < 0) {
+        showToast('❌ Máximo de 25 botões atingido.', false); return;
+    }
+    const btn = {
+        emoji: document.getElementById('ticket-btn-emoji').value.trim(),
+        label,
+        categoria: document.getElementById('ticket-btn-categoria').value.trim(),
+    };
+    const idx = parseInt(document.getElementById('ticket-btn-edit-idx').value);
+    if (idx >= 0) ticketButtons[idx] = btn; else ticketButtons.push(btn);
+    cancelTicketButton();
+    renderTicketButtons();
+}
+function editTicketButton(i) {
+    const b = ticketButtons[i];
+    document.getElementById('ticket-btn-edit-idx').value = i;
+    document.getElementById('ticket-btn-emoji').value = b.emoji || '';
+    document.getElementById('ticket-btn-label').value = b.label || '';
+    document.getElementById('ticket-btn-categoria').value = b.categoria || '';
+    document.getElementById('ticket-btn-form').style.display = '';
+    document.getElementById('ticket-add-btn-btn').style.display = 'none';
+}
+function removeTicketButton(i) { ticketButtons.splice(i, 1); renderTicketButtons(); }
+renderTicketButtons();
+
+// ── PAINÉIS DE TICKET (lista + construtor) ─────────────────────────────────────
+// Cada painel já enviado vive em `ticket_config.paineis` (mesmo lugar que o
+// bot usa em `/ticket painel`). Criar/editar aqui chama a API, que envia ou
+// edita a mensagem no Discord diretamente — por isso o painel no servidor
+// muda automaticamente assim que você salva por aqui.
+let ticketPaineis = {{ (cfg.ticket_paineis or []) | tojson }};
+const TICKET_PAINEIS_LIMITE = {{ cfg.ticket_paineis_limite or 3 }};
+let painelBuilderId = null; // null = criando um painel novo; senão, id do painel em edição
+
+function renderPaineis() {
+    const list = document.getElementById('tp-list');
+    if (!list) return;
+    if (!ticketPaineis.length) {
+        list.innerHTML = '<p class="no-items-hint">Nenhum painel criado ainda.</p>';
+    } else {
+        list.innerHTML = ticketPaineis.map((p) => {
+            const chName = CHANNEL_NAMES[p.channel_id] || p.channel_id || '?';
+            const items = p.panel_type === 'select' ? (p.select_options || []) : (p.buttons || []);
+            const tipo = p.panel_type === 'select' ? '🔽 menu suspenso' : '🔘 botões';
+            return `
+            <div class="field-item">
+                <div class="field-item-content">
+                    <span class="field-item-name">${escHtml(p.title || 'Painel')}</span>
+                    <span class="field-item-value">#${escHtml(chName)} · ${items.length} item(ns) · ${tipo}</span>
+                </div>
+                <div class="field-item-actions">
+                    <button type="button" class="chip" onclick="editPainel('${p.id}')">✏️</button>
+                    <button type="button" class="chip" onclick="deletePainel('${p.id}')" style="color:#f87171">🗑️</button>
+                </div>
+            </div>`;
+        }).join('');
+    }
+    const countEl = document.getElementById('tp-count');
+    if (countEl) countEl.textContent = ticketPaineis.length;
+    const addBtn = document.getElementById('tp-add-btn');
+    if (addBtn) addBtn.disabled = ticketPaineis.length >= TICKET_PAINEIS_LIMITE;
+}
+
+function openPainelBuilder() {
+    if (ticketPaineis.length >= TICKET_PAINEIS_LIMITE) {
+        showToast(`❌ Limite de ${TICKET_PAINEIS_LIMITE} painéis de ticket atingido.`, false);
+        return;
+    }
+    painelBuilderId = null;
+    document.getElementById('tp-builder-title').textContent = 'Novo Painel';
+    document.getElementById('tp-channel').disabled = false;
+    document.getElementById('tp-channel').value = '';
+    document.getElementById('tp-embed-title').value = '';
+    document.getElementById('tp-embed-desc').value = '';
+    document.getElementById('tp-embed-color').value = '#5865F2';
+    document.getElementById('tp-embed-footer').value = 'Crystal Tickets';
+    document.getElementById('tp-embed-thumbnail').value = '';
+    document.getElementById('tp-embed-image').value = '';
+    ticketButtons = [];
+    ticketSelectOptions = [];
+    applyTicketPanelType('buttons');
+    renderTicketButtons();
+    renderSelectOptions();
+    updatePreview('tp');
+    document.getElementById('tp-builder-card').style.display = '';
+    document.getElementById('tp-builder-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closePainelBuilder() {
+    document.getElementById('tp-builder-card').style.display = 'none';
+}
+
+function editPainel(id) {
+    const p = ticketPaineis.find(x => x.id === id);
+    if (!p) return;
+    painelBuilderId = id;
+    document.getElementById('tp-builder-title').textContent = 'Editar Painel';
+    document.getElementById('tp-channel').value = p.channel_id || '';
+    document.getElementById('tp-channel').disabled = true;
+    document.getElementById('tp-embed-title').value = p.title || '';
+    document.getElementById('tp-embed-desc').value = p.description || '';
+    document.getElementById('tp-embed-color').value = p.color || '#5865F2';
+    document.getElementById('tp-embed-footer').value = p.footer || '';
+    document.getElementById('tp-embed-thumbnail').value = p.thumbnail || '';
+    document.getElementById('tp-embed-image').value = p.image || '';
+    ticketButtons = JSON.parse(JSON.stringify(p.buttons || []));
+    ticketSelectOptions = JSON.parse(JSON.stringify(p.select_options || []));
+    applyTicketPanelType(p.panel_type || 'buttons');
+    renderTicketButtons();
+    renderSelectOptions();
+    updatePreview('tp');
+    document.getElementById('tp-builder-card').style.display = '';
+    document.getElementById('tp-builder-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function deletePainel(id) {
+    if (!confirm('Apagar este painel? A mensagem também será removida do Discord.')) return;
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/tickets/paineis/${id}`, { method: 'DELETE' });
+        const json = await r.json();
+        if (json.ok) {
+            ticketPaineis = ticketPaineis.filter(p => p.id !== id);
+            renderPaineis();
+            showToast('✅ Painel removido.');
+        } else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+
+async function savePainel() {
+    const channel_id = val('tp-channel');
+    const panel_type = val('ticket-panel-type') || 'buttons';
+    const items = panel_type === 'select' ? ticketSelectOptions : ticketButtons;
+
+    if (!painelBuilderId && !channel_id) {
+        showToast('❌ Escolha um canal para enviar o painel.', false); return;
+    }
+    if (!items.length) {
+        showToast('❌ Adicione pelo menos 1 item ao painel.', false); return;
+    }
+
+    const payload = {
+        channel_id,
+        panel_type,
+        buttons: ticketButtons,
+        select_options: ticketSelectOptions,
+        panel_embed: getPureEmbed('tp'),
+    };
+
+    try {
+        const isEdit = !!painelBuilderId;
+        const url = isEdit
+            ? `/api/dashboard/${GUILD_ID}/tickets/paineis/${painelBuilderId}`
+            : `/api/dashboard/${GUILD_ID}/tickets/paineis`;
+        const r = await fetch(url, {
+            method: isEdit ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const json = await r.json();
+        if (!json.ok) { showToast('❌ Erro: ' + (json.error || 'desconhecido'), false); return; }
+
+        const entry = {
+            id: isEdit ? painelBuilderId : json.id,
+            channel_id: isEdit ? ticketPaineis.find(p => p.id === painelBuilderId).channel_id : channel_id,
+            panel_type, buttons: payload.buttons, select_options: payload.select_options,
+            title: payload.panel_embed.title, description: payload.panel_embed.description,
+            color: payload.panel_embed.color, footer: payload.panel_embed.footer,
+            thumbnail: payload.panel_embed.thumbnail, image: payload.panel_embed.image,
+        };
+        const idx = ticketPaineis.findIndex(p => p.id === entry.id);
+        if (idx >= 0) ticketPaineis[idx] = entry; else ticketPaineis.push(entry);
+        renderPaineis();
+        closePainelBuilder();
+        showToast(isEdit ? '✅ Painel atualizado! A mensagem no Discord já foi editada.' : '✅ Painel criado e enviado no Discord!');
+    } catch (e) {
+        showToast('❌ Falha na requisição.', false);
+    }
+}
+
+renderPaineis();
+
+// ── CANAIS ARMADILHA (IA MODERAÇÃO) ────────────────────────────────────────────
+let iamodTraps = {{ (cfg.iamod_traps or []) | tojson }};
+
+function renderIamodTraps() {
+    const list = document.getElementById('iamod-traps-list');
+    if (!list) return;
+    if (!iamodTraps.length) {
+        list.innerHTML = '<p class="no-items-hint">Nenhum canal armadilha configurado.</p>';
+        return;
+    }
+    list.innerHTML = iamodTraps.map((t, i) => `
+        <div class="field-item">
+            <div class="field-item-content">
+                <span class="field-item-name">#${escHtml(CHANNEL_NAMES[t.channel_id] || t.channel_id)}</span>
+                <span class="field-item-value">${escHtml(t.punicao)}${t.prompt_extra ? ' · avaliado pela IA' : ' · sempre'}</span>
+            </div>
+            <div class="field-item-actions">
+                <button type="button" class="chip" onclick="editTrap(${i})">✏️</button>
+                <button type="button" class="chip" onclick="removeTrap(${i})" style="color:#f87171">🗑️</button>
+            </div>
+        </div>
+    `).join('');
+}
+function openAddTrap() {
+    document.getElementById('iamod-trap-edit-idx').value = '-1';
+    document.getElementById('iamod-trap-mute-min').value = '1440';
+    document.getElementById('iamod-trap-motivo').value = '';
+    document.getElementById('iamod-trap-prompt-extra').value = '';
+    document.getElementById('iamod-trap-punicao').value = 'ban';
+    document.getElementById('iamod-trap-form').style.display = '';
+    document.getElementById('iamod-add-trap-btn').style.display = 'none';
+}
+function cancelTrap() {
+    document.getElementById('iamod-trap-form').style.display = 'none';
+    document.getElementById('iamod-add-trap-btn').style.display = '';
+}
+function saveTrap() {
+    const channel_id = val('iamod-trap-channel');
+    if (!channel_id) { showToast('❌ Escolha um canal.', false); return; }
+    const idx = parseInt(document.getElementById('iamod-trap-edit-idx').value);
+    const dupIdx = iamodTraps.findIndex((t, i) => t.channel_id === channel_id && i !== idx);
+    if (dupIdx >= 0) { showToast('❌ Esse canal já é uma armadilha.', false); return; }
+    const trap = {
+        channel_id,
+        punicao: val('iamod-trap-punicao'),
+        mute_minutos: parseInt(val('iamod-trap-mute-min')) || 1440,
+        motivo: val('iamod-trap-motivo') || 'Mensagem em canal armadilha.',
+        prompt_extra: val('iamod-trap-prompt-extra'),
+    };
+    if (idx >= 0) iamodTraps[idx] = trap; else iamodTraps.push(trap);
+    cancelTrap();
+    renderIamodTraps();
+}
+function editTrap(i) {
+    const t = iamodTraps[i];
+    document.getElementById('iamod-trap-edit-idx').value = i;
+    document.getElementById('iamod-trap-channel').value = t.channel_id;
+    document.getElementById('iamod-trap-punicao').value = t.punicao;
+    document.getElementById('iamod-trap-mute-min').value = t.mute_minutos;
+    document.getElementById('iamod-trap-motivo').value = t.motivo;
+    document.getElementById('iamod-trap-prompt-extra').value = t.prompt_extra || '';
+    document.getElementById('iamod-trap-form').style.display = '';
+    document.getElementById('iamod-add-trap-btn').style.display = 'none';
+}
+function removeTrap(i) { iamodTraps.splice(i, 1); renderIamodTraps(); }
+renderIamodTraps();
+
+// ── COMANDOS PERSONALIZADOS ────────────────────────────────────────────────────
+let customCommands = {{ (cfg.custom_commands or []) | tojson }};
+let ccButtons = [];
+
+function renderCustomCommands() {
+    const list = document.getElementById('cc-list');
+    if (!list) return;
+    if (!customCommands.length) {
+        list.innerHTML = '<p class="no-items-hint">Nenhum comando personalizado ainda.</p>';
+        return;
+    }
+    list.innerHTML = customCommands.map((c, i) => `
+        <div class="field-item">
+            <div class="field-item-content">
+                <span class="field-item-name">/${escHtml(c.name)}</span>
+                <span class="field-item-value">${c.type === 'text' ? '💬 texto' : c.type === 'embed' ? '🎨 embed' : '📋 texto + embed'}</span>
+            </div>
+            <div class="field-item-actions">
+                <button type="button" class="chip" onclick="editCustomCommand(${i})">✏️</button>
+                <button type="button" class="chip" onclick="deleteCustomCommand('${c.name}')" style="color:#f87171">🗑️</button>
+            </div>
+        </div>
+    `).join('');
+}
+renderCustomCommands();
+
+// Wire up the Texto/Embed/Ambos toggle for the custom command builder — este
+// grupo não usa initEmbedBuilder (que é só para wc/wd/lv/xp) porque o builder
+// de comandos personalizados fica escondido até o usuário abrir, então
+// registramos o clique uma única vez aqui.
+function applyCcMode(mode) {
+    document.getElementById('cc-mode').value = mode;
+    document.getElementById('cc-text-panel').style.display  = (mode === 'embed') ? 'none' : '';
+    document.getElementById('cc-embed-panel').style.display = (mode === 'text')  ? 'none' : '';
+    document.getElementById('cc-mode-grp').querySelectorAll('.msg-mode-btn').forEach(
+        b => b.classList.toggle('active', b.dataset.val === mode)
+    );
+    updatePreview('cc');
+}
+document.getElementById('cc-mode-grp').querySelectorAll('.msg-mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => applyCcMode(btn.dataset.val));
+});
+
+function openCustomCommandBuilder(idx) {
+    document.getElementById('cc-builder-card').style.display = '';
+    if (idx === undefined) {
+        document.getElementById('cc-builder-title').textContent = 'Novo Comando';
+        document.getElementById('cc-original-name').value = '';
+        document.getElementById('cc-name').value = '';
+        document.getElementById('cc-text').value = '';
+        document.getElementById('cc-embed-title').value = '';
+        document.getElementById('cc-embed-desc').value = '';
+        document.getElementById('cc-embed-color').value = '#5865F2';
+        document.getElementById('cc-embed-footer').value = '';
+        document.getElementById('cc-embed-thumbnail').value = '';
+        document.getElementById('cc-embed-image').value = '';
+        document.getElementById('cc-mode').value = 'text';
+        ccButtons = [];
+    }
+    applyCcMode(document.getElementById('cc-mode').value);
+    renderCcButtons();
+    document.getElementById('cc-builder-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function closeCustomCommandBuilder() {
+    document.getElementById('cc-builder-card').style.display = 'none';
+}
+function editCustomCommand(i) {
+    const c = customCommands[i];
+    openCustomCommandBuilder(i);
+    document.getElementById('cc-builder-title').textContent = 'Editar /' + c.name;
+    document.getElementById('cc-original-name').value = c.name;
+    document.getElementById('cc-name').value = c.name;
+    document.getElementById('cc-mode').value = c.type || 'text';
+    document.getElementById('cc-text').value = c.text || '';
+    const e = c.embed || {};
+    document.getElementById('cc-embed-title').value = e.title || '';
+    document.getElementById('cc-embed-desc').value = e.description || '';
+    document.getElementById('cc-embed-color').value = e.color || '#5865F2';
+    document.getElementById('cc-embed-footer').value = e.footer || '';
+    document.getElementById('cc-embed-thumbnail').value = e.thumbnail || '';
+    document.getElementById('cc-embed-image').value = e.image || '';
+    ccButtons = JSON.parse(JSON.stringify(c.buttons || []));
+    openCustomCommandBuilder(i);
+}
+async function deleteCustomCommand(name) {
+    if (!confirm(`Apagar o comando /${name}? Isso não pode ser desfeito.`)) return;
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/custom-commands/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        const json = await r.json();
+        if (json.ok) {
+            customCommands = customCommands.filter(c => c.name !== name);
+            renderCustomCommands();
+            showToast('✅ Comando removido.');
+        } else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+async function saveCustomCommand() {
+    const payload = {
+        original_name: val('cc-original-name'),
+        name: val('cc-name').toLowerCase(),
+        type: val('cc-mode') || 'text',
+        text: val('cc-text'),
+        embed: getEmbed('cc'),
+        buttons: ccButtons,
+    };
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/custom-commands`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const json = await r.json();
+        if (json.ok) {
+            showToast('✅ Comando /' + payload.name + ' salvo!');
+            const idx = customCommands.findIndex(c => c.name === (payload.original_name || payload.name));
+            const entry = { name: payload.name, type: payload.type, text: payload.text, embed: payload.embed, buttons: payload.buttons };
+            if (idx >= 0) customCommands[idx] = entry; else customCommands.push(entry);
+            renderCustomCommands();
+            closeCustomCommandBuilder();
+        } else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+
+// Botões de link do comando personalizado
+function renderCcButtons() {
+    const list = document.getElementById('cc-buttons-list');
+    if (!list) return;
+    if (!ccButtons.length) {
+        list.innerHTML = '<p class="no-items-hint">Nenhum botão adicionado.</p>';
+        return;
+    }
+    list.innerHTML = ccButtons.map((b, i) => `
+        <div class="field-item">
+            <div class="field-item-content">
+                <span class="field-item-name">${b.emoji ? escHtml(b.emoji) + ' ' : ''}${escHtml(b.label)}</span>
+                <span class="field-item-value">${escHtml(b.url)}</span>
+            </div>
+            <div class="field-item-actions">
+                <button type="button" class="chip" onclick="editCcButton(${i})">✏️</button>
+                <button type="button" class="chip" onclick="removeCcButton(${i})" style="color:#f87171">🗑️</button>
+            </div>
+        </div>
+    `).join('');
+}
+function openAddCcButton() {
+    document.getElementById('cc-btn-edit-idx').value = '-1';
+    document.getElementById('cc-btn-emoji').value = '';
+    document.getElementById('cc-btn-label').value = '';
+    document.getElementById('cc-btn-url').value = '';
+    document.getElementById('cc-btn-form').style.display = '';
+    document.getElementById('cc-add-btn-btn').style.display = 'none';
+}
+function cancelCcButton() {
+    document.getElementById('cc-btn-form').style.display = 'none';
+    document.getElementById('cc-add-btn-btn').style.display = '';
+}
+function saveCcButton() {
+    const label = document.getElementById('cc-btn-label').value.trim().slice(0, 80);
+    const url = document.getElementById('cc-btn-url').value.trim();
+    if (!label || !url.startsWith('http')) { showToast('❌ Label e uma URL válida (http/https) são obrigatórios.', false); return; }
+    if (ccButtons.length >= 5 && parseInt(document.getElementById('cc-btn-edit-idx').value) < 0) {
+        showToast('❌ Máximo de 5 botões atingido.', false); return;
+    }
+    const btn = { emoji: document.getElementById('cc-btn-emoji').value.trim(), label, url };
+    const idx = parseInt(document.getElementById('cc-btn-edit-idx').value);
+    if (idx >= 0) ccButtons[idx] = btn; else ccButtons.push(btn);
+    cancelCcButton();
+    renderCcButtons();
+}
+function editCcButton(i) {
+    const b = ccButtons[i];
+    document.getElementById('cc-btn-edit-idx').value = i;
+    document.getElementById('cc-btn-emoji').value = b.emoji || '';
+    document.getElementById('cc-btn-label').value = b.label || '';
+    document.getElementById('cc-btn-url').value = b.url || '';
+    document.getElementById('cc-btn-form').style.display = '';
+    document.getElementById('cc-add-btn-btn').style.display = 'none';
+}
+function removeCcButton(i) { ccButtons.splice(i, 1); renderCcButtons(); }
+
+// Importar / exportar JSON do comando personalizado
+function importCcJson() {
+    let data;
+    try { data = JSON.parse(val('cc-json')); }
+    catch (e) { showToast('❌ JSON inválido: ' + e.message, false); return; }
+    document.getElementById('cc-name').value = data.name || '';
+    document.getElementById('cc-mode').value = data.type || 'text';
+    document.getElementById('cc-text').value = data.text || '';
+    const e = data.embed || {};
+    document.getElementById('cc-embed-title').value = e.title || '';
+    document.getElementById('cc-embed-desc').value = e.description || '';
+    document.getElementById('cc-embed-color').value = e.color || '#5865F2';
+    document.getElementById('cc-embed-footer').value = e.footer || '';
+    document.getElementById('cc-embed-thumbnail').value = e.thumbnail || '';
+    document.getElementById('cc-embed-image').value = e.image || '';
+    ccButtons = data.buttons || [];
+    openCustomCommandBuilder(0);
+    applyCcMode(data.type || 'text');
+    showToast('✅ JSON aplicado ao formulário.');
+}
+function exportCcJson() {
+    const payload = {
+        name: val('cc-name'),
+        type: val('cc-mode') || 'text',
+        text: val('cc-text'),
+        embed: getEmbed('cc'),
+        buttons: ccButtons,
+    };
+    document.getElementById('cc-json').value = JSON.stringify(payload, null, 2);
+    showToast('✅ JSON gerado abaixo.');
+}
+
+// ── CRYSTAL CODES — TOKENS ──────────────────────────────────────────────────
+async function loadCrystalTokens() {
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/status`);
+        const json = await r.json();
+        document.getElementById('crys-engine-toggle').checked = !!json.enabled;
+        document.getElementById('crys-engine-hint').textContent = json.enabled
+            ? '🟢 Ligado — os arquivos .cc ativos deste servidor estão rodando.'
+            : '🔴 Desligado — nenhum script Crystal Codes será executado, mesmo com tokens válidos.';
+    } catch (e) { showToast('❌ Falha ao carregar status.', false); }
+
+    const list = document.getElementById('crys-token-list');
+    list.innerHTML = '<p class="no-items-hint">Carregando…</p>';
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/tokens`);
+        const json = await r.json();
+        const tokens = json.tokens || [];
+        if (!tokens.length) { list.innerHTML = '<p class="no-items-hint">Nenhum token criado ainda.</p>'; return; }
+        list.innerHTML = tokens.map(t => `
+            <div class="field-item">
+                <div class="field-item-content">
+                    <span class="field-item-name">${escHtml(t.name)}</span>
+                    <span class="field-item-value">${escHtml(t.prefix)} · criado em ${new Date(t.created_at * 1000).toLocaleDateString('pt-BR')}</span>
+                </div>
+                <div class="field-item-actions">
+                    <button type="button" class="chip" onclick="revokeCrystalToken('${t.id}')" style="color:#f87171">🗑️ Revogar</button>
+                </div>
+            </div>
+        `).join('');
+    } catch (e) { list.innerHTML = '<p class="no-items-hint">Erro ao carregar tokens.</p>'; }
+}
+
+async function toggleCrystalCodesEngine() {
+    const enabled = document.getElementById('crys-engine-toggle').checked;
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled }),
+        });
+        const json = await r.json();
+        if (json.ok) {
+            showToast(enabled ? '✅ Crystal Codes ligada neste servidor.' : '✅ Crystal Codes desligada neste servidor.');
+            document.getElementById('crys-engine-hint').textContent = enabled
+                ? '🟢 Ligado — os arquivos .cc ativos deste servidor estão rodando.'
+                : '🔴 Desligado — nenhum script Crystal Codes será executado, mesmo com tokens válidos.';
+        } else {
+            document.getElementById('crys-engine-toggle').checked = !enabled;
+            showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+        }
+    } catch (e) {
+        document.getElementById('crys-engine-toggle').checked = !enabled;
+        showToast('❌ Falha na requisição.', false);
+    }
+}
+
+async function createCrystalToken() {
+    const name = document.getElementById('crys-token-name').value.trim() || 'Token sem nome';
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/tokens`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+        });
+        const json = await r.json();
+        if (json.ok) {
+            document.getElementById('crys-token-name').value = '';
+            document.getElementById('crys-token-reveal').style.display = '';
+            document.getElementById('crys-token-reveal-value').value = json.token;
+            showToast('✅ Token gerado! Copie agora.');
+            loadCrystalTokens();
+        } else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+
+function copyCrystalToken() {
+    const input = document.getElementById('crys-token-reveal-value');
+    input.select();
+    navigator.clipboard?.writeText(input.value);
+    showToast('✅ Token copiado.');
+}
+
+async function revokeCrystalToken(id) {
+    if (!confirm('Revogar este token? Scripts que o usam param de funcionar imediatamente.')) return;
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/tokens/${id}`, { method: 'DELETE' });
+        const json = await r.json();
+        if (json.ok) { showToast('✅ Token revogado.'); loadCrystalTokens(); }
+        else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+
+// ── CRYSTAL CODES — ARQUIVOS ────────────────────────────────────────────────
+let crysCurrentFile = null;
+
+async function loadCrystalFiles() {
+    const list = document.getElementById('crys-file-list');
+    list.innerHTML = '<p class="no-items-hint">Carregando…</p>';
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/files`);
+        const json = await r.json();
+        const files = json.files || [];
+        document.getElementById('crys-file-count').textContent = files.length;
+        if (!files.length) { list.innerHTML = '<p class="no-items-hint">Nenhum arquivo .cc enviado ainda.</p>'; return; }
+        list.innerHTML = files.map(f => `
+            <div class="field-item">
+                <div class="field-item-content">
+                    <span class="field-item-name">📄 ${escHtml(f.name)}</span>
+                    <span class="field-item-value">${f.size} bytes · atualizado em ${new Date(f.updated_at * 1000).toLocaleDateString('pt-BR')}</span>
+                </div>
+                <div class="field-item-actions">
+                    <button type="button" class="chip" onclick="editCrystalFile('${escHtml(f.name)}')">✏️</button>
+                    <button type="button" class="chip" onclick="quickDeleteCrystalFile('${escHtml(f.name)}')" style="color:#f87171">🗑️</button>
+                </div>
+            </div>
+        `).join('');
+    } catch (e) { list.innerHTML = '<p class="no-items-hint">Erro ao carregar arquivos.</p>'; }
+}
+
+function openNewCrystalFile() {
+    crysCurrentFile = null;
+    document.getElementById('crys-file-editor').style.display = '';
+    document.getElementById('crys-file-editor-name').textContent = 'novo-arquivo.cc';
+    document.getElementById('crys-file-editor-content').value = '';
+    document.getElementById('crys-file-editor-content').focus();
+}
+
+async function editCrystalFile(name) {
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/files/${encodeURIComponent(name)}`);
+        const json = await r.json();
+        if (!json.ok) { showToast('❌ Erro ao abrir arquivo.', false); return; }
+        crysCurrentFile = name;
+        document.getElementById('crys-file-editor').style.display = '';
+        document.getElementById('crys-file-editor-name').textContent = name;
+        document.getElementById('crys-file-editor-content').value = json.content || '';
+        document.getElementById('crys-file-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+
+function closeCrystalFileEditor() {
+    document.getElementById('crys-file-editor').style.display = 'none';
+    crysCurrentFile = null;
+}
+
+async function saveCrystalFile() {
+    let name = crysCurrentFile;
+    if (!name) {
+        name = (prompt('Nome do arquivo (ex: boas-vindas.cc):', 'novo-arquivo.cc') || '').trim();
+        if (!name) return;
+        if (!name.endsWith('.cc')) name += '.cc';
+    }
+    const content = document.getElementById('crys-file-editor-content').value;
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/files/${encodeURIComponent(name)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content }),
+        });
+        const json = await r.json();
+        if (json.ok) {
+            crysCurrentFile = name;
+            document.getElementById('crys-file-editor-name').textContent = name;
+            showToast('✅ Arquivo salvo!');
+            loadCrystalFiles();
+        } else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+
+async function deleteCrystalFile() {
+    if (!crysCurrentFile) { closeCrystalFileEditor(); return; }
+    await quickDeleteCrystalFile(crysCurrentFile, true);
+}
+
+async function quickDeleteCrystalFile(name, skipConfirm) {
+    if (!skipConfirm && !confirm(`Apagar "${name}"? Isso não pode ser desfeito.`)) return;
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/files/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        const json = await r.json();
+        if (json.ok) {
+            showToast('✅ Arquivo removido.');
+            if (crysCurrentFile === name) closeCrystalFileEditor();
+            loadCrystalFiles();
+        } else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha na requisição.', false); }
+}
+
+async function uploadCrystalFiles(file) {
+    if (!file) return;
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/crystal-codes/files/upload`, { method: 'POST', body: formData });
+        const json = await r.json();
+        if (json.ok) { showToast(`✅ ${json.imported} arquivo(s) importado(s).`); loadCrystalFiles(); }
+        else showToast('❌ Erro: ' + (json.error || 'desconhecido'), false);
+    } catch (e) { showToast('❌ Falha no upload.', false); }
+    document.getElementById('crys-file-upload-input').value = '';
+}
+
+function downloadCrystalFiles() {
+    window.location.href = `/api/dashboard/${GUILD_ID}/crystal-codes/files/download`;
+}
+</script>
+{% endblock %}
