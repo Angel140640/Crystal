@@ -5,7 +5,7 @@ from utils.db import banned_users, banned_servers, economy, perfil, users, devs
 from utils.vip_decorator import desativar_servidores_premium_de
 import asyncio
 
-OWNER_ID = 1489385441278038126
+OWNER_ID = 1415163300546875492
 
 
 class AdminCommands(commands.Cog):
