@@ -10,6 +10,8 @@ client = AsyncIOMotorClient(MONGO_URI)
 db = client["crystal"]
 
 banned_users      = db["banned_users"]
+banned_servers    = db["banned_servers"]
+devs              = db["devs"]
 economy           = db["economy"]
 prefixes          = db["prefixes"]
 mod_config        = db["mod_config"]
