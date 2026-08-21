@@ -1,7 +1,7 @@
 import time
 import discord
 from discord.ext import commands
-from utils.db import banned_users, economy, perfil, users
+from utils.db import banned_users, banned_servers, economy, perfil, users, devs
 from utils.vip_decorator import desativar_servidores_premium_de
 import asyncio
 
@@ -12,8 +12,13 @@ class AdminCommands(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    def cog_check(self, ctx: commands.Context):
-        return any(role.id == OWNER_ID for role in ctx.author.roles)
+    async def cog_check(self, ctx: commands.Context):
+        # O OWNER_ID sempre tem acesso, mesmo que não esteja cadastrado como dev no banco
+        # (evita que ele fique trancado fora dos comandos por engano).
+        if ctx.author.id == OWNER_ID:
+            return True
+        dev = await devs.find_one({"user_id": ctx.author.id})
+        return dev is not None
 
     # =========================
     # GRUPO: CMDADMIN (prefix only)
@@ -26,8 +31,15 @@ class AdminCommands(commands.Cog):
     async def cmdadmin(self, ctx: commands.Context):
         await ctx.reply(
             "**Comandos disponíveis:**\n"
-            "`*cmdadmin ban <user_id>` — Banir usuário do bot\n"
-            "`*cmdadmin unban <user_id>` — Desbanir usuário do bot\n"
+            "`*cmdadmin ban user <user_id>` — Banir usuário do bot\n"
+            "`*cmdadmin ban server <server_id>` — Banir servidor de usar o bot\n"
+            "`*cmdadmin ban list user` — Lista de usuários banidos\n"
+            "`*cmdadmin ban list server` — Lista de servidores banidos\n"
+            "`*cmdadmin unban user <user_id>` — Desbanir usuário do bot\n"
+            "`*cmdadmin unban server <server_id>` — Desbanir servidor do bot\n"
+            "`*cmdadmin devs add <user_id>` — Adicionar desenvolvedor\n"
+            "`*cmdadmin devs remov <user_id>` — Remover desenvolvedor\n"
+            "`*cmdadmin devs list` — Lista de desenvolvedores\n"
             "`*cmdadmin rubi <user_id> <modo> <qtd>` — Gerenciar Rubis\n"
             "`*cmdadmin titulo <user_id> <nome>` — Dar título\n"
             "`*cmdadmin addkey <user_id> <dias>` — Dar Premium\n"
@@ -37,10 +49,17 @@ class AdminCommands(commands.Cog):
         )
 
     # =========================
-    # BAN
+    # BAN (grupo)
     # =========================
-    @cmdadmin.command(name="ban")
-    async def cmdadmin_ban(self, ctx: commands.Context, user_id: int):
+    @cmdadmin.group(name="ban", invoke_without_command=True)
+    async def cmdadmin_ban(self, ctx: commands.Context):
+        await ctx.reply(
+            "Uso: `*cmdadmin ban user <user_id>` ou `*cmdadmin ban server <server_id>`",
+            mention_author=False
+        )
+
+    @cmdadmin_ban.command(name="user")
+    async def cmdadmin_ban_user(self, ctx: commands.Context, user_id: int):
         await banned_users.update_one(
             {"user_id": user_id},
             {"$set": {"user_id": user_id}},
@@ -48,16 +67,122 @@ class AdminCommands(commands.Cog):
         )
         await ctx.reply(f"🚫 Usuário `{user_id}` banido de usar o bot.", mention_author=False)
 
+    @cmdadmin_ban.command(name="server")
+    async def cmdadmin_ban_server(self, ctx: commands.Context, server_id: int):
+        await banned_servers.update_one(
+            {"server_id": server_id},
+            {"$set": {"server_id": server_id}},
+            upsert=True
+        )
+        await ctx.reply(f"🚫 Servidor `{server_id}` banido de usar o bot.", mention_author=False)
+
     # =========================
-    # UNBAN
+    # BAN LIST (subgrupo)
     # =========================
-    @cmdadmin.command(name="unban")
-    async def cmdadmin_unban(self, ctx: commands.Context, user_id: int):
+    @cmdadmin_ban.group(name="list", invoke_without_command=True)
+    async def cmdadmin_ban_list(self, ctx: commands.Context):
+        await ctx.reply(
+            "Uso: `*cmdadmin ban list user` ou `*cmdadmin ban list server`",
+            mention_author=False
+        )
+
+    @cmdadmin_ban_list.command(name="user")
+    async def cmdadmin_ban_list_user(self, ctx: commands.Context):
+        ids = [doc["user_id"] async for doc in banned_users.find({})]
+
+        if not ids:
+            return await ctx.reply("✅ Nenhum usuário banido no momento.", mention_author=False)
+
+        embed = discord.Embed(
+            title="🚫 Usuários banidos",
+            description="\n".join(f"`{uid}`" for uid in ids),
+            color=discord.Color.red()
+        )
+        embed.set_footer(text=f"Total: {len(ids)}")
+        await ctx.reply(embed=embed, mention_author=False)
+
+    @cmdadmin_ban_list.command(name="server")
+    async def cmdadmin_ban_list_server(self, ctx: commands.Context):
+        ids = [doc["server_id"] async for doc in banned_servers.find({})]
+
+        if not ids:
+            return await ctx.reply("✅ Nenhum servidor banido no momento.", mention_author=False)
+
+        embed = discord.Embed(
+            title="🚫 Servidores banidos",
+            description="\n".join(f"`{sid}`" for sid in ids),
+            color=discord.Color.red()
+        )
+        embed.set_footer(text=f"Total: {len(ids)}")
+        await ctx.reply(embed=embed, mention_author=False)
+
+    # =========================
+    # UNBAN (grupo)
+    # =========================
+    @cmdadmin.group(name="unban", invoke_without_command=True)
+    async def cmdadmin_unban(self, ctx: commands.Context):
+        await ctx.reply(
+            "Uso: `*cmdadmin unban user <user_id>` ou `*cmdadmin unban server <server_id>`",
+            mention_author=False
+        )
+
+    @cmdadmin_unban.command(name="user")
+    async def cmdadmin_unban_user(self, ctx: commands.Context, user_id: int):
         result = await banned_users.delete_one({"user_id": user_id})
         if result.deleted_count > 0:
             await ctx.reply(f"✅ Usuário `{user_id}` desbanido do bot.", mention_author=False)
         else:
             await ctx.reply("❌ Usuário não estava banido.", mention_author=False)
+
+    @cmdadmin_unban.command(name="server")
+    async def cmdadmin_unban_server(self, ctx: commands.Context, server_id: int):
+        result = await banned_servers.delete_one({"server_id": server_id})
+        if result.deleted_count > 0:
+            await ctx.reply(f"✅ Servidor `{server_id}` desbanido do bot.", mention_author=False)
+        else:
+            await ctx.reply("❌ Servidor não estava banido.", mention_author=False)
+
+    # =========================
+    # DEVS (grupo)
+    # =========================
+    @cmdadmin.group(name="devs", invoke_without_command=True)
+    async def cmdadmin_devs(self, ctx: commands.Context):
+        await ctx.reply(
+            "Uso: `*cmdadmin devs add <user_id>`, `*cmdadmin devs remov <user_id>` ou `*cmdadmin devs list`",
+            mention_author=False
+        )
+
+    @cmdadmin_devs.command(name="add")
+    async def cmdadmin_devs_add(self, ctx: commands.Context, user_id: int):
+        await devs.update_one(
+            {"user_id": user_id},
+            {"$set": {"user_id": user_id}},
+            upsert=True
+        )
+        await ctx.reply(f"✅ Usuário `{user_id}` adicionado como desenvolvedor.", mention_author=False)
+
+    @cmdadmin_devs.command(name="remov")
+    async def cmdadmin_devs_remov(self, ctx: commands.Context, user_id: int):
+        result = await devs.delete_one({"user_id": user_id})
+        if result.deleted_count > 0:
+            await ctx.reply(f"✅ Usuário `{user_id}` removido da lista de desenvolvedores.", mention_author=False)
+        else:
+            await ctx.reply("❌ Usuário não estava na lista de desenvolvedores.", mention_author=False)
+
+    @cmdadmin_devs.command(name="list")
+    async def cmdadmin_devs_list(self, ctx: commands.Context):
+        ids = [doc["user_id"] async for doc in devs.find({})]
+
+        if not ids:
+            return await ctx.reply("❌ Nenhum desenvolvedor cadastrado no banco.", mention_author=False)
+
+        embed = discord.Embed(
+            title="👨‍💻 Desenvolvedores",
+            description="\n".join(f"<@{uid}>" for uid in ids),
+            color=discord.Color.blurple()
+        )
+        embed.set_footer(text=f"Total: {len(ids)}")
+        await ctx.reply(embed=embed, mention_author=False)
 
     # =========================
     # RUBI
