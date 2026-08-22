@@ -1,0 +1,47 @@
+{% extends "_base.html" %}
+{% block title %}Visão Geral — Crystal Admin{% endblock %}
+{% set active = "overview" %}
+
+{% block content %}
+<h1>Visão <span class="accent">Geral</span></h1>
+
+<div class="stats-grid" id="stats-grid">
+  <div class="stat-card">
+    <div class="label">Comandos executados</div>
+    <div class="value">— <span class="today">+ — hoje</span></div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Usuários</div>
+    <div class="value">— <span class="today">+ — hoje</span></div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Servidores</div>
+    <div class="value">— <span class="today">+ — hoje</span></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function carregar() {
+  const s = await getJSON("/api/overview");
+  if (!s.ok) return;
+
+  document.getElementById("stats-grid").innerHTML = `
+    <div class="stat-card">
+      <div class="label">Comandos executados</div>
+      <div class="value">${s.comandos_total.toLocaleString("pt-BR")} <span class="today">+${s.comandos_hoje} hoje</span></div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Usuários</div>
+      <div class="value">${s.usuarios_total.toLocaleString("pt-BR")} <span class="today">+${s.usuarios_hoje} hoje</span></div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Servidores</div>
+      <div class="value">${s.servidores_total.toLocaleString("pt-BR")} <span class="today">+${s.servidores_hoje} hoje</span></div>
+    </div>
+  `;
+}
+carregar();
+</script>
+{% endblock %}
