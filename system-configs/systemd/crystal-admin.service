@@ -1,0 +1,16 @@
+[Unit]
+Description=Crystal - Admin (admin.crystalbot.xyz)
+After=network.target crystal-api.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/crystal/admin
+ExecStart=/usr/bin/python3 app.py
+Restart=on-failure
+RestartSec=5
+Environment=PORT=8002
+EnvironmentFile=/opt/crystal/admin/.env
+
+[Install]
+WantedBy=multi-user.target
