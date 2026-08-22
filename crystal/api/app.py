@@ -1,0 +1,1850 @@
+"""
+Crystal — serviço API
+Flask "headless": nao renderiza HTML, so JSON. Fala com o MongoDB e com a API
+REST do Discord (usando o token do bot). Não abre conexão de gateway —
+por isso não depende do processo `bot` estar rodando para responder.
+O processo `bot` publica seu estado (guilds/commands) no Mongo (bot_status),
+e essa API lê de lá.
+"""
+import os
+import re
+import time
+import random
+import hashlib
+import secrets
+from datetime import datetime, timedelta
+from functools import wraps
+from zoneinfo import ZoneInfo
+
+import requests as http_requests
+from flask import Flask, request, jsonify
+from dotenv import load_dotenv
+
+from db import (
+    prefixes, mod_config, welcome_db, leave_db, ticket_config, xp_config,
+    economy, bot_status, parcerias_col, ia_mod_config, ia_mod_traps,
+    custom_commands, shards, crystal_keys, xp_users,
+    # NOVO: usados pelo sistema de Premium (pessoal + servidor). `users` e
+    # `config_servidores` já existem no Mongo (usados pelo bot em
+    # utils/db.py) — se o db.py deste serviço `api` ainda não os exporta,
+    # basta adicionar `users = db["users"]` e
+    # `config_servidores = db["config_servidores"]` lá, do mesmo jeito
+    # que as outras coleções acima.
+    users, config_servidores,
+    # NOVO: tokens e arquivos .cc da linguagem Crystal Codes (por servidor).
+    crystal_codes_tokens, crystal_codes_files,
+    # NOVO: usados pelo painel admin.crystalbot.xyz (bans, devs, logs e o
+    # cache de usuários conhecidos gravado pelo bot em cogs/logs.py).
+    banned_users, banned_servers, devs, logs, known_users,
+)
+
+load_dotenv()
+
+app = Flask(__name__)
+
+DISCORD_API = "https://discord.com/api/v10"
+BOT_TOKEN = os.getenv("TOKEN")
+CLIENT_ID = os.getenv("CLIENT_ID")
+CLIENT_SECRET = os.getenv("CLIENT_SECRET")
+INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "2444666668888888000000000")
+TURNSTILE_SECRET = os.getenv("TURNSTILE_SECRET", "0x4AAAAAAD84cXP7wvVgH1oxAsrkKPeFq2Q")
+
+
+def _bot_headers():
+    """Headers de autenticação com o token do BOT (não confundir com o Bearer do usuário)."""
+    return {"Authorization": f"Bot {BOT_TOKEN}"}
+
+
+def require_internal_key(f):
+    """Protege a API contra acesso público direto — só o serviço `site` deve chamá-la."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if INTERNAL_API_KEY:
+            if request.headers.get("X-Internal-Key") != INTERNAL_API_KEY:
+                return jsonify({"ok": False, "error": "unauthorized"}), 401
+        return f(*args, **kwargs)
+    return decorated
+
+def _get_bot_status():
+    status_docs = list(
+        bot_status.find({
+            "_id": {"$regex": "^status:"}
+        })
+    )
+
+    guild_ids = set()
+    guilds = []
+    guilds_seen = set()
+
+    commands = []
+    categories = {}
+
+    total_users = 0
+    servers = 0
+
+    for doc in status_docs:
+        total_users += doc.get("users", 0)
+        servers += doc.get("servers", 0)
+
+        guild_ids.update(doc.get("guild_ids", []))
+
+        for guild in doc.get("guilds", []):
+            if guild["id"] not in guilds_seen:
+                guilds_seen.add(guild["id"])
+                guilds.append(guild)
+
+        if not commands:
+            commands = doc.get("commands", [])
+
+        if not categories:
+            categories = doc.get("categorias_visiveis", {})
+
+    return {
+        "ready": any(d.get("ready", False) for d in status_docs),
+        "users": total_users,
+        "servers": servers,
+        "guild_ids": list(guild_ids),
+        "guilds": guilds,
+        "commands": commands,
+        "commands_count": len(commands),
+        "categorias_visiveis": categories,
+    }
+
+# ─── HOME / STATUS ────────────────────────────────────────────────────────────
+
+@app.route("/internal/home-stats")
+@require_internal_key
+def home_stats():
+    st = _get_bot_status()
+    if not st:
+        return jsonify({"ready": False}), 200
+    return jsonify({
+        "ready": st.get("ready", False),
+        "users": st.get("users", 0),
+        "servers": st.get("servers", 0),
+        "commands": st.get("commands_count", 0),
+    })
+
+
+@app.route("/internal/commands")
+@require_internal_key
+def commands_list():
+    st = _get_bot_status()
+    return jsonify({
+        "ready": st.get("ready", False),
+        "commands": st.get("commands", []),
+        "categorias_visiveis": st.get("categorias_visiveis", {}),
+    })
+
+
+# ─── OAUTH2 ───────────────────────────────────────────────────────────────────
+
+@app.route("/internal/oauth/exchange", methods=["POST"])
+@require_internal_key
+def oauth_exchange():
+    data = request.get_json(force=True)
+    code = data.get("code")
+    redirect_uri = data.get("redirect_uri")
+    if not code or not redirect_uri:
+        return jsonify({"ok": False, "error": "code/redirect_uri ausentes"}), 400
+
+    r = http_requests.post(
+        f"{DISCORD_API}/oauth2/token",
+        data={
+            "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET,
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+        },
+        timeout=8,
+    )
+    if r.status_code != 200:
+        return jsonify({"ok": False, "error": "Falha na autenticação com o Discord."}), 400
+
+    token_data = r.json()
+    access_token = token_data.get("access_token")
+    if not access_token:
+        return jsonify({"ok": False, "error": "Token inválido."}), 400
+
+    user_r = http_requests.get(
+        f"{DISCORD_API}/users/@me",
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=8,
+    )
+    if user_r.status_code != 200:
+        return jsonify({"ok": False, "error": "Falha ao buscar dados do usuário."}), 400
+
+    user_data = user_r.json()
+    return jsonify({
+        "ok": True,
+        "access_token": access_token,
+        "user": {
+            "id": user_data["id"],
+            "username": user_data["username"],
+            "discriminator": user_data.get("discriminator", "0"),
+            "avatar": user_data.get("avatar"),
+        },
+    })
+
+
+@app.route("/internal/guilds")
+@require_internal_key
+def user_guilds():
+    access_token = request.args.get("access_token", "")
+    r = http_requests.get(
+        f"{DISCORD_API}/users/@me/guilds",
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=8,
+    )
+    if r.status_code != 200:
+        return jsonify({"ok": True, "guilds": []})
+
+    st = _get_bot_status()
+    bot_guild_ids = set(st.get("guild_ids", []))
+    result = []
+    for g in r.json():
+        perms = int(g.get("permissions", 0))
+        if (perms & 0x8) and g["id"] in bot_guild_ids:
+            icon = g.get("icon")
+            g["icon_url"] = (
+                f"https://cdn.discordapp.com/icons/{g['id']}/{icon}.png" if icon else None
+            )
+            result.append(g)
+    return jsonify({"ok": True, "guilds": result})
+
+
+# ─── PREMIUM (pessoal + servidor) ─────────────────────────────────────────────
+# Espelha a lógica de utils/vip_decorator.py do bot, só que em Mongo síncrono
+# (pymongo), já que este serviço é Flask, não asyncio.
+
+MAX_SERVIDORES_PREMIUM_POR_USUARIO = 3
+
+
+def _is_user_premium(user_id: int) -> bool:
+    u = users.find_one({"user_id": user_id})
+    return bool(u and u.get("premium_until", 0) > int(time.time()))
+
+
+def _is_guild_premium(guild_id: int) -> bool:
+    cfg = config_servidores.find_one({"guild_id": guild_id})
+    if not cfg or not cfg.get("premium_ativo"):
+        return False
+    ativado_por = cfg.get("premium_ativado_por")
+    if not ativado_por or not _is_user_premium(ativado_por):
+        # plano de quem ativou expirou (ou nunca existiu) — desativa
+        config_servidores.update_one(
+            {"guild_id": guild_id},
+            {"$set": {"premium_ativo": False}, "$unset": {"premium_ativado_por": "", "premium_ativado_em": ""}},
+        )
+        return False
+    return True
+
+
+def _user_can_manage(guild_id: str, access_token: str) -> bool:
+    r = http_requests.get(
+        f"{DISCORD_API}/users/@me/guilds",
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=8,
+    )
+    if r.status_code != 200:
+        return False
+    for g in r.json():
+        if g["id"] == str(guild_id) and (int(g.get("permissions", 0)) & 0x8):
+            return True
+    return False
+
+
+# ─── GUILD INFO (canais / cargos ao vivo via REST do Discord) ────────────────
+
+@app.route("/internal/guild/<int:guild_id>")
+@require_internal_key
+def guild_info(guild_id):
+    access_token = request.args.get("access_token", "")
+    if not _user_can_manage(guild_id, access_token):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+
+    st = _get_bot_status()
+    if str(guild_id) not in set(st.get("guild_ids", [])):
+        return jsonify({"ok": False, "error": "bot não está neste servidor"}), 404
+
+    g = http_requests.get(f"{DISCORD_API}/guilds/{guild_id}?with_counts=true", headers=_bot_headers(), timeout=8)
+    if g.status_code != 200:
+        return jsonify({"ok": False, "error": "não foi possível ler o servidor"}), 502
+    gdata = g.json()
+
+    ch = http_requests.get(f"{DISCORD_API}/guilds/{guild_id}/channels", headers=_bot_headers(), timeout=8)
+    channels = [
+        {"id": c["id"], "name": c["name"]}
+        for c in sorted(ch.json(), key=lambda c: c.get("position", 0))
+        if c.get("type") == 0
+    ] if ch.status_code == 200 else []
+
+    rr = http_requests.get(f"{DISCORD_API}/guilds/{guild_id}/roles", headers=_bot_headers(), timeout=8)
+    roles = [
+        {"id": r["id"], "name": r["name"]}
+        for r in sorted(rr.json(), key=lambda r: -r.get("position", 0))
+        if r["name"] != "@everyone" and not r.get("managed")
+    ] if rr.status_code == 200 else []
+
+    icon = gdata.get("icon")
+    guild_payload = {
+        "id": str(guild_id),
+        "name": gdata.get("name"),
+        "icon_url": f"https://cdn.discordapp.com/icons/{guild_id}/{icon}.png" if icon else None,
+        "member_count": gdata.get("approximate_member_count", 0),
+    }
+    return jsonify({"ok": True, "guild": guild_payload, "channels": channels, "roles": roles})
+
+
+# ─── CONFIG DA GUILD ──────────────────────────────────────────────────────────
+
+_DEF_EMBED = {"title": "", "description": "", "color": "#5865F2", "footer": "", "thumbnail": "", "image": ""}
+_DEF_LEAVE_EMBED = {"title": "", "description": "", "color": "#f87171", "footer": "", "thumbnail": "", "image": ""}
+_DEF_XP_EMBED = {"title": "", "description": "", "color": "#f59e0b", "footer": "", "thumbnail": "", "image": ""}
+
+# Limite de painéis de ticket por servidor — espelha ticket.py (utils/cogs).
+MAX_PAINEIS_FREE = 3
+MAX_PAINEIS_PREMIUM = 7
+
+
+def _emoji_payload(emoji_str):
+    """Converte um emoji (unicode ou <:nome:id>) no formato aceito pela API REST do Discord."""
+    if not emoji_str:
+        return None
+    m = re.match(r"^<a?:(\w+):(\d+)>$", emoji_str.strip())
+    if m:
+        return {"name": m.group(1), "id": m.group(2)}
+    return {"name": emoji_str}
+
+
+def _ticket_panel_embed_payload(panel: dict) -> dict:
+    """Monta o JSON de embed (formato REST) a partir de um `panel` doc (mesmo formato usado por PanelState)."""
+    color_str = (panel.get("color") or "#5865F2").lstrip("#")
+    try:
+        color = int(color_str, 16)
+    except ValueError:
+        color = 0x5865F2
+    embed = {
+        "title": panel.get("title") or "",
+        "description": panel.get("description") or "",
+        "color": color,
+    }
+    if panel.get("footer"):
+        embed["footer"] = {"text": panel["footer"]}
+    if panel.get("thumbnail"):
+        embed["thumbnail"] = {"url": panel["thumbnail"]}
+    if panel.get("image"):
+        embed["image"] = {"url": panel["image"]}
+    return embed
+
+
+def _ticket_panel_components_payload(panel: dict, guild_id: int, panel_id: str) -> list:
+    """Monta os `components` (action rows) — os custom_id seguem exatamente o esquema
+    usado em `_build_panel_view` / `_TicketPanelSelect` (ticket.py), para que o bot
+    (que já tem uma persistent view registrada com esses custom_id) continue
+    respondendo aos cliques mesmo que a mensagem tenha sido editada por aqui."""
+    panel_type = panel.get("panel_type", "buttons")
+    if panel_type == "select":
+        opts = (panel.get("select_options") or [])[:25]
+        if not opts:
+            return []
+        options = []
+        for o in opts:
+            label = (o.get("label") or "")[:100]
+            opt = {"label": label, "value": label}
+            if o.get("description"):
+                opt["description"] = o["description"][:100]
+            emo = _emoji_payload(o.get("emoji") or "🎫")
+            if emo:
+                opt["emoji"] = emo
+            options.append(opt)
+        return [{
+            "type": 1,
+            "components": [{
+                "type": 3,
+                "custom_id": f"ticket_select_{guild_id}_{panel_id}",
+                "placeholder": "Selecione o tipo de suporte...",
+                "options": options,
+            }],
+        }]
+    else:
+        btns = (panel.get("buttons") or [])[:25]
+        rows = []
+        for i in range(0, len(btns), 5):
+            comps = []
+            for b in btns[i:i + 5]:
+                label = (b.get("label") or "")[:80]
+                comp = {
+                    "type": 2,
+                    "style": 1,
+                    "label": label,
+                    "custom_id": f"ticket_btn_{guild_id}_{panel_id}_{label[:20]}",
+                }
+                emo = _emoji_payload(b.get("emoji"))
+                if emo:
+                    comp["emoji"] = emo
+                comps.append(comp)
+            rows.append({"type": 1, "components": comps})
+        return rows
+
+
+def _ticket_panel_doc_from_payload(data: dict) -> dict:
+    panel_embed = data.get("panel_embed") or {}
+    panel_type = data.get("panel_type", "buttons")
+    return {
+        "title": panel_embed.get("title", "🎫 Suporte"),
+        "description": panel_embed.get("description", "Clique abaixo para abrir um ticket."),
+        "color": panel_embed.get("color", "#5865F2"),
+        "footer": panel_embed.get("footer", "Crystal Tickets"),
+        "thumbnail": panel_embed.get("thumbnail", ""),
+        "image": panel_embed.get("image", ""),
+        "panel_type": panel_type,
+        "buttons": data.get("buttons") or [],
+        "select_options": data.get("select_options") or [],
+    }
+
+
+@app.route("/internal/guild/<int:guild_id>/config")
+@require_internal_key
+def guild_config(guild_id):
+    pref = prefixes.find_one({"guild_id": guild_id}) or {}
+    mod = mod_config.find_one({"guild_id": guild_id}) or {}
+    welc = welcome_db.find_one({"guild_id": guild_id}) or {}
+    leave = leave_db.find_one({"guild_id": guild_id}) or {}
+    tick = ticket_config.find_one({"guild_id": guild_id}) or {}
+    xp = xp_config.find_one({"guild_id": guild_id}) or {}
+    parceria = parcerias_col.find_one({"guild_id": guild_id}) or {}
+    iamod = ia_mod_config.find_one({"guild_id": guild_id}) or {}
+    traps = list(ia_mod_traps.find({"guild_id": guild_id}))
+    ccmds = list(custom_commands.find({"guild_id": guild_id}))
+
+    staff_role_ids = [str(i) for i in (tick.get("staff_roles") or [])]
+
+    # O painel de tickets (embed + itens) mora em `ticket_config.panel`, o
+    # mesmo lugar que o construtor `/ticket painel` do Discord usa — assim os
+    # dois ficam sincronizados e sobrevivem a um restart do bot.
+    panel = tick.get("panel") or {}
+    _def_panel_embed = {
+        "title": panel.get("title", "🎫 Suporte"),
+        "description": panel.get("description", "Clique abaixo para abrir um ticket."),
+        "color": panel.get("color", "#5865F2"),
+        "footer": panel.get("footer", "Crystal Tickets"),
+        "thumbnail": panel.get("thumbnail", ""),
+        "image": panel.get("image", ""),
+    }
+
+    # Lista de painéis já enviados neste servidor (multi-painel — mesma fonte
+    # de dados usada por `/ticket painel` no Discord: `ticket_config.paineis`).
+    paineis_raw = list(tick.get("paineis", []))
+    if not paineis_raw and tick.get("panel"):
+        paineis_raw = [{
+            "id": "legacy",
+            "channel_id": tick.get("panel_channel_id"),
+            "message_id": tick.get("panel_message_id"),
+            "panel": tick.get("panel"),
+            "criado_em": None,
+        }]
+    ticket_paineis = []
+    for p in paineis_raw:
+        pdata = p.get("panel") or {}
+        ticket_paineis.append({
+            "id": p.get("id"),
+            "channel_id": str(p.get("channel_id") or ""),
+            "message_id": str(p.get("message_id") or ""),
+            "criado_em": p.get("criado_em"),
+            "title": pdata.get("title", "🎫 Suporte"),
+            "description": pdata.get("description", "Clique abaixo para abrir um ticket."),
+            "color": pdata.get("color", "#5865F2"),
+            "footer": pdata.get("footer", "Crystal Tickets"),
+            "thumbnail": pdata.get("thumbnail", ""),
+            "image": pdata.get("image", ""),
+            "panel_type": pdata.get("panel_type", "buttons"),
+            "buttons": pdata.get("buttons", []),
+            "select_options": pdata.get("select_options", []),
+        })
+    ticket_paineis_limite = MAX_PAINEIS_PREMIUM if _is_guild_premium(guild_id) else MAX_PAINEIS_FREE
+
+    punicoes = iamod.get("punicoes", {})
+    criacao_conta = iamod.get("criacao_conta", {})
+
+    cfg = {
+        "server_premium_ativo": _is_guild_premium(guild_id),
+        "prefix": pref.get("prefix", "*"),
+        "log_channel": str(mod.get("log_channel") or ""),
+        "welcome_enabled": welc.get("enabled", False),
+        "welcome_channel": str(welc.get("channel_id") or ""),
+        "welcome_mode": welc.get("mode", "text"),
+        "welcome_message": welc.get("message", "Bem-vindo ao **{guild}**, {user}! 🎉"),
+        "welcome_embed": welc.get("embed") or _DEF_EMBED,
+        "welcome_dm": welc.get("dm_enabled", False),
+        "welcome_dm_mode": welc.get("dm_mode", "text"),
+        "welcome_dm_msg": welc.get("dm_message", ""),
+        "welcome_dm_embed": welc.get("dm_embed") or _DEF_EMBED,
+        "leave_enabled": leave.get("enabled", False),
+        "leave_channel": str(leave.get("channel_id") or ""),
+        "leave_mode": leave.get("mode", "text"),
+        "leave_message": leave.get("message", "**{user.name}** saiu do servidor."),
+        "leave_embed": leave.get("embed") or _DEF_LEAVE_EMBED,
+        "ticket_log": str(tick.get("log_channel") or ""),
+        "ticket_category": tick.get("category_name", "Tickets"),
+        "ticket_staff_roles": staff_role_ids,
+        "ticket_panel_type": panel.get("panel_type") or tick.get("panel_type", "buttons"),
+        "ticket_select_options": panel.get("select_options") or tick.get("select_options") or [],
+        "ticket_buttons": panel.get("buttons") or [],
+        "ticket_panel_embed": _def_panel_embed,
+        "ticket_paineis": ticket_paineis,
+        "ticket_paineis_limite": ticket_paineis_limite,
+        "xp_channel": str(xp.get("levelup_channel_id") or ""),
+        "xp_mode": xp.get("mode", "text"),
+        "xp_message": xp.get("levelup_message", "🎉 {user} subiu para o **Nível {level}**!"),
+        "xp_embed": xp.get("embed") or _DEF_XP_EMBED,
+        # ── Parcerias ──
+        "parceria_channel": str(parceria.get("canal_id") or ""),
+        "parceria_status": parceria.get("status", False),
+        "parceria_titulo": parceria.get("titulo", ""),
+        "parceria_descricao": parceria.get("descricao", "{texto}"),
+        "parceria_footer": parceria.get("footer", ""),
+        "parceria_cor": parceria.get("cor", "#00ff00"),
+        "parceria_thumbnail": parceria.get("thumbnail", ""),
+        "parceria_banner": parceria.get("banner", ""),
+        "parceria_invite": parceria.get("invite", ""),
+        # ── IA Moderação ──
+        "iamod_ativo": iamod.get("ativo", False),
+        "iamod_bloqueador_links": iamod.get("bloqueador_links", False),
+        "iamod_prompt": iamod.get("prompt_personalizado", ""),
+        "iamod_mute_duracao": iamod.get("mute_duracao", 60),
+        "iamod_warn1": punicoes.get("warn_1", "mute"),
+        "iamod_limite": punicoes.get("limite", 3),
+        "iamod_punicao_limite": punicoes.get("punicao_limite", "ban"),
+        "iamod_cc_ativo": criacao_conta.get("ativo", False),
+        "iamod_cc_dias": criacao_conta.get("dias", 7),
+        "iamod_cc_punicao": criacao_conta.get("punicao", "kick"),
+        "iamod_traps": [
+            {
+                "channel_id": str(t.get("channel_id")),
+                "punicao": t.get("punicao", "ban"),
+                "mute_minutos": t.get("mute_minutos", 1440),
+                "motivo": t.get("motivo", ""),
+                "prompt_extra": t.get("prompt_extra", ""),
+            }
+            for t in traps
+        ],
+        # ── Comandos personalizados ──
+        "custom_commands": [
+            {
+                "name": c.get("name"),
+                "type": c.get("type", "text"),
+                "text": c.get("text", ""),
+                "embed": c.get("embed") or _DEF_EMBED,
+                "buttons": c.get("buttons") or [],
+            }
+            for c in ccmds
+        ],
+    }
+    return jsonify({"ok": True, "cfg": cfg})
+
+
+@app.route("/internal/guild/<int:guild_id>/config/save", methods=["POST"])
+@require_internal_key
+def guild_config_save(guild_id):
+    data = request.get_json(force=True)
+    section = data.get("section")
+
+    try:
+        if section == "geral":
+            prefix = (data.get("prefix") or "*")[:5]
+            prefixes.update_one({"guild_id": guild_id}, {"$set": {"prefix": prefix}}, upsert=True)
+
+        elif section == "logs":
+            ch = int(data["channel"]) if data.get("channel") else None
+            mod_config.update_one({"guild_id": guild_id}, {"$set": {"log_channel": ch}}, upsert=True)
+
+        elif section == "welcome":
+            ch = int(data["channel"]) if data.get("channel") else None
+            raw_embed = data.get("embed") or {}
+            raw_dm_embed = data.get("dm_embed") or {}
+            welcome_db.update_one(
+                {"guild_id": guild_id},
+                {"$set": {
+                    "enabled": bool(data.get("enabled")),
+                    "channel_id": ch,
+                    "mode": data.get("mode", "text"),
+                    "message": data.get("message", ""),
+                    "embed": raw_embed,
+                    "dm_enabled": bool(data.get("dm_enabled")),
+                    "dm_mode": data.get("dm_mode", "text"),
+                    "dm_message": data.get("dm_message", ""),
+                    "dm_embed": raw_dm_embed,
+                }},
+                upsert=True,
+            )
+
+        elif section == "leave":
+            ch = int(data["channel"]) if data.get("channel") else None
+            raw_embed = data.get("embed") or {}
+            leave_db.update_one(
+                {"guild_id": guild_id},
+                {"$set": {
+                    "enabled": bool(data.get("enabled")),
+                    "channel_id": ch,
+                    "mode": data.get("mode", "text"),
+                    "message": data.get("message", ""),
+                    "embed": raw_embed,
+                }},
+                upsert=True,
+            )
+
+        elif section == "tickets":
+            # Configurações básicas do sistema de tickets. Os painéis (embed +
+            # itens) NÃO são salvos por aqui — cada painel tem seu próprio
+            # endpoint (/internal/guild/<id>/tickets/paineis[/<id>]), já que
+            # um servidor pode ter vários painéis em canais diferentes.
+            log_ch = int(data["log_channel"]) if data.get("log_channel") else None
+            staff = [int(r) for r in (data.get("staff_roles") or [])]
+            ticket_config.update_one(
+                {"guild_id": guild_id},
+                {"$set": {
+                    "log_channel": log_ch,
+                    "category_name": data.get("category_name", "Tickets"),
+                    "staff_roles": staff,
+                }},
+                upsert=True,
+            )
+
+        elif section == "xp":
+            ch = int(data["channel"]) if data.get("channel") else None
+            raw_embed = data.get("embed") or {}
+            xp_config.update_one(
+                {"guild_id": guild_id},
+                {"$set": {
+                    "levelup_channel_id": ch,
+                    "mode": data.get("mode", "text"),
+                    "levelup_message": data.get("message", ""),
+                    "embed": raw_embed,
+                }},
+                upsert=True,
+            )
+
+        elif section == "parcerias":
+            ch = int(data["channel"]) if data.get("channel") else None
+            cor = data.get("cor") or "#00ff00"
+            if cor and not cor.startswith("#"):
+                cor = f"#{cor}"
+            parcerias_col.update_one(
+                {"guild_id": guild_id},
+                {"$set": {
+                    "canal_id": ch,
+                    "status": bool(data.get("status")),
+                    "titulo": data.get("titulo", ""),
+                    "descricao": data.get("descricao") or "{texto}",
+                    "footer": data.get("footer", ""),
+                    "cor": cor,
+                    "thumbnail": data.get("thumbnail", ""),
+                    "banner": data.get("banner", ""),
+                    "invite": data.get("invite", ""),
+                }},
+                upsert=True,
+            )
+
+        elif section == "iamod":
+            iamod_doc = {
+                "ativo": bool(data.get("ativo")),
+                "bloqueador_links": bool(data.get("bloqueador_links")),
+                "prompt_personalizado": data.get("prompt", ""),
+                "mute_duracao": int(data.get("mute_duracao") or 60),
+                "punicoes": {
+                    "warn_1": data.get("warn1", "mute"),
+                    "limite": int(data.get("limite") or 3),
+                    "punicao_limite": data.get("punicao_limite", "ban"),
+                },
+                "criacao_conta": {
+                    "ativo": bool(data.get("cc_ativo")),
+                    "dias": int(data.get("cc_dias") or 7),
+                    "punicao": data.get("cc_punicao", "kick"),
+                },
+            }
+            ia_mod_config.update_one({"guild_id": guild_id}, {"$set": iamod_doc}, upsert=True)
+
+        elif section == "iamod_traps":
+            traps = data.get("traps") or []
+            ia_mod_traps.delete_many({"guild_id": guild_id})
+            for t in traps:
+                ch_id = t.get("channel_id")
+                if not ch_id:
+                    continue
+                ia_mod_traps.update_one(
+                    {"guild_id": guild_id, "channel_id": int(ch_id)},
+                    {"$set": {
+                        "guild_id": guild_id,
+                        "channel_id": int(ch_id),
+                        "punicao": t.get("punicao", "ban"),
+                        "mute_minutos": int(t.get("mute_minutos") or 1440),
+                        "motivo": t.get("motivo", "Mensagem em canal armadilha."),
+                        "prompt_extra": t.get("prompt_extra", ""),
+                        "ativo": True,
+                    }},
+                    upsert=True,
+                )
+
+        else:
+            return jsonify({"ok": False, "error": f"seção desconhecida: {section}"}), 400
+
+        uid, uname = _dash_user(data)
+        registrar_log_dashboard(f"config:{section}", uname, uid, f"salvou a seção '{section}'", guild_id)
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+   
+
+# ─── COMANDOS PERSONALIZADOS (criados pela dashboard, rodados pelo bot) ──────
+
+# ─── LOGS DE AUDITORIA DA DASHBOARD ─────────────────────────────────────────
+# `registrar_log_dashboard` existia no arquivo mas nunca era chamada por
+# nenhum endpoint — o site injeta `_user_id`/`_user_name` no corpo (ou
+# querystring, no caso de DELETE) de cada chamada mutável, e cada endpoint
+# abaixo usa `_dash_user()` pra puxar isso e logar a ação no bot.
+
+def _dash_user(data: dict) -> tuple:
+    """Extrai (user_id, user_name) do payload/querystring enviado pelo site."""
+    uid = data.get("_user_id") or request.args.get("_user_id")
+    uname = data.get("_user_name") or request.args.get("_user_name")
+    return uid, uname
+
+
+MAX_CUSTOM_COMMANDS_PER_GUILD_FREE = 20
+MAX_CUSTOM_COMMANDS_PER_GUILD_PREMIUM = 30
+
+
+@app.route("/internal/guild/<int:guild_id>/custom-commands", methods=["POST"])
+@require_internal_key
+def custom_command_save(guild_id):
+    data = request.get_json(force=True)
+    name = (data.get("name") or "").strip().lower()
+    original_name = (data.get("original_name") or "").strip().lower()
+
+    if not name or not (1 <= len(name) <= 32) or not name.replace("_", "").replace("-", "").isalnum():
+        return jsonify({"ok": False, "error": "Nome inválido. Use letras, números, - ou _ (1-32 caracteres)."}), 400
+
+    cmd_type = data.get("type", "text")
+    if cmd_type not in ("text", "embed", "both"):
+        return jsonify({"ok": False, "error": "Tipo inválido."}), 400
+
+    buttons = (data.get("buttons") or [])[:5]
+    for b in buttons:
+        if not b.get("label") or not (b.get("url") or "").startswith("http"):
+            return jsonify({"ok": False, "error": "Todo botão precisa de label e uma URL válida (http/https)."}), 400
+
+    existing = custom_commands.find_one({"guild_id": guild_id, "name": name})
+    if existing and (not original_name or original_name != name):
+        return jsonify({"ok": False, "error": f"Já existe um comando chamado /{name}."}), 400
+
+    limite = MAX_CUSTOM_COMMANDS_PER_GUILD_PREMIUM if _is_guild_premium(guild_id) else MAX_CUSTOM_COMMANDS_PER_GUILD_FREE
+    if not existing and custom_commands.count_documents({"guild_id": guild_id}) >= limite:
+        return jsonify({"ok": False, "error": f"Limite de {limite} comandos personalizados atingido."}), 400
+
+    doc = {
+        "guild_id": guild_id,
+        "name": name,
+        "type": cmd_type,
+        "text": data.get("text", ""),
+        "embed": data.get("embed") or {},
+        "buttons": buttons,
+    }
+
+    if original_name and original_name != name:
+        custom_commands.delete_one({"guild_id": guild_id, "name": original_name})
+
+    custom_commands.update_one(
+        {"guild_id": guild_id, "name": name},
+        {"$set": doc},
+        upsert=True,
+    )
+    uid, uname = _dash_user(data)
+    acao = "criou" if not existing else "editou"
+    registrar_log_dashboard("custom_command", uname, uid, f"{acao} o comando /{name}", guild_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/tickets/paineis", methods=["POST"])
+@require_internal_key
+def ticket_painel_create(guild_id):
+    """Cria e ENVIA um novo painel de ticket num canal escolhido pela dashboard."""
+    data = request.get_json(force=True)
+    channel_id = data.get("channel_id")
+    if not channel_id:
+        return jsonify({"ok": False, "error": "Selecione um canal para enviar o painel."}), 400
+    try:
+        channel_id = int(channel_id)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Canal inválido."}), 400
+
+    panel_doc = _ticket_panel_doc_from_payload(data)
+    items = panel_doc["select_options"] if panel_doc["panel_type"] == "select" else panel_doc["buttons"]
+    if not items:
+        return jsonify({"ok": False, "error": "Adicione pelo menos 1 item ao painel."}), 400
+
+    cfg = ticket_config.find_one({"guild_id": guild_id}) or {}
+    paineis_atuais = cfg.get("paineis", [])
+    if not paineis_atuais and cfg.get("panel"):
+        paineis_atuais = [{"id": "legacy"}]
+    limite = MAX_PAINEIS_PREMIUM if _is_guild_premium(guild_id) else MAX_PAINEIS_FREE
+    if len(paineis_atuais) >= limite:
+        return jsonify({"ok": False, "error": f"Este servidor já atingiu o limite de {limite} painéis de ticket."}), 400
+
+    panel_id = secrets.token_hex(4)
+    payload = {
+        "embeds": [_ticket_panel_embed_payload(panel_doc)],
+        "components": _ticket_panel_components_payload(panel_doc, guild_id, panel_id),
+    }
+    r = http_requests.post(
+        f"{DISCORD_API}/channels/{channel_id}/messages", headers=_bot_headers(), json=payload, timeout=8,
+    )
+    if r.status_code not in (200, 201):
+        return jsonify({"ok": False, "error": f"Discord recusou o envio do painel: {r.text[:200]}"}), 400
+    msg = r.json()
+
+    ticket_config.update_one(
+        {"guild_id": guild_id},
+        {"$push": {"paineis": {
+            "id": panel_id,
+            "panel": panel_doc,
+            "channel_id": int(channel_id),
+            "message_id": int(msg["id"]),
+            "criado_em": int(time.time()),
+        }}},
+        upsert=True,
+    )
+    uid, uname = _dash_user(data)
+    registrar_log_dashboard("ticket_painel", uname, uid, f"criou o painel de ticket {panel_id} em #{channel_id}", guild_id)
+    return jsonify({"ok": True, "id": panel_id})
+
+
+@app.route("/internal/guild/<int:guild_id>/tickets/paineis/<panel_id>", methods=["PUT"])
+@require_internal_key
+def ticket_painel_edit(guild_id, panel_id):
+    """Edita um painel já enviado — atualiza a mensagem no Discord automaticamente (sync dashboard -> painel)."""
+    data = request.get_json(force=True)
+    cfg = ticket_config.find_one({"guild_id": guild_id}) or {}
+    paineis = cfg.get("paineis", [])
+    alvo = next((p for p in paineis if p.get("id") == panel_id), None)
+    if not alvo:
+        return jsonify({"ok": False, "error": "Painel não encontrado."}), 404
+
+    panel_doc = _ticket_panel_doc_from_payload(data)
+    items = panel_doc["select_options"] if panel_doc["panel_type"] == "select" else panel_doc["buttons"]
+    if not items:
+        return jsonify({"ok": False, "error": "Adicione pelo menos 1 item ao painel."}), 400
+
+    channel_id = alvo.get("channel_id")
+    message_id = alvo.get("message_id")
+    if channel_id and message_id:
+        payload = {
+            "embeds": [_ticket_panel_embed_payload(panel_doc)],
+            "components": _ticket_panel_components_payload(panel_doc, guild_id, panel_id),
+        }
+        r = http_requests.patch(
+            f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}",
+            headers=_bot_headers(), json=payload, timeout=8,
+        )
+        if r.status_code not in (200, 201):
+            return jsonify({"ok": False, "error": f"Não foi possível atualizar a mensagem no Discord: {r.text[:200]}"}), 400
+
+    ticket_config.update_one(
+        {"guild_id": guild_id, "paineis.id": panel_id},
+        {"$set": {"paineis.$.panel": panel_doc}},
+    )
+    uid, uname = _dash_user(data)
+    registrar_log_dashboard("ticket_painel", uname, uid, f"editou o painel de ticket {panel_id}", guild_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/tickets/paineis/<panel_id>", methods=["DELETE"])
+@require_internal_key
+def ticket_painel_delete(guild_id, panel_id):
+    cfg = ticket_config.find_one({"guild_id": guild_id}) or {}
+    paineis = cfg.get("paineis", [])
+    alvo = next((p for p in paineis if p.get("id") == panel_id), None)
+
+    channel_id = None
+    message_id = None
+    if alvo:
+        channel_id = alvo.get("channel_id")
+        message_id = alvo.get("message_id")
+    elif panel_id == "legacy":
+        # Painel legado de antes do sistema de múltiplos painéis — se os
+        # campos existirem (dependendo de quando foi criado), tenta apagar
+        # a mensagem também em vez de só limpar o banco.
+        channel_id = cfg.get("panel_channel_id")
+        message_id = cfg.get("panel_message_id")
+
+    if channel_id and message_id:
+        try:
+            http_requests.delete(
+                f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}",
+                headers=_bot_headers(), timeout=8,
+            )
+        except Exception:
+            pass
+
+    if panel_id == "legacy":
+        ticket_config.update_one(
+            {"guild_id": guild_id},
+            {"$unset": {"panel": "", "panel_message_id": "", "panel_channel_id": ""}},
+        )
+    else:
+        ticket_config.update_one({"guild_id": guild_id}, {"$pull": {"paineis": {"id": panel_id}}})
+    uid, uname = _dash_user(request.get_json(silent=True) or {})
+    registrar_log_dashboard("ticket_painel", uname, uid, f"apagou o painel de ticket {panel_id}", guild_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/custom-commands/<name>", methods=["DELETE"])
+@require_internal_key
+def custom_command_delete(guild_id, name):
+    custom_commands.delete_one({"guild_id": guild_id, "name": name.strip().lower()})
+    uid, uname = _dash_user({})
+    registrar_log_dashboard("custom_command", uname, uid, f"apagou o comando /{name.strip().lower()}", guild_id)
+    return jsonify({"ok": True})
+
+# ─── PREMIUM (pessoal + de servidor) ──────────────────────────────────────────
+# Usado pela aba "Premium" da dashboard. A ativação/desativação em si é a
+# mesma lógica do comando /vip servidor do bot — aqui só expomos por HTTP
+# pra dar pra fazer pelo site também.
+
+@app.route("/internal/user/<int:user_id>/premium")
+@require_internal_key
+def user_premium_status(user_id):
+    u = users.find_one({"user_id": user_id}) or {}
+    premium_until = u.get("premium_until", 0)
+    premium_ativo = premium_until > int(time.time())
+
+    servidores = list(config_servidores.find({
+        "premium_ativo": True,
+        "premium_ativado_por": user_id,
+    }))
+
+    return jsonify({
+        "ok": True,
+        "premium_ativo": premium_ativo,
+        "premium_until": premium_until,
+        "servidores_premium": [str(s["guild_id"]) for s in servidores],
+        "max_servidores": MAX_SERVIDORES_PREMIUM_POR_USUARIO,
+    })
+
+
+@app.route("/internal/guild/<int:guild_id>/premium/activate", methods=["POST"])
+@require_internal_key
+def guild_premium_activate(guild_id):
+    data = request.get_json(force=True)
+    access_token = data.get("access_token", "")
+    user_id = data.get("user_id")
+
+    if not user_id:
+        return jsonify({"ok": False, "error": "user_id ausente"}), 400
+    user_id = int(user_id)
+
+    if not _user_can_manage(guild_id, access_token):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+
+    if not _is_user_premium(user_id):
+        return jsonify({"ok": False, "error": "Você precisa ter um plano Premium pessoal ativo para ativar o Premium de servidor."}), 400
+
+    cfg = config_servidores.find_one({"guild_id": guild_id})
+    if cfg and cfg.get("premium_ativo"):
+        if cfg.get("premium_ativado_por") == user_id:
+            return jsonify({"ok": True, "already_active": True})
+        return jsonify({"ok": False, "error": "Este servidor já tem o Premium ativado por outro usuário."}), 400
+
+    qtd_atual = config_servidores.count_documents({"premium_ativo": True, "premium_ativado_por": user_id})
+    if qtd_atual >= MAX_SERVIDORES_PREMIUM_POR_USUARIO:
+        return jsonify({
+            "ok": False,
+            "error": f"Você já atingiu o limite de {MAX_SERVIDORES_PREMIUM_POR_USUARIO} servidores com Premium ativo. "
+                     f"Remova o Premium de outro servidor antes de ativar aqui.",
+        }), 400
+
+    config_servidores.update_one(
+        {"guild_id": guild_id},
+        {"$set": {
+            "premium_ativo": True,
+            "premium_ativado_por": user_id,
+            "premium_ativado_em": int(time.time()),
+        }},
+        upsert=True,
+    )
+    registrar_log_dashboard("premium_activate", data.get("_user_name"), user_id, "ativou o Premium de servidor", guild_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/premium/deactivate", methods=["POST"])
+@require_internal_key
+def guild_premium_deactivate(guild_id):
+    data = request.get_json(force=True)
+    access_token = data.get("access_token", "")
+    user_id = data.get("user_id")
+
+    if not user_id:
+        return jsonify({"ok": False, "error": "user_id ausente"}), 400
+    user_id = int(user_id)
+
+    if not _user_can_manage(guild_id, access_token):
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+
+    cfg = config_servidores.find_one({"guild_id": guild_id})
+    if not cfg or not cfg.get("premium_ativo"):
+        return jsonify({"ok": False, "error": "Este servidor não tem Premium ativo."}), 400
+
+    config_servidores.update_one(
+        {"guild_id": guild_id},
+        {"$set": {"premium_ativo": False}, "$unset": {"premium_ativado_por": "", "premium_ativado_em": ""}},
+    )
+    registrar_log_dashboard("premium_deactivate", data.get("_user_name"), user_id, "desativou o Premium de servidor", guild_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/premium/status")
+@require_internal_key
+def guild_premium_status(guild_id):
+    return jsonify({"ok": True, "premium_ativo": _is_guild_premium(guild_id)})
+
+
+# ─── DAILY (economia web) ─────────────────────────────────────────────────────
+
+@app.route("/internal/daily/<int:user_id>")
+@require_internal_key
+def daily_get(user_id):
+    u = economy.find_one({"user_id": user_id})
+    if not u:
+        u = {"user_id": user_id, "wallet": 0, "bank": 0, "last_daily": 0, "streak": 0}
+        economy.insert_one(u)
+
+    agora = datetime.now(ZoneInfo("America/Sao_Paulo"))
+    last_daily_ts = u.get("last_daily", 0)
+    last_daily = datetime.fromtimestamp(last_daily_ts, ZoneInfo("America/Sao_Paulo")) if last_daily_ts else None
+    meia_noite = agora.replace(hour=0, minute=0, second=0, microsecond=0)
+    can_claim = (last_daily is None) or (last_daily < meia_noite)
+
+    return jsonify({
+        "ok": True,
+        "streak": u.get("streak", 0),
+        "can_claim": can_claim,
+        "last_daily": last_daily.strftime("%d/%m/%Y %H:%M") if last_daily_ts else "Nunca",
+    })
+
+
+@app.route("/internal/daily/claim", methods=["POST"])
+@require_internal_key
+def daily_claim():
+    data = request.get_json(force=True)
+    user_id = int(data["user_id"])
+    captcha_token = data.get("captcha_token")
+    user_ip = data.get("ip", "")
+
+    if not captcha_token:
+        return jsonify({"ok": False, "error": "Verificação do captcha necessária."}), 400
+
+    try:
+        verify_r = http_requests.post(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            data={"secret": TURNSTILE_SECRET, "response": captcha_token, "remoteip": user_ip},
+            timeout=8,
+        )
+        verify_ok = verify_r.json().get("success")
+    except Exception:
+        verify_ok = False
+    if not verify_ok:
+        return jsonify({"ok": False, "error": "Falha na verificação do captcha. Tente novamente."}), 400
+
+    u = economy.find_one({"user_id": user_id})
+    if not u:
+        return jsonify({"ok": False, "error": "Usuário não encontrado."}), 404
+
+    agora = datetime.now(ZoneInfo("America/Sao_Paulo"))
+    last_daily_ts = u.get("last_daily", 0)
+    last_daily = datetime.fromtimestamp(last_daily_ts, ZoneInfo("America/Sao_Paulo"))
+    meia_noite = agora.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    if last_daily >= meia_noite:
+        return jsonify({"ok": False, "error": "Você já resgatou seu daily hoje!"}), 400
+
+    ontem_meia_noite = meia_noite - timedelta(days=1)
+    streak = u.get("streak", 0)
+    streak = streak + 1 if last_daily >= ontem_meia_noite else 1
+
+    base_reward = random.randint(1000, 5000)
+    bonus_percent = min(streak * 0.05, 0.50)
+    total_reward = int(base_reward * (1 + bonus_percent))
+
+    # Mesmo multiplicador Premium usado pelo bot (utils/multiplicador.py)
+    if _is_user_premium(user_id):
+        total_reward = int(total_reward * 1.5)
+
+    economy.update_one(
+        {"user_id": user_id},
+        {
+            "$inc": {"wallet": total_reward},
+            "$set": {"last_daily": int(time.time()), "streak": streak},
+            "$push": {"logs_ip": {"ip": user_ip, "at": int(time.time())}},
+        },
+    )
+    return jsonify({"ok": True, "reward": total_reward, "streak": streak})
+
+
+# ─── CRYSTAL KEYS (gerenciamento — chamado só pelo serviço `docs`) ────────────
+# As chaves nunca são guardadas em texto puro: só o hash SHA-256 fica no Mongo.
+# A chave crua só existe uma vez, no momento da criação, e é devolvida direto
+# pro usuário — igual a como GitHub/Stripe tratam tokens de API.
+
+MAX_KEYS_PER_USER = 5
+
+
+def _hash_key(raw_key: str) -> str:
+    return hashlib.sha256(raw_key.encode()).hexdigest()
+
+
+def _generate_raw_key() -> str:
+    return f"cryst_{secrets.token_urlsafe(32)}"
+
+
+@app.route("/internal/keys", methods=["GET"])
+@require_internal_key
+def keys_list():
+    user_id = request.args.get("user_id", "")
+    docs = list(crystal_keys.find({"user_id": user_id, "revoked": {"$ne": True}}))
+    return jsonify({"ok": True, "keys": [
+        {
+            "id": str(d["_id"]),
+            "name": d.get("name", "Minha Key"),
+            "prefix": d.get("prefix", ""),
+            "created_at": d.get("created_at"),
+            "last_used_at": d.get("last_used_at"),
+            "requests_count": d.get("requests_count", 0),
+        }
+        for d in docs
+    ]})
+
+
+@app.route("/internal/keys", methods=["POST"])
+@require_internal_key
+def keys_create():
+    data = request.get_json(force=True)
+    user_id = data.get("user_id", "")
+    name = (data.get("name") or "Minha Key")[:60]
+
+    if not user_id:
+        return jsonify({"ok": False, "error": "user_id ausente"}), 400
+
+    active_count = crystal_keys.count_documents({"user_id": user_id, "revoked": {"$ne": True}})
+    if active_count >= MAX_KEYS_PER_USER:
+        return jsonify({"ok": False, "error": f"Limite de {MAX_KEYS_PER_USER} keys ativas atingido."}), 400
+
+    raw_key = _generate_raw_key()
+    doc = {
+        "user_id": user_id,
+        "name": name,
+        "key_hash": _hash_key(raw_key),
+        "prefix": raw_key[:12] + "…",
+        "created_at": int(time.time()),
+        "last_used_at": None,
+        "requests_count": 0,
+        "revoked": False,
+    }
+    result = crystal_keys.insert_one(doc)
+    return jsonify({
+        "ok": True,
+        "id": str(result.inserted_id),
+        "key": raw_key,  # única vez que a chave crua é exposta
+        "name": name,
+    })
+
+
+@app.route("/internal/keys/<key_id>", methods=["DELETE"])
+@require_internal_key
+def keys_revoke(key_id):
+    from bson import ObjectId
+    user_id = request.args.get("user_id", "")
+    try:
+        oid = ObjectId(key_id)
+    except Exception:
+        return jsonify({"ok": False, "error": "id inválido"}), 400
+
+    res = crystal_keys.update_one(
+        {"_id": oid, "user_id": user_id},
+        {"$set": {"revoked": True}},
+    )
+    if res.matched_count == 0:
+        return jsonify({"ok": False, "error": "key não encontrada"}), 404
+    return jsonify({"ok": True})
+
+
+# ─── CRYSTAL CODES — tokens e arquivos .cc por servidor ─────────────────────
+# Sistema separado das Crystal Keys acima: aqui os tokens autorizam a
+# EXECUÇÃO de scripts Crystal Codes (a linguagem doc'd em /docs/crystal-codes)
+# dentro de UM servidor específico — não dão acesso à API pública /v1.
+
+MAX_CRYSTAL_CODES_TOKENS_PER_GUILD = 5
+MAX_CRYSTAL_CODES_FILES_PER_GUILD = 25
+MAX_CRYSTAL_CODES_FILE_SIZE = 60_000  # ~60kb, de sobra pra um script .cc
+
+
+def _generate_crystal_codes_token() -> str:
+    return f"cc_{secrets.token_urlsafe(32)}"
+
+
+def _cc_valid_filename(name: str) -> bool:
+    name = (name or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return False
+    if not name.lower().endswith(".cc"):
+        return False
+    return len(name) <= 80
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/status", methods=["GET"])
+@require_internal_key
+def crystal_codes_status_get(guild_id):
+    cfg = config_servidores.find_one({"guild_id": guild_id}) or {}
+    return jsonify({"ok": True, "enabled": bool(cfg.get("crystal_codes_enabled", False))})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/status", methods=["POST"])
+@require_internal_key
+def crystal_codes_status_set(guild_id):
+    data = request.get_json(force=True)
+    enabled = bool(data.get("enabled"))
+    config_servidores.update_one(
+        {"guild_id": guild_id},
+        {"$set": {"crystal_codes_enabled": enabled}},
+        upsert=True,
+    )
+    uid, uname = _dash_user(data)
+    registrar_log_dashboard(
+        "crystal_codes_status", uname, uid,
+        f"{'ligou' if enabled else 'desligou'} a Crystal Codes", guild_id,
+    )
+    return jsonify({"ok": True, "enabled": enabled})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/tokens", methods=["GET"])
+@require_internal_key
+def crystal_codes_tokens_list(guild_id):
+    docs = list(crystal_codes_tokens.find({"guild_id": guild_id, "revoked": {"$ne": True}}))
+    return jsonify({"ok": True, "tokens": [
+        {
+            "id": str(d["_id"]),
+            "name": d.get("name", "Token"),
+            "prefix": d.get("prefix", ""),
+            "created_at": d.get("created_at"),
+        }
+        for d in docs
+    ]})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/tokens", methods=["POST"])
+@require_internal_key
+def crystal_codes_tokens_create(guild_id):
+    data = request.get_json(force=True)
+    name = (data.get("name") or "Token").strip()[:40] or "Token"
+
+    active_count = crystal_codes_tokens.count_documents({"guild_id": guild_id, "revoked": {"$ne": True}})
+    if active_count >= MAX_CRYSTAL_CODES_TOKENS_PER_GUILD:
+        return jsonify({
+            "ok": False,
+            "error": f"Limite de {MAX_CRYSTAL_CODES_TOKENS_PER_GUILD} tokens ativos atingido.",
+        }), 400
+
+    raw_token = _generate_crystal_codes_token()
+    doc = {
+        "guild_id": guild_id,
+        "name": name,
+        "token_hash": _hash_key(raw_token),
+        "prefix": raw_token[:14] + "…",
+        "created_at": int(time.time()),
+        "revoked": False,
+    }
+    result = crystal_codes_tokens.insert_one(doc)
+    uid, uname = _dash_user(data)
+    registrar_log_dashboard("crystal_codes_token", uname, uid, f'gerou o token "{name}"', guild_id)
+    return jsonify({"ok": True, "id": str(result.inserted_id), "token": raw_token, "name": name})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/tokens/<token_id>", methods=["DELETE"])
+@require_internal_key
+def crystal_codes_tokens_revoke(guild_id, token_id):
+    from bson import ObjectId
+    try:
+        oid = ObjectId(token_id)
+    except Exception:
+        return jsonify({"ok": False, "error": "id inválido"}), 400
+
+    res = crystal_codes_tokens.update_one(
+        {"_id": oid, "guild_id": guild_id},
+        {"$set": {"revoked": True}},
+    )
+    if res.matched_count == 0:
+        return jsonify({"ok": False, "error": "token não encontrado"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/files", methods=["GET"])
+@require_internal_key
+def crystal_codes_files_list(guild_id):
+    docs = list(crystal_codes_files.find({"guild_id": guild_id}).sort("name", 1))
+    return jsonify({"ok": True, "files": [
+        {
+            "name": d["name"],
+            "size": len(d.get("content", "").encode("utf-8")),
+            "updated_at": d.get("updated_at"),
+        }
+        for d in docs
+    ]})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/files/<path:name>", methods=["GET"])
+@require_internal_key
+def crystal_codes_file_get(guild_id, name):
+    doc = crystal_codes_files.find_one({"guild_id": guild_id, "name": name})
+    if not doc:
+        return jsonify({"ok": False, "error": "arquivo não encontrado"}), 404
+    return jsonify({"ok": True, "name": name, "content": doc.get("content", "")})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/files/<path:name>/save", methods=["POST"])
+@require_internal_key
+def crystal_codes_file_save(guild_id, name):
+    data = request.get_json(force=True)
+
+    if not _cc_valid_filename(name):
+        return jsonify({
+            "ok": False,
+            "error": "Nome de arquivo inválido. Use letras/números/-/_ terminando em .cc",
+        }), 400
+
+    content = data.get("content", "")
+    if len(content.encode("utf-8")) > MAX_CRYSTAL_CODES_FILE_SIZE:
+        return jsonify({"ok": False, "error": "Arquivo grande demais (máx. ~60KB)."}), 400
+
+    existing = crystal_codes_files.find_one({"guild_id": guild_id, "name": name})
+    if not existing and crystal_codes_files.count_documents({"guild_id": guild_id}) >= MAX_CRYSTAL_CODES_FILES_PER_GUILD:
+        return jsonify({
+            "ok": False,
+            "error": f"Limite de {MAX_CRYSTAL_CODES_FILES_PER_GUILD} arquivos atingido.",
+        }), 400
+
+    crystal_codes_files.update_one(
+        {"guild_id": guild_id, "name": name},
+        {"$set": {"content": content, "updated_at": int(time.time())}},
+        upsert=True,
+    )
+    uid, uname = _dash_user(data)
+    acao = "editou" if existing else "criou"
+    registrar_log_dashboard("crystal_codes_file", uname, uid, f'{acao} o arquivo "{name}"', guild_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/files/<path:name>", methods=["DELETE"])
+@require_internal_key
+def crystal_codes_file_delete(guild_id, name):
+    res = crystal_codes_files.delete_one({"guild_id": guild_id, "name": name})
+    if res.deleted_count == 0:
+        return jsonify({"ok": False, "error": "arquivo não encontrado"}), 404
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/crystal-codes/files/bulk-import", methods=["POST"])
+@require_internal_key
+def crystal_codes_files_bulk_import(guild_id):
+    data = request.get_json(force=True)
+    files = data.get("files") or {}
+    imported = 0
+    now = int(time.time())
+    existing_count = crystal_codes_files.count_documents({"guild_id": guild_id})
+
+    for name, content in files.items():
+        if not _cc_valid_filename(name):
+            continue
+        if len(content.encode("utf-8")) > MAX_CRYSTAL_CODES_FILE_SIZE:
+            continue
+        already = crystal_codes_files.find_one({"guild_id": guild_id, "name": name})
+        if not already and existing_count + imported >= MAX_CRYSTAL_CODES_FILES_PER_GUILD:
+            continue
+        crystal_codes_files.update_one(
+            {"guild_id": guild_id, "name": name},
+            {"$set": {"content": content, "updated_at": now}},
+            upsert=True,
+        )
+        imported += 1
+
+    uid, uname = _dash_user(data)
+    registrar_log_dashboard(
+        "crystal_codes_import", uname, uid,
+        f"importou {imported} arquivo(s) via .zip", guild_id,
+    )
+    return jsonify({"ok": True, "imported": imported})
+
+
+# ─── API PÚBLICA /v1 — autenticada com "Authorization: Bearer <crystal_key>" ──
+# Esta é a API de verdade que devs externos usam com sua Crystal Key. Fica
+# deliberadamente pequena e somente-leitura — endpoints novos podem ser
+# adicionados aqui conforme a documentação for crescendo.
+
+def require_crystal_key(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        auth = request.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return jsonify({
+                "ok": False,
+                "error": "Cabeçalho Authorization ausente. Use: Authorization: Bearer SUA_CRYSTAL_KEY",
+            }), 401
+
+        raw_key = auth.removeprefix("Bearer ").strip()
+        key_doc = crystal_keys.find_one({"key_hash": _hash_key(raw_key), "revoked": {"$ne": True}})
+        if not key_doc:
+            return jsonify({"ok": False, "error": "Crystal Key inválida ou revogada."}), 401
+
+        crystal_keys.update_one(
+            {"_id": key_doc["_id"]},
+            {"$set": {"last_used_at": int(time.time())}, "$inc": {"requests_count": 1}},
+        )
+        request.crystal_key_user_id = key_doc["user_id"]
+        return f(*args, **kwargs)
+    return decorated
+
+
+@app.route("/v1/stats")
+@require_crystal_key
+def v1_stats():
+    st = _get_bot_status()
+    return jsonify({
+        "ok": True,
+        "ready": st.get("ready", False),
+        "users": st.get("users", 0),
+        "servers": st.get("servers", 0),
+        "commands": st.get("commands_count", 0),
+    })
+
+
+@app.route("/v1/commands")
+@require_crystal_key
+def v1_commands():
+    st = _get_bot_status()
+    return jsonify({"ok": True, "commands": st.get("commands", [])})
+
+
+@app.route("/v1/guild/<int:guild_id>")
+@require_crystal_key
+def v1_guild(guild_id):
+    st = _get_bot_status()
+    guild = next((g for g in st.get("guilds", []) if g["id"] == str(guild_id)), None)
+    if not guild:
+        return jsonify({"ok": False, "error": "O Crystal não está nesse servidor."}), 404
+    return jsonify({"ok": True, "guild": guild})
+
+
+@app.route("/v1/economy/<int:user_id>")
+@require_crystal_key
+def v1_economy(user_id):
+    u = economy.find_one({"user_id": user_id})
+    if not u:
+        return jsonify({"ok": True, "user_id": user_id, "wallet": 0, "streak": 0})
+    return jsonify({
+        "ok": True,
+        "user_id": user_id,
+        "wallet": u.get("wallet", 0),
+        "streak": u.get("streak", 0),
+    })
+
+
+@app.route("/v1/xp/<int:guild_id>/<int:user_id>")
+@require_crystal_key
+def v1_xp(guild_id, user_id):
+    u = xp_users.find_one({"guild_id": guild_id, "user_id": user_id})
+    total_xp = u.get("total_xp", 0) if u else 0
+    return jsonify({
+        "ok": True,
+        "guild_id": guild_id,
+        "user_id": user_id,
+        "total_xp": total_xp,
+        "level": total_xp // 1000,
+    })
+
+# ─── LOGS DE AUDITORIA DA DASHBOARD ─────────────────────────────────────────
+
+def registrar_log_dashboard(action, user_name, user_id, details, guild_id=None):
+    """Envia o log de alteração da Dashboard para o bot."""
+    try:
+        payload = {
+            "action": action,
+            "user_name": user_name,
+            "user_id": user_id,
+            "details": details,
+            "guild_id": guild_id,
+        }
+
+        r = http_requests.post(
+            "https://bot.crystalbot.xyz/dashboard-log",
+            json=payload,
+            timeout=5,
+        )
+
+        print(f"[DASH LOG] {r.status_code} - {r.text}")
+
+    except Exception as e:
+        print(f"[ERRO LOG COG]: {e}")
+
+
+# ─── PAINEL ADMIN (admin.crystalbot.xyz) ─────────────────────────────────────
+# Endpoints usados só pelo serviço `admin`. Continuam atrás do X-Internal-Key
+# (rede interna) — quem decide se o usuário logado é dev é o serviço `admin`,
+# chamando /internal/admin/check-dev antes de liberar qualquer página.
+
+def _day_start_ts() -> float:
+    """Timestamp (epoch) do início do dia atual, no fuso America/Sao_Paulo."""
+    agora = datetime.now(ZoneInfo("America/Sao_Paulo"))
+    inicio = agora.replace(hour=0, minute=0, second=0, microsecond=0)
+    return inicio.timestamp()
+
+
+@app.route("/internal/admin/check-dev")
+@require_internal_key
+def admin_check_dev():
+    try:
+        user_id = int(request.args.get("user_id", ""))
+    except ValueError:
+        return jsonify({"ok": True, "is_dev": False})
+    is_dev = devs.find_one({"user_id": user_id}) is not None
+    return jsonify({"ok": True, "is_dev": is_dev})
+
+
+@app.route("/internal/admin/overview")
+@require_internal_key
+def admin_overview():
+    st = _get_bot_status()
+    hoje = _day_start_ts()
+
+    comandos_hoje = logs.count_documents({"tipo": "command", "timestamp": {"$gte": hoje}})
+    comandos_total = logs.count_documents({"tipo": "command"})
+    usuarios_hoje = logs.count_documents({"tipo": "user_new", "timestamp": {"$gte": hoje}})
+    servidores_hoje = logs.count_documents({"tipo": "guild_join", "timestamp": {"$gte": hoje}})
+
+    return jsonify({
+        "ok": True,
+        "comandos_hoje": comandos_hoje,
+        "comandos_total": comandos_total,
+        "usuarios_hoje": usuarios_hoje,
+        "usuarios_total": known_users.count_documents({}),
+        "servidores_hoje": servidores_hoje,
+        "servidores_total": st.get("servers", 0),
+    })
+
+
+# ─── LOGS (com filtro por servidor/usuário) ─────────────────────────────────
+
+@app.route("/internal/admin/logs")
+@require_internal_key
+def admin_logs():
+    tipo = request.args.get("tipo", "").strip()
+    guild_id = request.args.get("guild_id", "").strip()
+    user_id = request.args.get("user_id", "").strip()
+    busca = request.args.get("q", "").strip()
+    page = max(int(request.args.get("page", 1)), 1)
+    per_page = 30
+
+    query = {}
+    if tipo:
+        query["tipo"] = tipo
+    if guild_id:
+        try:
+            query["guild_id"] = int(guild_id)
+        except ValueError:
+            pass
+    if user_id:
+        try:
+            query["user_id"] = int(user_id)
+        except ValueError:
+            pass
+    if busca:
+        query["$or"] = [
+            {"guild_name": {"$regex": re.escape(busca), "$options": "i"}},
+            {"username": {"$regex": re.escape(busca), "$options": "i"}},
+        ]
+
+    total = logs.count_documents(query)
+    docs = list(
+        logs.find(query)
+        .sort("timestamp", -1)
+        .skip((page - 1) * per_page)
+        .limit(per_page)
+    )
+    for d in docs:
+        d["_id"] = str(d["_id"])
+
+    return jsonify({"ok": True, "logs": docs, "total": total, "page": page, "per_page": per_page})
+
+
+# ─── BUSCA (autocomplete — aceita ID ou nome de usuário) ────────────────────
+
+@app.route("/internal/admin/search/users")
+@require_internal_key
+def admin_search_users():
+    q = request.args.get("q", "").strip()
+    if not q:
+        return jsonify({"ok": True, "results": []})
+
+    query = {"username": {"$regex": re.escape(q), "$options": "i"}}
+    if q.isdigit():
+        query = {"$or": [{"user_id": int(q)}, query]}
+
+    docs = list(known_users.find(query).limit(10))
+    return jsonify({"ok": True, "results": [
+        {"user_id": d["user_id"], "username": d.get("username", "Desconhecido"), "avatar": d.get("avatar")}
+        for d in docs
+    ]})
+
+
+@app.route("/internal/admin/search/servers")
+@require_internal_key
+def admin_search_servers():
+    q = request.args.get("q", "").strip()
+    st = _get_bot_status()
+    guilds = st.get("guilds", [])
+    if not q:
+        return jsonify({"ok": True, "results": guilds[:10]})
+
+    ql = q.lower()
+    results = [g for g in guilds if q == str(g["id"]) or ql in g["name"].lower()][:10]
+    return jsonify({"ok": True, "results": results})
+
+
+# ─── BANIMENTOS ──────────────────────────────────────────────────────────────
+
+@app.route("/internal/admin/bans/overview")
+@require_internal_key
+def admin_bans_overview():
+    return jsonify({
+        "ok": True,
+        "usuarios_banidos": banned_users.count_documents({}),
+        "servidores_banidos": banned_servers.count_documents({}),
+    })
+
+
+@app.route("/internal/admin/bans/users")
+@require_internal_key
+def admin_bans_users_list():
+    q = request.args.get("q", "").strip().lower()
+    result = []
+    for d in banned_users.find({}):
+        uid = d["user_id"]
+        ku = known_users.find_one({"user_id": uid}) or {}
+        username = ku.get("username", "Desconhecido")
+        if q and q not in username.lower() and q != str(uid):
+            continue
+        result.append({"user_id": uid, "username": username, "avatar": ku.get("avatar")})
+    return jsonify({"ok": True, "banned": result})
+
+
+@app.route("/internal/admin/bans/servers")
+@require_internal_key
+def admin_bans_servers_list():
+    q = request.args.get("q", "").strip().lower()
+    st = _get_bot_status()
+    guilds_by_id = {g["id"]: g for g in st.get("guilds", [])}
+    result = []
+    for d in banned_servers.find({}):
+        sid = d["server_id"]
+        g = guilds_by_id.get(str(sid))
+        name = g["name"] if g else "Desconhecido (bot não está mais lá)"
+        if q and q not in name.lower() and q != str(sid):
+            continue
+        result.append({
+            "server_id": sid,
+            "name": name,
+            "member_count": g.get("member_count") if g else None,
+        })
+    return jsonify({"ok": True, "banned": result})
+
+
+@app.route("/internal/admin/bans/user", methods=["POST"])
+@require_internal_key
+def admin_ban_user_toggle():
+    data = request.get_json(force=True)
+    user_id = data.get("user_id")
+    action = data.get("action")
+    if not isinstance(user_id, int):
+        return jsonify({"ok": False, "error": "user_id inválido"}), 400
+    if action == "ban":
+        banned_users.update_one({"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True)
+    elif action == "unban":
+        banned_users.delete_one({"user_id": user_id})
+    else:
+        return jsonify({"ok": False, "error": "action inválida"}), 400
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/admin/bans/server", methods=["POST"])
+@require_internal_key
+def admin_ban_server_toggle():
+    data = request.get_json(force=True)
+    server_id = data.get("server_id")
+    action = data.get("action")
+    if not isinstance(server_id, int):
+        return jsonify({"ok": False, "error": "server_id inválido"}), 400
+    if action == "ban":
+        banned_servers.update_one({"server_id": server_id}, {"$set": {"server_id": server_id}}, upsert=True)
+    elif action == "unban":
+        banned_servers.delete_one({"server_id": server_id})
+    else:
+        return jsonify({"ok": False, "error": "action inválida"}), 400
+    return jsonify({"ok": True})
+
+
+# ─── ECONOMIA ────────────────────────────────────────────────────────────────
+
+@app.route("/internal/admin/economy/top")
+@require_internal_key
+def admin_economy_top():
+    limit = min(int(request.args.get("limit", 50)), 200)
+    docs = list(economy.find({}).sort("wallet", -1).limit(limit))
+    result = []
+    for d in docs:
+        ku = known_users.find_one({"user_id": d["user_id"]}) or {}
+        result.append({
+            "user_id": d["user_id"],
+            "username": ku.get("username", "Desconhecido"),
+            "avatar": ku.get("avatar"),
+            "wallet": d.get("wallet", 0),
+        })
+    return jsonify({"ok": True, "ranking": result})
+
+
+@app.route("/internal/admin/economy/search")
+@require_internal_key
+def admin_economy_search():
+    q = request.args.get("q", "").strip()
+    if not q:
+        return jsonify({"ok": True, "results": []})
+    query = {"username": {"$regex": re.escape(q), "$options": "i"}}
+    if q.isdigit():
+        query = {"$or": [{"user_id": int(q)}, query]}
+    result = []
+    for ku in known_users.find(query).limit(10):
+        d = economy.find_one({"user_id": ku["user_id"]}) or {}
+        result.append({
+            "user_id": ku["user_id"],
+            "username": ku.get("username", "Desconhecido"),
+            "avatar": ku.get("avatar"),
+            "wallet": d.get("wallet", 0),
+        })
+    return jsonify({"ok": True, "results": result})
+
+
+@app.route("/internal/admin/economy/edit", methods=["POST"])
+@require_internal_key
+def admin_economy_edit():
+    data = request.get_json(force=True)
+    user_id = data.get("user_id")
+    modo = data.get("modo")
+    quantidade = data.get("quantidade")
+    if not isinstance(user_id, int) or not isinstance(quantidade, int):
+        return jsonify({"ok": False, "error": "dados inválidos"}), 400
+
+    doc = economy.find_one({"user_id": user_id})
+    if not doc:
+        economy.insert_one({"user_id": user_id, "wallet": 0, "last_daily": 0, "last_work": 0})
+        doc = {"wallet": 0}
+
+    if modo == "adicionar":
+        economy.update_one({"user_id": user_id}, {"$inc": {"wallet": quantidade}})
+    elif modo == "remover":
+        nova = max(0, doc.get("wallet", 0) - quantidade)
+        economy.update_one({"user_id": user_id}, {"$set": {"wallet": nova}})
+    elif modo == "sobrepor":
+        economy.update_one({"user_id": user_id}, {"$set": {"wallet": quantidade}})
+    else:
+        return jsonify({"ok": False, "error": "modo inválido"}), 400
+
+    atualizado = economy.find_one({"user_id": user_id})
+    return jsonify({"ok": True, "wallet": atualizado.get("wallet", 0)})
+
+
+# ─── VIPS (Premium pessoal — espelha *cmdadmin addkey/removerkey) ───────────
+
+@app.route("/internal/admin/vips/list")
+@require_internal_key
+def admin_vips_list():
+    ordem = request.args.get("ordem", "desc")
+    agora = int(time.time())
+    result = []
+    for d in users.find({"premium_until": {"$gt": agora}}):
+        ku = known_users.find_one({"user_id": d["user_id"]}) or {}
+        result.append({
+            "user_id": d["user_id"],
+            "username": ku.get("username", "Desconhecido"),
+            "avatar": ku.get("avatar"),
+            "premium_until": d["premium_until"],
+            "segundos_restantes": d["premium_until"] - agora,
+        })
+    result.sort(key=lambda x: x["segundos_restantes"], reverse=(ordem != "asc"))
+    return jsonify({"ok": True, "vips": result})
+
+
+@app.route("/internal/admin/vips/add", methods=["POST"])
+@require_internal_key
+def admin_vips_add():
+    data = request.get_json(force=True)
+    user_id = data.get("user_id")
+    dias = data.get("dias")
+    if not isinstance(user_id, int) or not isinstance(dias, int) or dias <= 0:
+        return jsonify({"ok": False, "error": "dados inválidos"}), 400
+
+    agora = int(time.time())
+    segundos = dias * 86400
+    doc = users.find_one({"user_id": user_id})
+    novo = (doc["premium_until"] + segundos) if (doc and doc.get("premium_until", 0) > agora) else (agora + segundos)
+    users.update_one({"user_id": user_id}, {"$set": {"premium_until": novo}}, upsert=True)
+    return jsonify({"ok": True, "premium_until": novo})
+
+
+@app.route("/internal/admin/vips/remove", methods=["POST"])
+@require_internal_key
+def admin_vips_remove():
+    data = request.get_json(force=True)
+    user_id = data.get("user_id")
+    if not isinstance(user_id, int):
+        return jsonify({"ok": False, "error": "user_id inválido"}), 400
+    users.update_one({"user_id": user_id}, {"$set": {"premium_until": 0}})
+    cascade = config_servidores.update_many(
+        {"premium_ativado_por": user_id, "premium_ativo": True},
+        {"$set": {"premium_ativo": False}, "$unset": {"premium_ativado_por": "", "premium_ativado_em": ""}},
+    )
+    return jsonify({"ok": True, "servidores_afetados": cascade.modified_count})
+
+
+# ─── SERVIDORES (por cluster: bot1 / bot2 / etc — via INSTANCE_ID) ──────────
+
+@app.route("/internal/admin/servers/list")
+@require_internal_key
+def admin_servers_list():
+    q = request.args.get("q", "").strip().lower()
+    clusters = []
+    for doc in bot_status.find({"_id": {"$regex": "^status:"}}):
+        instance_id = doc["_id"].replace("status:", "")
+        guilds = doc.get("guilds", [])
+        filtrados = (
+            [g for g in guilds if q == str(g["id"]) or q in g["name"].lower()]
+            if q else guilds
+        )
+        clusters.append({
+            "cluster": instance_id,
+            "total": len(guilds),
+            "servidores": filtrados,
+        })
+    return jsonify({"ok": True, "clusters": clusters})
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", "8001"))
+    app.run(host="0.0.0.0", port=port, use_reloader=False, threaded=True)
