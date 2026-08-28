@@ -1545,6 +1545,28 @@
                 </div>
 
                 <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Ativar sistema de XP</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="xp-system-enabled" {% if cfg.xp_system_enabled %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                    <span class="form-hint">Quando desativado, os membros deixam de ganhar XP ao enviar mensagens.</span>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label toggle-label">
+                        <span>Ativar mensagens de level-up</span>
+                        <label class="toggle">
+                            <input type="checkbox" id="xp-levelup-enabled" {% if cfg.xp_levelup_enabled %}checked{% endif %}>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </label>
+                    <span class="form-hint">Quando desativado, ninguém é avisado ao subir de nível, mas os cargos de nível continuam sendo entregues.</span>
+                </div>
+
+                <div class="form-group">
                     <label class="form-label">Canal de notificação de level-up</label>
                     <select class="form-select" id="xp-channel">
                         <option value="">— Mesmo canal da mensagem —</option>
@@ -1657,6 +1679,23 @@
                 </div>
 
                 <button class="btn-save" onclick="save('xp')">💾 Salvar</button>
+            </div>
+
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <span class="dash-card-icon">⚠️</span>
+                    <div>
+                        <h2 class="dash-card-title">Zona de Perigo</h2>
+                        <p class="dash-card-desc">Ações irreversíveis do sistema de XP.</p>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Resetar XP do servidor</label>
+                    <span class="form-hint">Zera o XP e o nível de todos os membros deste servidor. Essa ação não pode ser desfeita.</span>
+                    <div style="margin-top:10px">
+                        <button type="button" class="msg-mode-btn" style="color:#f87171" onclick="resetServerXp()">🗑️ Resetar XP do servidor</button>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -2587,10 +2626,12 @@ async function save(section) {
         ).map(i => i.value);
     }
     else if (section === 'xp') {
-        payload.channel = val('xp-channel');
-        payload.mode    = val('xp-mode') || 'text';
-        payload.message = val('xp-message');
-        payload.embed   = getEmbed('xp');
+        payload.channel         = val('xp-channel');
+        payload.mode            = val('xp-mode') || 'text';
+        payload.message         = val('xp-message');
+        payload.embed           = getEmbed('xp');
+        payload.system_enabled  = checked('xp-system-enabled');
+        payload.levelup_enabled = checked('xp-levelup-enabled');
     }
     else if (section === 'parcerias') {
         payload.channel   = val('parceria-channel');
@@ -2727,6 +2768,21 @@ async function deactivateServerPremium() {
             loadPremiumTab();
         } else {
             showToast('❌ ' + (json.error || 'Não foi possível remover.'), false);
+        }
+    } catch (err) {
+        showToast('❌ Falha na requisição.', false);
+    }
+}
+
+async function resetServerXp() {
+    if (!confirm('Resetar o XP de TODOS os membros deste servidor? Essa ação não pode ser desfeita.')) return;
+    try {
+        const r = await fetch(`/api/dashboard/${GUILD_ID}/xp/reset`, { method: 'POST' });
+        const json = await r.json();
+        if (json.ok) {
+            showToast('✅ XP do servidor resetado.');
+        } else {
+            showToast('❌ ' + (json.error || 'Não foi possível resetar.'), false);
         }
     } catch (err) {
         showToast('❌ Falha na requisição.', false);
