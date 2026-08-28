@@ -299,9 +299,14 @@ class XP(commands.Cog):
         if message.author.bot or not message.guild:
             return
 
+        guild_id = message.guild.id
+        cfg = await xp_config.find_one({"guild_id": guild_id})
+
+        if cfg and cfg.get("system_enabled") is False:
+            return
+
         now = time.time()
         uid = message.author.id
-        guild_id = message.guild.id
 
         if uid not in self.cooldown or now - self.cooldown[uid] >= 60:
             user_data = await xp_users.find_one({"guild_id": guild_id, "user_id": uid})
@@ -322,63 +327,63 @@ class XP(commands.Cog):
             )
 
             if new_level > old_level:
-                cfg = await xp_config.find_one({"guild_id": guild_id})
-                target_channel = message.channel
-                if cfg and cfg.get("levelup_channel_id"):
-                    ch = message.guild.get_channel(cfg["levelup_channel_id"])
-                    if ch:
-                        target_channel = ch
+                if not (cfg and cfg.get("levelup_enabled") is False):
+                    target_channel = message.channel
+                    if cfg and cfg.get("levelup_channel_id"):
+                        ch = message.guild.get_channel(cfg["levelup_channel_id"])
+                        if ch:
+                            target_channel = ch
 
-                mode = (cfg or {}).get("mode", "text") if cfg else "text"
+                    mode = (cfg or {}).get("mode", "text") if cfg else "text"
 
-                def _xp_apply(text):
-                    return (
-                        text
-                        .replace("{user}", message.author.mention)
-                        .replace("{user.name}", message.author.display_name)
-                        .replace("{level}", str(new_level))
-                        .replace("{guild}", message.guild.name)
-                    )
+                    def _xp_apply(text):
+                        return (
+                            text
+                            .replace("{user}", message.author.mention)
+                            .replace("{user.name}", message.author.display_name)
+                            .replace("{level}", str(new_level))
+                            .replace("{guild}", message.guild.name)
+                        )
 
-                send_text = None
-                send_embed = None
+                    send_text = None
+                    send_embed = None
 
-                if mode in ("text", "both") and cfg and cfg.get("levelup_message"):
-                    send_text = _xp_apply(cfg["levelup_message"])
+                    if mode in ("text", "both") and cfg and cfg.get("levelup_message"):
+                        send_text = _xp_apply(cfg["levelup_message"])
 
-                if mode in ("embed", "both") and cfg and cfg.get("embed"):
-                    ecfg = cfg["embed"]
-                    color_str = (ecfg.get("color") or "#f59e0b").lstrip("#")
-                    try:
-                        color = int(color_str, 16)
-                    except ValueError:
-                        color = 0xf59e0b
-                    e = discord.Embed(color=color)
-                    if ecfg.get("title"):       e.title       = _xp_apply(ecfg["title"])
-                    if ecfg.get("description"): e.description = _xp_apply(ecfg["description"])
-                    if ecfg.get("footer"):      e.set_footer(text=_xp_apply(ecfg["footer"]))
-                    thumb = ecfg.get("thumbnail", "")
-                    if thumb == "user_avatar":
-                        e.set_thumbnail(url=str(message.author.display_avatar.url))
-                    elif thumb == "guild_icon" and message.guild.icon:
-                        e.set_thumbnail(url=str(message.guild.icon.url))
-                    if ecfg.get("image"):       e.set_image(url=ecfg["image"])
-                    for field in (ecfg.get("fields") or []):
-                        fname  = _xp_apply(field.get("name") or "\u200b")
-                        fvalue = _xp_apply(field.get("value") or "\u200b")
-                        e.add_field(name=fname, value=fvalue, inline=bool(field.get("inline", False)))
-                    send_embed = e
+                    if mode in ("embed", "both") and cfg and cfg.get("embed"):
+                        ecfg = cfg["embed"]
+                        color_str = (ecfg.get("color") or "#f59e0b").lstrip("#")
+                        try:
+                            color = int(color_str, 16)
+                        except ValueError:
+                            color = 0xf59e0b
+                        e = discord.Embed(color=color)
+                        if ecfg.get("title"):       e.title       = _xp_apply(ecfg["title"])
+                        if ecfg.get("description"): e.description = _xp_apply(ecfg["description"])
+                        if ecfg.get("footer"):      e.set_footer(text=_xp_apply(ecfg["footer"]))
+                        thumb = ecfg.get("thumbnail", "")
+                        if thumb == "user_avatar":
+                            e.set_thumbnail(url=str(message.author.display_avatar.url))
+                        elif thumb == "guild_icon" and message.guild.icon:
+                            e.set_thumbnail(url=str(message.guild.icon.url))
+                        if ecfg.get("image"):       e.set_image(url=ecfg["image"])
+                        for field in (ecfg.get("fields") or []):
+                            fname  = _xp_apply(field.get("name") or "\u200b")
+                            fvalue = _xp_apply(field.get("value") or "\u200b")
+                            e.add_field(name=fname, value=fvalue, inline=bool(field.get("inline", False)))
+                        send_embed = e
 
-                if send_text or send_embed:
-                    await target_channel.send(content=send_text, embed=send_embed)
-                else:
-                    default_embed = discord.Embed(
-                        title="🎉 Subiu de Nível!",
-                        description=f"{message.author.mention} chegou ao **Nível {new_level}**! 🏆",
-                        color=COR_XP,
-                    )
-                    default_embed.set_thumbnail(url=message.author.display_avatar.url)
-                    await target_channel.send(embed=default_embed)
+                    if send_text or send_embed:
+                        await target_channel.send(content=send_text, embed=send_embed)
+                    else:
+                        default_embed = discord.Embed(
+                            title="🎉 Subiu de Nível!",
+                            description=f"{message.author.mention} chegou ao **Nível {new_level}**! 🏆",
+                            color=COR_XP,
+                        )
+                        default_embed.set_thumbnail(url=message.author.display_avatar.url)
+                        await target_channel.send(embed=default_embed)
 
                 role_data = await xp_level_roles.find_one({"guild_id": guild_id, "level": new_level})
                 if role_data:
