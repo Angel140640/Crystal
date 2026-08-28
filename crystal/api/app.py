@@ -499,6 +499,8 @@ def guild_config(guild_id):
         "xp_mode": xp.get("mode", "text"),
         "xp_message": xp.get("levelup_message", "🎉 {user} subiu para o **Nível {level}**!"),
         "xp_embed": xp.get("embed") or _DEF_XP_EMBED,
+        "xp_levelup_enabled": xp.get("levelup_enabled", True),
+        "xp_system_enabled": xp.get("system_enabled", True),
         # ── Parcerias ──
         "parceria_channel": str(parceria.get("canal_id") or ""),
         "parceria_status": parceria.get("status", False),
@@ -622,6 +624,8 @@ def guild_config_save(guild_id):
                     "mode": data.get("mode", "text"),
                     "levelup_message": data.get("message", ""),
                     "embed": raw_embed,
+                    "levelup_enabled": bool(data.get("levelup_enabled", True)),
+                    "system_enabled": bool(data.get("system_enabled", True)),
                 }},
                 upsert=True,
             )
@@ -696,7 +700,25 @@ def guild_config_save(guild_id):
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
-   
+
+# ─── XP — reset do servidor ──────────────────────────────────────────────────
+# Apaga o total_xp de todos os membros do servidor (usado pelo botão "Resetar
+# XP do servidor" na aba de XP da dashboard). Ação irreversível.
+
+@app.route("/internal/guild/<int:guild_id>/xp/reset", methods=["POST"])
+@require_internal_key
+def guild_xp_reset(guild_id):
+    data = request.get_json(force=True)
+
+    result = xp_users.delete_many({"guild_id": guild_id})
+
+    uid, uname = _dash_user(data)
+    registrar_log_dashboard(
+        "xp_reset", uname, uid,
+        f"resetou o XP de {result.deleted_count} membro(s) do servidor", guild_id,
+    )
+    return jsonify({"ok": True, "apagados": result.deleted_count})
+
 
 # ─── COMANDOS PERSONALIZADOS (criados pela dashboard, rodados pelo bot) ──────
 
