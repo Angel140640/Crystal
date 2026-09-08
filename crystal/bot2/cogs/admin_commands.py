@@ -1,9 +1,24 @@
+import io
 import time
+import asyncio
+import textwrap
+import traceback
+from contextlib import redirect_stdout
+
 import discord
 from discord.ext import commands
-from utils.db import banned_users, banned_servers, economy, perfil, users, devs
+from utils.db import (
+    banned_users, banned_servers, economy, perfil, users, devs,
+    known_users, logs, config_servidores, snippets, ticket_config,
+    custom_commands, cassino_stats, tickets_db, afk_users, prefixes, sapinhos,
+    crystal_codes_files, crystal_codes_globals,
+    mod_config, warns, xp_users, xp_level_roles, ia_mod_config,
+    ia_mod_warns, ia_mod_traps, welcome_db, leave_db, xp_config,
+    counting_collection, mensagens_auto, parcerias_col,
+    logs_parcerias_col, server_backups_col, embeds_col, containers_col,
+    get_ship_rate, casamentos, cartinhas, cards_col,
+)
 from utils.vip_decorator import desativar_servidores_premium_de
-import asyncio
 
 OWNER_ID = 1415163300546875492
 
@@ -40,6 +55,9 @@ class AdminCommands(commands.Cog):
             "`*cmdadmin devs add <user_id>` — Adicionar desenvolvedor\n"
             "`*cmdadmin devs remov <user_id>` — Remover desenvolvedor\n"
             "`*cmdadmin devs list` — Lista de desenvolvedores\n"
+            "`*cmdadmin delete user <user_id>` — Apaga TODOS os dados do usuário\n"
+            "`*cmdadmin delete server <server_id>` — Apaga TODOS os dados do servidor\n"
+            "`*cmdadmin eval <código>` — Executa código Python\n"
             "`*cmdadmin rubi <user_id> <modo> <qtd>` — Gerenciar Rubis\n"
             "`*cmdadmin titulo <user_id> <nome>` — Dar título\n"
             "`*cmdadmin addkey <user_id> <dias>` — Dar Premium\n"
@@ -183,6 +201,214 @@ class AdminCommands(commands.Cog):
         )
         embed.set_footer(text=f"Total: {len(ids)}")
         await ctx.reply(embed=embed, mention_author=False)
+
+    # =========================
+    # DELETE (grupo) — apaga TODOS os dados de um usuário/servidor do banco
+    # =========================
+    @cmdadmin.group(name="delete", invoke_without_command=True)
+    async def cmdadmin_delete(self, ctx: commands.Context):
+        await ctx.reply(
+            "Uso: `*cmdadmin delete user <user_id>` ou `*cmdadmin delete server <server_id>`\n"
+            "⚠️ Isso apaga os dados **permanentemente**, sem volta.",
+            mention_author=False
+        )
+
+    async def _confirmar(self, ctx: commands.Context, aviso: str) -> bool:
+        await ctx.reply(
+            f"{aviso}\nDigite `CONFIRMAR` em até 20 segundos pra prosseguir.",
+            mention_author=False
+        )
+
+        def check(m):
+            return m.author.id == ctx.author.id and m.channel.id == ctx.channel.id
+
+        try:
+            msg = await self.bot.wait_for("message", timeout=20, check=check)
+        except asyncio.TimeoutError:
+            await ctx.reply("⌛ Tempo esgotado, operação cancelada.", mention_author=False)
+            return False
+
+        if msg.content.strip().upper() != "CONFIRMAR":
+            await ctx.reply("❌ Operação cancelada.", mention_author=False)
+            return False
+        return True
+
+    @cmdadmin_delete.command(name="user")
+    async def cmdadmin_delete_user(self, ctx: commands.Context, user_id: int):
+        confirmado = await self._confirmar(
+            ctx,
+            f"⚠️ Isso vai apagar **todos os dados** do usuário `{user_id}` do banco "
+            "(economia, perfil, premium, devs, AFK, cassino, casamento, tickets, etc)."
+        )
+        if not confirmado:
+            return
+
+        total = 0
+        detalhes = []
+
+        async def apagar(nome, colecao, filtro):
+            nonlocal total
+            try:
+                resultado = await colecao.delete_many(filtro)
+                if resultado.deleted_count:
+                    detalhes.append(f"{nome}: {resultado.deleted_count}")
+                    total += resultado.deleted_count
+            except Exception as e:
+                detalhes.append(f"{nome}: erro ({e})")
+
+        # Coleções com chave simples `user_id` — confirmado no código de cada cog.
+        for nome, colecao in {
+            "economy": economy,
+            "users": users,
+            "perfil": perfil,
+            "banned_users": banned_users,
+            "devs": devs,
+            "known_users": known_users,
+            "sapinhos": sapinhos,           # cogs/sapinho.py
+            "afk_users": afk_users,          # cogs/eventos.py
+            "cassino_stats": cassino_stats,  # cogs/cassino.py
+        }.items():
+            await apagar(nome, colecao, {"user_id": user_id})
+
+        # Coleções guild_id + user_id juntos — filtra só pelo user_id.
+        for nome, colecao in {
+            "warns": warns,                  # cogs/moderação.py
+            "xp_users": xp_users,             # cogs/xp.py
+            "ia_mod_warns": ia_mod_warns,     # cogs/iamod.py
+            "tickets_db": tickets_db,         # cogs/ticket.py
+        }.items():
+            await apagar(nome, colecao, {"user_id": user_id})
+
+        # Coleções com nomes de campo diferentes de `user_id` — confirmado lendo
+        # o código de cada cog na hora.
+        await apagar("cartinhas", cartinhas,      # cogs/marry.py
+            {"$or": [{"remetente_id": user_id}, {"destinatario_id": user_id}]})
+        await apagar("casamentos", casamentos,    # cogs/marry.py
+            {"$or": [{"user1_id": user_id}, {"user2_id": user_id}, {"proposta_para": user_id}]})
+        await apagar("cards_col", cards_col,      # cogs/bingo.py
+            {"player_id": user_id})
+        await apagar("ship_rates", get_ship_rate,  # cogs/roleplay.py — ship_id = "id1_id2"
+            {"ship_id": {"$regex": f"(^|_){user_id}(_|$)"}})
+
+        resumo = "\n".join(detalhes) if detalhes else "Nenhum dado encontrado."
+        await ctx.reply(
+            f"🗑️ Dados do usuário `{user_id}` apagados ({total} documento(s) no total).\n```\n{resumo}\n```",
+            mention_author=False
+        )
+
+    @cmdadmin_delete.command(name="server")
+    async def cmdadmin_delete_server(self, ctx: commands.Context, server_id: int):
+        confirmado = await self._confirmar(
+            ctx,
+            f"⚠️ Isso vai apagar **todos os dados** do servidor `{server_id}` do banco "
+            "(configurações, tickets, snippets, prefixo, comandos custom, XP, etc)."
+        )
+        if not confirmado:
+            return
+
+        total = 0
+        detalhes = []
+
+        async def apagar(nome, colecao, filtro):
+            nonlocal total
+            try:
+                resultado = await colecao.delete_many(filtro)
+                if resultado.deleted_count:
+                    detalhes.append(f"{nome}: {resultado.deleted_count}")
+                    total += resultado.deleted_count
+            except Exception as e:
+                detalhes.append(f"{nome}: erro ({e})")
+
+        # Todas confirmadas no código de cada cog — chave `guild_id`.
+        for nome, colecao in {
+            "config_servidores": config_servidores,       # cogs/eventos.py
+            "snippets": snippets,
+            "ticket_config": ticket_config,                # cogs/ticket.py
+            "custom_commands": custom_commands,             # cogs/custom_commands.py
+            "prefixes": prefixes,
+            "crystal_codes_files": crystal_codes_files,
+            "crystal_codes_globals": crystal_codes_globals, # cogs/crystal_codes_engine.py
+            "mensagens_auto": mensagens_auto,               # utils/db.py (MensagemRepository)
+            "mod_config": mod_config,                        # cogs/moderação.py
+            "xp_level_roles": xp_level_roles,                # cogs/xp.py
+            "xp_config": xp_config,                          # cogs/xp.py
+            "ia_mod_config": ia_mod_config,                  # cogs/iamod.py
+            "ia_mod_traps": ia_mod_traps,                    # cogs/iamod.py
+            "welcome_db": welcome_db,                        # cogs/entradas.py
+            "leave_db": leave_db,                            # cogs/entradas.py
+            "counting_collection": counting_collection,      # desenvolvimento/contagem.py
+            "parcerias_col": parcerias_col,                  # cogs/parcerias.py
+            "logs_parcerias_col": logs_parcerias_col,        # cogs/parcerias.py
+            "server_backups_col": server_backups_col,        # cogs/prefix.py
+            "embeds_col": embeds_col,                        # cogs/create.py
+            "containers_col": containers_col,                # cogs/create.py
+        }.items():
+            await apagar(nome, colecao, {"guild_id": server_id})
+
+        # guild_id + user_id juntos — filtra pelo guild_id.
+        for nome, colecao in {
+            "warns": warns,
+            "xp_users": xp_users,
+            "ia_mod_warns": ia_mod_warns,
+            "tickets_db": tickets_db,
+            "perfil": perfil,
+        }.items():
+            await apagar(nome, colecao, {"guild_id": server_id})
+
+        await apagar("banned_servers", banned_servers, {"server_id": server_id})
+
+        resumo = "\n".join(detalhes) if detalhes else "Nenhum dado encontrado."
+        await ctx.reply(
+            f"🗑️ Dados do servidor `{server_id}` apagados ({total} documento(s) no total).\n```\n{resumo}\n```\n"
+            "-# `reaction_roles` e `games_col`/`cards_col` não têm `guild_id` salvo (são por "
+            "mensagem/canal), então não entram aqui — teriam que ser limpos manualmente se precisar.",
+            mention_author=False
+        )
+
+    # =========================
+    # EVAL — executa código Python (só devs, protegido pelo cog_check)
+    # =========================
+    @cmdadmin.command(name="eval")
+    async def cmdadmin_eval(self, ctx: commands.Context, *, codigo: str):
+        codigo = codigo.strip()
+        if codigo.startswith("```") and codigo.endswith("```"):
+            linhas = codigo.split("\n")
+            codigo = "\n".join(linhas[1:-1]) if len(linhas) > 1 else codigo.strip("`")
+        codigo = codigo.strip("` \n")
+
+        env = {
+            "bot": self.bot,
+            "ctx": ctx,
+            "discord": discord,
+            "commands": commands,
+            "asyncio": asyncio,
+        }
+        env.update(globals())
+
+        stdout = io.StringIO()
+        to_compile = f"async def __eval_fn():\n{textwrap.indent(codigo, '    ')}"
+
+        try:
+            exec(to_compile, env)
+        except Exception as e:
+            return await ctx.reply(f"```py\n{e.__class__.__name__}: {e}\n```", mention_author=False)
+
+        func = env["__eval_fn"]
+        try:
+            with redirect_stdout(stdout):
+                resultado = await func()
+        except Exception:
+            valor = stdout.getvalue()
+            saida = f"{valor}{traceback.format_exc()}"[:1990]
+            return await ctx.reply(f"```py\n{saida}\n```", mention_author=False)
+
+        valor = stdout.getvalue()
+        saida = valor if resultado is None else f"{valor}{resultado}"
+        if not saida:
+            saida = "✅ Executado sem retorno."
+        if len(saida) > 1990:
+            saida = saida[:1990] + "\n... (cortado)"
+        await ctx.reply(f"```py\n{saida}\n```", mention_author=False)
 
     # =========================
     # RUBI
