@@ -378,7 +378,7 @@ class ChannelPickView(CrystalView):
 class EmbedPickerSelect(discord.ui.Select):
     """Seleciona um CONJUNTO salvo (ou começa um novo) — fica no painel principal."""
     def __init__(self, options: list[discord.SelectOption]):
-        super().__init__(placeholder="📚 Selecionar / novo conjunto salvo...", options=options, row=0)
+        super().__init__(placeholder="📚 Selecionar / novo conjunto salvo...", options=options, row=3)
 
     async def callback(self, interaction: discord.Interaction):
         session: EmbedSession = self.view.session
@@ -452,11 +452,11 @@ class EmbedMainView(CrystalView):
     async def btn_salvar(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SaveEmbedSetModal(self.session))
 
-    @discord.ui.button(label="Importar JSON", emoji="📥", style=discord.ButtonStyle.grey, row=3)
+    @discord.ui.button(label="Importar JSON", emoji="📥", style=discord.ButtonStyle.grey, row=2)
     async def btn_importar(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ImportEmbedsJsonModal(self.session))
 
-    @discord.ui.button(label="Exportar JSON", emoji="📤", style=discord.ButtonStyle.grey, row=3)
+    @discord.ui.button(label="Exportar JSON", emoji="📤", style=discord.ButtonStyle.grey, row=2)
     async def btn_exportar(self, interaction: discord.Interaction, button: discord.ui.Button):
         buf = io.BytesIO(json.dumps(self.session.to_dict(), ensure_ascii=False, indent=2).encode())
         await interaction.response.send_message(file=discord.File(buf, filename=f"{self.session.nome or 'embeds'}.json"), ephemeral=True)
@@ -1151,7 +1151,7 @@ class PollOptionRemoveSelect(discord.ui.Select):
 
 class PollPickerSelect(discord.ui.Select):
     def __init__(self, options: list[discord.SelectOption]):
-        super().__init__(placeholder="📚 Selecionar / nova enquete salva...", options=options, row=0)
+        super().__init__(placeholder="📚 Selecionar / nova enquete salva...", options=options, row=4)
 
     async def callback(self, interaction: discord.Interaction):
         session: PollSession = self.view.session
@@ -1499,7 +1499,7 @@ class FormFieldRemoveSelect(discord.ui.Select):
 
 class FormPickerSelect(discord.ui.Select):
     def __init__(self, options: list[discord.SelectOption]):
-        super().__init__(placeholder="📚 Selecionar / novo formulário salvo...", options=options, row=0)
+        super().__init__(placeholder="📚 Selecionar / novo formulário salvo...", options=options, row=4)
 
     async def callback(self, interaction: discord.Interaction):
         session: FormSession = self.view.session
