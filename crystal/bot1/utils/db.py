@@ -93,3 +93,7 @@ server_backups_col = db["server_backups_col"]
 # Embeds e Containers salvos (/criar embed | /criar container) — compartilhado com a dashboard
 embeds_col = db["embeds_col"]
 containers_col = db["containers_col"]
+polls_col = db["polls"]
+poll_votes_col = db["poll_votes"]
+forms_col = db["forms"]
+form_respostas_col = db["form_respostas"]
