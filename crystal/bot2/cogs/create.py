@@ -11,15 +11,22 @@ até 3 containers) que são enviados juntos, na mesma mensagem. Fluxo:
       -> "⬅️ Voltar" retorna pro painel principal já atualizado
       -> "✅ Enviar" manda o conjunto inteiro pro canal escolhido
 
-Enquete: painel de criação (título, descrição, cor, opções com emoji
+Enquete: painel de criação (título, descrição, cor, até 10 opções com emoji
 personalizado, votação única ou múltipla, anônima ou não) -> ao enviar, cria
 uma mensagem com botões de voto persistentes (sobrevivem a restart do bot,
-via DynamicItem) e guarda os votos no Mongo (`poll_votes_col`).
+via DynamicItem). Ao encerrar, a Crystal anuncia no canal quem venceu e com
+qual %; um botão "Ver Votantes" mostra quem votou em quê (bloqueado se a
+enquete for anônima). Votos ficam no Mongo (`poll_votes_col`).
 
-Formulário: painel de criação (título, descrição, cor, até 5 campos de
-texto) -> ao enviar, cria uma mensagem com um botão "Preencher"; cada clique
-abre um modal dinâmico montado a partir dos campos salvos, e a resposta é
-enviada como embed pro canal de respostas escolhido.
+Formulário: painel de criação (título, descrição, cor, até 25 perguntas —
+texto curto/parágrafo ou múltipla escolha) -> ao publicar, cria uma mensagem
+com o botão "Preencher Formulário". Cada usuário responde uma pergunta por
+vez em uma sessão ephemeral (com setas ⏮️◀️▶️⏭️ pra navegar, botão de
+responder ou menu de seleção conforme o tipo da pergunta, e Enviar/Cancelar),
+exatamente como um formulário de candidatura profissional. Ao enviar, a
+resposta vai pro canal de respostas com botões "Aceitar"/"Recusar" pra
+staff (pede um motivo e avisa o autor por DM). Rascunhos ficam em
+`form_drafts_col` e respostas em `form_respostas_col`.
 
 Os conjuntos/enquetes/formulários ficam salvos no Mongo (`embeds_col` /
 `containers_col` / `polls_col` / `forms_col`) por servidor+nome — os mesmos
@@ -32,6 +39,7 @@ import re
 import time
 
 import discord
+from bson import ObjectId
 from discord.ext import commands
 from discord import app_commands
 
@@ -39,7 +47,7 @@ from utils.ban_decorator import not_banned
 from utils.db import (
     embeds_col, containers_col,
     # NOVO — precisam existir em utils/db.py, ex: polls_col = db["polls"]
-    polls_col, poll_votes_col, forms_col, form_respostas_col,
+    polls_col, poll_votes_col, forms_col, form_respostas_col, form_drafts_col,
 )
 from utils.base_view import CrystalView
 
@@ -49,7 +57,8 @@ MAX_EMBEDS_PER_SET = 10
 MAX_CONTAINERS_PER_SET = 3
 MAX_BLOCKS_PER_CONTAINER = 6
 MAX_POLL_OPTIONS = 10
-MAX_FORM_FIELDS = 5  # limite de components de texto por modal do Discord
+MAX_FORM_FIELDS = 25  # agora é um formulário multi-etapas (uma pergunta por vez), não um modal único
+MAX_FORM_OPTIONS = 25  # opções por pergunta de múltipla escolha
 
 
 def _parse_color(cor: str, fallback: int = 0x5865F2) -> int:
@@ -378,7 +387,7 @@ class ChannelPickView(CrystalView):
 class EmbedPickerSelect(discord.ui.Select):
     """Seleciona um CONJUNTO salvo (ou começa um novo) — fica no painel principal."""
     def __init__(self, options: list[discord.SelectOption]):
-        super().__init__(placeholder="📚 Selecionar / novo conjunto salvo...", options=options, row=3)
+        super().__init__(placeholder="📚 Selecionar / novo conjunto salvo...", options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
         session: EmbedSession = self.view.session
@@ -452,11 +461,11 @@ class EmbedMainView(CrystalView):
     async def btn_salvar(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SaveEmbedSetModal(self.session))
 
-    @discord.ui.button(label="Importar JSON", emoji="📥", style=discord.ButtonStyle.grey, row=2)
+    @discord.ui.button(label="Importar JSON", emoji="📥", style=discord.ButtonStyle.grey, row=3)
     async def btn_importar(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ImportEmbedsJsonModal(self.session))
 
-    @discord.ui.button(label="Exportar JSON", emoji="📤", style=discord.ButtonStyle.grey, row=2)
+    @discord.ui.button(label="Exportar JSON", emoji="📤", style=discord.ButtonStyle.grey, row=3)
     async def btn_exportar(self, interaction: discord.Interaction, button: discord.ui.Button):
         buf = io.BytesIO(json.dumps(self.session.to_dict(), ensure_ascii=False, indent=2).encode())
         await interaction.response.send_message(file=discord.File(buf, filename=f"{self.session.nome or 'embeds'}.json"), ephemeral=True)
@@ -1107,7 +1116,7 @@ class SavePollModal(discord.ui.Modal, title="💾 Salvar Enquete"):
         self.nome_input.default = session.nome or ""
 
     async def on_submit(self, interaction: discord.Interaction):
-        nome = self.nome_input.value.strip()[:50]
+        nome = self.nome_input.value.strip().replace(":", "-")[:50]
         if not nome:
             return await interaction.response.send_message("❌ Nome inválido.", ephemeral=True)
         self.session.nome = nome
@@ -1151,7 +1160,7 @@ class PollOptionRemoveSelect(discord.ui.Select):
 
 class PollPickerSelect(discord.ui.Select):
     def __init__(self, options: list[discord.SelectOption]):
-        super().__init__(placeholder="📚 Selecionar / nova enquete salva...", options=options, row=4)
+        super().__init__(placeholder="📚 Selecionar / nova enquete salva...", options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
         session: PollSession = self.view.session
@@ -1276,7 +1285,26 @@ def _build_poll_vote_view(message_id: int, opcoes: list[dict], votos: dict, ence
         view.add_item(PollVoteButton(message_id, i, op.get("texto", f"Opção {i+1}"), op.get("emoji", ""), disabled=encerrada))
     if not encerrada:
         view.add_item(PollCloseButton(message_id))
+    view.add_item(PollVotersButton(message_id))
     return view
+
+
+def _poll_resultado_texto(doc: dict, votos: dict) -> str:
+    opcoes = doc.get("opcoes", [])
+    contagem = [len(votos.get(str(i), [])) for i in range(len(opcoes))]
+    total = sum(contagem)
+    titulo = doc.get("titulo") or "Enquete"
+    if total == 0:
+        return f"📊 A enquete **{titulo}** encerrou sem nenhum voto registrado."
+    maior = max(contagem)
+    pct = maior / total * 100
+    vencedores = [i for i, c in enumerate(contagem) if c == maior]
+    if len(vencedores) == 1:
+        op = opcoes[vencedores[0]]
+        nome_op = f"{op.get('emoji', '')} {op.get('texto', '')}".strip()
+        return f"🏆 A enquete **{titulo}** encerrou!\nVencedor: **{nome_op}** com **{pct:.0f}%** dos votos ({maior} de {total})."
+    nomes = ", ".join(f"**{opcoes[i].get('emoji', '')} {opcoes[i].get('texto', '')}**".strip() for i in vencedores)
+    return f"🤝 A enquete **{titulo}** encerrou em **empate** entre: {nomes} — cada uma com **{pct:.0f}%** dos votos ({maior} de {total})."
 
 
 class PollVoteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"poll:vote:(?P<msg_id>[0-9]+):(?P<opt_idx>[0-9]+)"):
@@ -1337,6 +1365,42 @@ class PollCloseButton(discord.ui.DynamicItem[discord.ui.Button], template=r"poll
         embed = _build_poll_embed(doc["titulo"], doc["descricao"], doc["cor"], doc["opcoes"], votos, doc["anonima"], doc["multipla"], encerrada=True)
         view = _build_poll_vote_view(self.message_id, doc["opcoes"], votos, encerrada=True)
         await interaction.response.edit_message(embed=embed, view=view)
+        # Anuncia o vencedor (ou o empate) no canal da enquete
+        canal = interaction.guild.get_channel(doc.get("channel_id")) or interaction.channel
+        if canal is not None:
+            try:
+                await canal.send(_poll_resultado_texto(doc, votos))
+            except discord.HTTPException:
+                pass
+
+
+class PollVotersButton(discord.ui.DynamicItem[discord.ui.Button], template=r"poll:votantes:(?P<msg_id>[0-9]+)"):
+    def __init__(self, message_id: int):
+        super().__init__(discord.ui.Button(label="Ver Votantes", emoji="👥", style=discord.ButtonStyle.grey, custom_id=f"poll:votantes:{message_id}"))
+        self.message_id = message_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: "re.Match[str]"):
+        return cls(int(match["msg_id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        doc = await poll_votes_col.find_one({"message_id": self.message_id})
+        if not doc:
+            return await interaction.response.send_message("❌ Esta enquete não foi encontrada.", ephemeral=True)
+        if doc.get("anonima"):
+            return await interaction.response.send_message("🙈 Indisponível — o criador da enquete tornou esta enquete anônima.", ephemeral=True)
+        votos = doc.get("votos", {})
+        opcoes = doc.get("opcoes", [])
+        if not any(votos.values()):
+            return await interaction.response.send_message("Ainda não há nenhum voto registrado nesta enquete.", ephemeral=True)
+        linhas = []
+        for i, op in enumerate(opcoes[:MAX_POLL_OPTIONS]):
+            ids = votos.get(str(i), [])
+            nomes = ", ".join(f"<@{uid}>" for uid in ids) if ids else "*ninguém ainda*"
+            nome_op = f"{op.get('emoji', '')} {op.get('texto', '')}".strip()
+            linhas.append(f"**{nome_op}** ({len(ids)}): {nomes}")
+        embed = discord.Embed(title="👥 Quem votou em quê", description="\n\n".join(linhas)[:4096], color=_parse_color(doc.get("cor", DEFAULT_COLOR)))
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1371,12 +1435,16 @@ class FormSession:
     def to_embed(self) -> discord.Embed:
         embed = discord.Embed(title=(self.titulo or "📋 Formulário")[:256], description=self.descricao[:4096] or None, color=_parse_color(self.cor))
         if not self.campos:
-            embed.add_field(name="​", value="*Nenhum campo adicionado ainda — clique em ➕ Adicionar Campo.*", inline=False)
+            embed.add_field(name="​", value="*Nenhuma pergunta adicionada ainda — clique em ➕ Adicionar Pergunta.*", inline=False)
         for i, c in enumerate(self.campos[:MAX_FORM_FIELDS]):
-            obrig = "obrigatório" if c.get("obrigatorio") else "opcional"
-            estilo = "parágrafo" if c.get("estilo") == "paragrafo" else "curto"
-            embed.add_field(name=f"{i+1}. {c.get('label','(sem nome)')[:200]}", value=f"*campo {estilo}, {obrig}*", inline=False)
-        embed.set_footer(text=f"{len(self.campos)}/{MAX_FORM_FIELDS} campo(s)")
+            obrig = "obrigatória" if c.get("obrigatorio") else "opcional"
+            if c.get("tipo") == "escolha":
+                detalhe = f"múltipla escolha, {obrig} — opções: {', '.join(c.get('opcoes', [])) or '*nenhuma*'}"
+            else:
+                estilo = "parágrafo" if c.get("estilo") == "paragrafo" else "curto"
+                detalhe = f"resposta {estilo}, {obrig}"
+            embed.add_field(name=f"{i+1}. {c.get('label','(sem nome)')[:200]}", value=f"*{detalhe}*"[:1024], inline=False)
+        embed.set_footer(text=f"{len(self.campos)}/{MAX_FORM_FIELDS} pergunta(s)")
         return embed
 
 
@@ -1405,45 +1473,57 @@ class FormInfoModal(discord.ui.Modal, title="📝 Título, Descrição & Cor"):
 
 
 class FormFieldModal(discord.ui.Modal):
-    label_input = discord.ui.TextInput(label="Pergunta / rótulo do campo", max_length=200)
-    estilo_input = discord.ui.TextInput(label="Estilo (curto/paragrafo)", max_length=10, required=False, placeholder="curto")
-    obrigatorio_input = discord.ui.TextInput(label="Obrigatório? (sim/não)", max_length=5, required=False, placeholder="sim")
-    placeholder_input = discord.ui.TextInput(label="Texto de exemplo (placeholder)", max_length=100, required=False)
-    max_length_input = discord.ui.TextInput(label="Tamanho máximo da resposta", max_length=4, required=False, placeholder="ex: 500")
+    label_input = discord.ui.TextInput(label="Pergunta", max_length=200)
+    tipo_input = discord.ui.TextInput(label="Tipo (curto/paragrafo/escolha)", max_length=10, required=False, placeholder="curto")
+    obrigatorio_input = discord.ui.TextInput(label="Obrigatória? (sim/não)", max_length=5, required=False, placeholder="sim")
+    extra_input = discord.ui.TextInput(
+        label="Placeholder (texto) OU Opções (separe por ;)", max_length=400, required=False,
+        placeholder="Se for 'escolha': Opção 1; Opção 2; Opção 3...",
+    )
+    max_length_input = discord.ui.TextInput(label="Tamanho máx. da resposta (só p/ texto)", max_length=4, required=False, placeholder="ex: 500")
 
     def __init__(self, session: FormSession, idx: int | None = None):
-        super().__init__(title="✏️ Editar Campo" if idx is not None else "➕ Adicionar Campo")
+        super().__init__(title="✏️ Editar Pergunta" if idx is not None else "➕ Adicionar Pergunta")
         self.session, self.idx = session, idx
         if idx is not None:
             c = session.campos[idx]
             self.label_input.default = c.get("label", "")
-            self.estilo_input.default = c.get("estilo", "curto")
+            self.tipo_input.default = c.get("tipo") or c.get("estilo", "curto")
             self.obrigatorio_input.default = "sim" if c.get("obrigatorio", True) else "não"
-            self.placeholder_input.default = c.get("placeholder", "")
+            self.extra_input.default = "; ".join(c.get("opcoes", [])) if c.get("tipo") == "escolha" else c.get("placeholder", "")
             self.max_length_input.default = str(c.get("max_length") or "")
         else:
-            self.estilo_input.default = "curto"
+            self.tipo_input.default = "curto"
             self.obrigatorio_input.default = "sim"
 
     async def on_submit(self, interaction: discord.Interaction):
-        estilo = self.estilo_input.value.strip().lower() or "curto"
-        estilo = "paragrafo" if estilo.startswith("par") else "curto"
-        max_len_raw = self.max_length_input.value.strip()
-        max_len = int(max_len_raw) if max_len_raw.isdigit() else None
-        if max_len is not None:
-            max_len = max(1, min(max_len, 4000 if estilo == "paragrafo" else 4000))
-        campo = {
-            "label": self.label_input.value, "estilo": estilo,
-            "obrigatorio": _bool_pt(self.obrigatorio_input.value, True),
-            "placeholder": self.placeholder_input.value, "max_length": max_len,
-        }
+        tipo_raw = self.tipo_input.value.strip().lower() or "curto"
+        if tipo_raw.startswith("esc"):
+            tipo, estilo = "escolha", None
+        elif tipo_raw.startswith("par"):
+            tipo, estilo = "texto", "paragrafo"
+        else:
+            tipo, estilo = "texto", "curto"
+
+        campo = {"label": self.label_input.value, "tipo": tipo, "obrigatorio": _bool_pt(self.obrigatorio_input.value, True)}
+        if tipo == "escolha":
+            opcoes = [o.strip() for o in self.extra_input.value.split(";") if o.strip()][:MAX_FORM_OPTIONS]
+            if not opcoes:
+                return await interaction.response.send_message("❌ Informe pelo menos uma opção, separadas por `;` (ex: `Sim; Não; Talvez`).", ephemeral=True)
+            campo["opcoes"] = opcoes
+        else:
+            max_len_raw = self.max_length_input.value.strip()
+            max_len = max(1, min(int(max_len_raw), 4000)) if max_len_raw.isdigit() else None
+            campo.update({"estilo": estilo, "placeholder": self.extra_input.value, "max_length": max_len})
+
         if self.idx is not None:
             self.session.campos[self.idx] = campo
         else:
             if len(self.session.campos) >= MAX_FORM_FIELDS:
-                return await interaction.response.send_message(f"❌ Limite de {MAX_FORM_FIELDS} campos por formulário (limite de modal do Discord).", ephemeral=True)
+                return await interaction.response.send_message(f"❌ Limite de {MAX_FORM_FIELDS} perguntas por formulário.", ephemeral=True)
             self.session.campos.append(campo)
         await interaction.response.edit_message(embed=self.session.to_embed(), view=await FormMainView.build(self.session))
+
 
 
 class SaveFormModal(discord.ui.Modal, title="💾 Salvar Formulário"):
@@ -1455,7 +1535,7 @@ class SaveFormModal(discord.ui.Modal, title="💾 Salvar Formulário"):
         self.nome_input.default = session.nome or ""
 
     async def on_submit(self, interaction: discord.Interaction):
-        nome = self.nome_input.value.strip()[:50]
+        nome = self.nome_input.value.strip().replace(":", "-")[:50]
         if not nome:
             return await interaction.response.send_message("❌ Nome inválido.", ephemeral=True)
         self.session.nome = nome
@@ -1499,7 +1579,7 @@ class FormFieldRemoveSelect(discord.ui.Select):
 
 class FormPickerSelect(discord.ui.Select):
     def __init__(self, options: list[discord.SelectOption]):
-        super().__init__(placeholder="📚 Selecionar / novo formulário salvo...", options=options, row=4)
+        super().__init__(placeholder="📚 Selecionar / novo formulário salvo...", options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
         session: FormSession = self.view.session
@@ -1606,8 +1686,46 @@ class FormMainView(CrystalView):
 
 
 # ══════════════════════════════════════════════════════════════════
-# FORMULÁRIO — preenchimento ao vivo (persistente, sobrevive a restart)
+# FORMULÁRIO — preenchimento ao vivo, multi-etapas (persistente, sobrevive a restart)
 # ══════════════════════════════════════════════════════════════════
+
+async def _render_form_step(form_doc: dict, draft: dict) -> tuple[discord.Embed, discord.ui.View]:
+    campos = form_doc.get("campos", [])
+    total = len(campos)
+    idx = max(0, min(draft.get("index", 0), max(total - 1, 0)))
+    respostas = draft.get("respostas", {})
+    campo = campos[idx] if campos else None
+    gid, nome, uid = form_doc["guild_id"], form_doc["nome"], draft["user_id"]
+
+    embed = discord.Embed(title=f"📋 {form_doc.get('titulo') or form_doc['nome']}", color=_parse_color(form_doc.get("cor", DEFAULT_COLOR)))
+    if campo:
+        obrig = "*obrigatória*" if campo.get("obrigatorio") else "*opcional*"
+        embed.add_field(name=f"Pergunta {idx + 1} de {total}", value=f"**{campo['label']}**\n{obrig}", inline=False)
+        if campo.get("tipo") == "escolha":
+            embed.add_field(name="Opções disponíveis", value=", ".join(campo.get("opcoes", []))[:1024] or "*nenhuma*", inline=False)
+        resp_atual = respostas.get(str(idx))
+        embed.add_field(name="Sua resposta", value=f"```{str(resp_atual)[:1000]}```" if resp_atual else "⚠️ Não respondida ainda", inline=False)
+        embed.set_footer(text="Use as setas pra navegar entre as perguntas e Enviar quando terminar.")
+    else:
+        embed.description = "⚠️ Este formulário ainda não tem nenhuma pergunta configurada."
+    respondidas = sum(1 for i in range(total) if respostas.get(str(i)))
+    if campo:
+        embed.add_field(name="Progresso", value=f"{respondidas}/{total} pergunta(s) respondida(s)", inline=False)
+
+    view = discord.ui.View(timeout=None)
+    view.add_item(FormNavButton(gid, nome, uid, "first", disabled=idx <= 0))
+    view.add_item(FormNavButton(gid, nome, uid, "prev", disabled=idx <= 0))
+    view.add_item(FormNavButton(gid, nome, uid, "next", disabled=idx >= total - 1))
+    view.add_item(FormNavButton(gid, nome, uid, "last", disabled=idx >= total - 1))
+    if campo:
+        if campo.get("tipo") == "escolha":
+            view.add_item(FormChoiceSelect(gid, nome, uid, campo.get("opcoes", []), respostas.get(str(idx))))
+        else:
+            view.add_item(FormAnswerButton(gid, nome, uid))
+    view.add_item(FormSubmitButton(gid, nome, uid))
+    view.add_item(FormCancelButton(gid, nome, uid))
+    return embed, view
+
 
 class FormOpenButton(discord.ui.DynamicItem[discord.ui.Button], template=r"form:abrir:(?P<guild_id>[0-9]+):(?P<nome>.+)"):
     def __init__(self, guild_id: int, nome: str):
@@ -1625,134 +1743,159 @@ class FormOpenButton(discord.ui.DynamicItem[discord.ui.Button], template=r"form:
         doc = await forms_col.find_one({"guild_id": self.guild_id, "nome": self.nome})
         if not doc:
             return await interaction.response.send_message("❌ Este formulário não foi encontrado (pode ter sido apagado).", ephemeral=True)
-        await interaction.response.send_modal(FormSubmitModal(doc))
+        if not doc.get("campos"):
+            return await interaction.response.send_message("❌ Este formulário ainda não tem perguntas configuradas.", ephemeral=True)
+        pendente = await form_respostas_col.find_one({"guild_id": self.guild_id, "nome_formulario": self.nome, "user_id": interaction.user.id, "status": "pendente"})
+        if pendente:
+            return await interaction.response.send_message("⏳ Você já tem uma resposta pendente de avaliação para este formulário.", ephemeral=True)
+        await form_drafts_col.update_one(
+            {"guild_id": self.guild_id, "nome": self.nome, "user_id": interaction.user.id},
+            {"$setOnInsert": {"respostas": {}, "index": 0}}, upsert=True,
+        )
+        draft = await form_drafts_col.find_one({"guild_id": self.guild_id, "nome": self.nome, "user_id": interaction.user.id})
+        embed, view = await _render_form_step(doc, draft)
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
 
-class FormSubmitModal(discord.ui.Modal):
-    def __init__(self, doc: dict):
-        super().__init__(title=(doc.get("titulo") or "📋 Formulário")[:45])
-        self.doc = doc
-        self.entradas: list[tuple[str, discord.ui.TextInput]] = []
-        for campo in doc.get("campos", [])[:MAX_FORM_FIELDS]:
-            estilo = discord.TextStyle.paragraph if campo.get("estilo") == "paragrafo" else discord.TextStyle.short
-            ti = discord.ui.TextInput(
-                label=campo.get("label", "Campo")[:45], style=estilo, required=campo.get("obrigatorio", True),
-                placeholder=(campo.get("placeholder") or None), max_length=campo.get("max_length") or None,
-            )
-            self.add_item(ti)
-            self.entradas.append((campo.get("label", "Campo"), ti))
+class FormNavButton(discord.ui.DynamicItem[discord.ui.Button], template=r"form:nav:(?P<guild_id>[0-9]+):(?P<nome>.+):(?P<user_id>[0-9]+):(?P<acao>first|prev|next|last)"):
+    _ICONES = {"first": "⏮️", "prev": "◀️", "next": "▶️", "last": "⏭️"}
+
+    def __init__(self, guild_id: int, nome: str, user_id: int, acao: str, disabled: bool = False):
+        super().__init__(discord.ui.Button(
+            emoji=self._ICONES[acao], style=discord.ButtonStyle.grey, row=0, disabled=disabled,
+            custom_id=f"form:nav:{guild_id}:{nome}:{user_id}:{acao}",
+        ))
+        self.guild_id, self.nome, self.user_id, self.acao = guild_id, nome, user_id, acao
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: "re.Match[str]"):
+        return cls(int(match["guild_id"]), match["nome"], int(match["user_id"]), match["acao"])
+
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("❌ Este formulário não é seu.", ephemeral=True)
+        form_doc = await forms_col.find_one({"guild_id": self.guild_id, "nome": self.nome})
+        draft = await form_drafts_col.find_one({"guild_id": self.guild_id, "nome": self.nome, "user_id": self.user_id})
+        if not form_doc or not draft:
+            return await interaction.response.send_message("❌ Sessão expirada, clique em Preencher Formulário novamente.", ephemeral=True)
+        total = len(form_doc.get("campos", []))
+        idx = draft.get("index", 0)
+        idx = {"first": 0, "prev": max(0, idx - 1), "next": min(total - 1, idx + 1), "last": total - 1}[self.acao]
+        await form_drafts_col.update_one({"_id": draft["_id"]}, {"$set": {"index": idx}})
+        draft["index"] = idx
+        embed, view = await _render_form_step(form_doc, draft)
+        await interaction.response.edit_message(embed=embed, view=view)
+
+
+class FormAnswerButton(discord.ui.DynamicItem[discord.ui.Button], template=r"form:responder:(?P<guild_id>[0-9]+):(?P<nome>.+):(?P<user_id>[0-9]+)"):
+    def __init__(self, guild_id: int, nome: str, user_id: int):
+        super().__init__(discord.ui.Button(
+            label="Responder Pergunta", emoji="✍️", style=discord.ButtonStyle.blurple, row=1,
+            custom_id=f"form:responder:{guild_id}:{nome}:{user_id}",
+        ))
+        self.guild_id, self.nome, self.user_id = guild_id, nome, user_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: "re.Match[str]"):
+        return cls(int(match["guild_id"]), match["nome"], int(match["user_id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("❌ Este formulário não é seu.", ephemeral=True)
+        form_doc = await forms_col.find_one({"guild_id": self.guild_id, "nome": self.nome})
+        draft = await form_drafts_col.find_one({"guild_id": self.guild_id, "nome": self.nome, "user_id": self.user_id})
+        if not form_doc or not draft:
+            return await interaction.response.send_message("❌ Sessão expirada, clique em Preencher Formulário novamente.", ephemeral=True)
+        campos = form_doc.get("campos", [])
+        idx = draft.get("index", 0)
+        if idx >= len(campos):
+            return await interaction.response.send_message("❌ Pergunta inválida.", ephemeral=True)
+        atual = draft.get("respostas", {}).get(str(idx), "")
+        await interaction.response.send_modal(FormAnswerModal(self.guild_id, self.nome, self.user_id, idx, campos[idx], atual))
+
+
+class FormAnswerModal(discord.ui.Modal):
+    def __init__(self, guild_id: int, nome: str, user_id: int, idx: int, campo: dict, atual: str):
+        super().__init__(title=campo["label"][:45])
+        self.guild_id, self.nome, self.user_id, self.idx = guild_id, nome, user_id, idx
+        estilo = discord.TextStyle.paragraph if campo.get("estilo") == "paragrafo" else discord.TextStyle.short
+        self.resposta_input = discord.ui.TextInput(
+            label="Sua resposta", style=estilo, required=campo.get("obrigatorio", True),
+            placeholder=campo.get("placeholder") or None, max_length=campo.get("max_length") or None,
+        )
+        self.resposta_input.default = atual or ""
+        self.add_item(self.resposta_input)
 
     async def on_submit(self, interaction: discord.Interaction):
-        embed = discord.Embed(
-            title=f"📋 Resposta — {self.doc.get('titulo') or self.doc.get('nome')}",
-            color=_parse_color(self.doc.get("cor", DEFAULT_COLOR)), timestamp=discord.utils.utcnow(),
+        await form_drafts_col.update_one(
+            {"guild_id": self.guild_id, "nome": self.nome, "user_id": self.user_id},
+            {"$set": {f"respostas.{self.idx}": self.resposta_input.value}}, upsert=True,
         )
-        embed.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
-        for label, ti in self.entradas:
-            embed.add_field(name=label[:256], value=(ti.value or "*(vazio)*")[:1024], inline=False)
-        embed.set_footer(text=f"ID do usuário: {interaction.user.id}")
-
-        resp_channel_id = self.doc.get("respostas_channel_id")
-        canal = interaction.guild.get_channel(resp_channel_id) if resp_channel_id else interaction.channel
-        enviado_em_canal = False
-        if canal is not None:
-            try:
-                await canal.send(embed=embed)
-                enviado_em_canal = True
-            except discord.HTTPException:
-                enviado_em_canal = False
-
-        await form_respostas_col.insert_one({
-            "guild_id": self.doc["guild_id"], "nome_formulario": self.doc["nome"], "user_id": interaction.user.id,
-            "respostas": {label: ti.value for label, ti in self.entradas}, "enviado_em": int(time.time()),
-        })
-        msg = "✅ Formulário enviado com sucesso!" if enviado_em_canal else "✅ Resposta registrada! (não consegui postar no canal de respostas — verifique as permissões)"
-        await interaction.response.send_message(msg, ephemeral=True)
+        form_doc = await forms_col.find_one({"guild_id": self.guild_id, "nome": self.nome})
+        draft = await form_drafts_col.find_one({"guild_id": self.guild_id, "nome": self.nome, "user_id": self.user_id})
+        if not form_doc or not draft:
+            return await interaction.response.send_message("❌ Sessão expirada.", ephemeral=True)
+        embed, view = await _render_form_step(form_doc, draft)
+        await interaction.response.edit_message(embed=embed, view=view)
 
 
-# ══════════════════════════════════════════════════════════════════
-# COG
-# ══════════════════════════════════════════════════════════════════
+class FormChoiceSelect(discord.ui.DynamicItem[discord.ui.Select], template=r"form:escolha:(?P<guild_id>[0-9]+):(?P<nome>.+):(?P<user_id>[0-9]+)"):
+    def __init__(self, guild_id: int, nome: str, user_id: int, opcoes: list[str] | None = None, atual: str | None = None):
+        opcoes = opcoes or ["Opção 1"]
+        select = discord.ui.Select(
+            placeholder="Selecione uma opção...", row=1, custom_id=f"form:escolha:{guild_id}:{nome}:{user_id}",
+            options=[discord.SelectOption(label=o[:100], value=o[:100], default=(o == atual)) for o in opcoes[:MAX_FORM_OPTIONS]],
+        )
+        super().__init__(select)
+        self.guild_id, self.nome, self.user_id = guild_id, nome, user_id
 
-class Create(commands.Cog, name="Create"):
-    def __init__(self, bot):
-        self.bot = bot
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Select, match: "re.Match[str]"):
+        return cls(int(match["guild_id"]), match["nome"], int(match["user_id"]))
 
-    @commands.hybrid_group(name="criar", description="「 Utilidades 」Cria embeds e containers personalizados", invoke_without_command=True)
-    @not_banned()
-    @commands.has_permissions(manage_guild=True)
-    async def criar(self, ctx: commands.Context):
-        await ctx.reply("Use `/criar embed` ou `/criar container`.", mention_author=False)
-
-    @criar.command(name="embed", description="「 Utilidades 」Abre o painel de criação de embeds")
-    @not_banned()
-    @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(nome="Nome de um conjunto já salvo para editar (opcional)")
-    async def criar_embed(self, ctx: commands.Context, nome: str = None):
-        session = EmbedSession(ctx.guild.id, ctx.author.id)
-        conteudo = None
-        if nome:
-            doc = await embeds_col.find_one({"guild_id": ctx.guild.id, "nome": nome})
-            if not doc:
-                return await ctx.reply(f"❌ Nenhum conjunto chamado `{nome}` encontrado. Abrindo um novo painel.", mention_author=False)
-            session.nome = nome
-            session.load_dict(doc)
-            conteudo = f"📚 Editando conjunto `{nome}`."
-        view = await EmbedMainView.build(session)
-        await ctx.reply(content=conteudo, embeds=session.embeds_preview(), view=view, mention_author=False)
-
-    @criar.command(name="container", description="「 Utilidades 」Abre o painel de criação de containers (Components V2)")
-    @not_banned()
-    @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(nome="Nome de um conjunto já salvo para editar (opcional)")
-    async def criar_container(self, ctx: commands.Context, nome: str = None):
-        session = ContainerSession(ctx.guild.id, ctx.author.id)
-        if nome:
-            doc = await containers_col.find_one({"guild_id": ctx.guild.id, "nome": nome})
-            if not doc:
-                return await ctx.reply(f"❌ Nenhum conjunto chamado `{nome}` encontrado. Abrindo um novo painel.", mention_author=False)
-            session.nome = nome
-            session.load_dict(doc)
-        view = await build_container_main_view(session)
-        await ctx.reply(view=view, mention_author=False)
-
-    @criar.command(name="enquete", description="「 Utilidades 」Abre o painel de criação de enquetes personalizadas")
-    @not_banned()
-    @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(nome="Nome de uma enquete já salva para editar (opcional)")
-    async def criar_enquete(self, ctx: commands.Context, nome: str = None):
-        session = PollSession(ctx.guild.id, ctx.author.id)
-        conteudo = None
-        if nome:
-            doc = await polls_col.find_one({"guild_id": ctx.guild.id, "nome": nome})
-            if not doc:
-                return await ctx.reply(f"❌ Nenhuma enquete chamada `{nome}` encontrada. Abrindo um novo painel.", mention_author=False)
-            session.nome = nome
-            session.load_dict(doc)
-            conteudo = f"📚 Editando enquete `{nome}`."
-        view = await PollMainView.build(session)
-        await ctx.reply(content=conteudo, embed=session.to_embed(), view=view, mention_author=False)
-
-    @criar.command(name="formulario", description="「 Utilidades 」Abre o painel de criação de formulários personalizados")
-    @not_banned()
-    @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(nome="Nome de um formulário já salvo para editar (opcional)")
-    async def criar_formulario(self, ctx: commands.Context, nome: str = None):
-        session = FormSession(ctx.guild.id, ctx.author.id)
-        conteudo = None
-        if nome:
-            doc = await forms_col.find_one({"guild_id": ctx.guild.id, "nome": nome})
-            if not doc:
-                return await ctx.reply(f"❌ Nenhum formulário chamado `{nome}` encontrado. Abrindo um novo painel.", mention_author=False)
-            session.nome = nome
-            session.load_dict(doc)
-            conteudo = f"📚 Editando formulário `{nome}`."
-        view = await FormMainView.build(session)
-        await ctx.reply(content=conteudo, embed=session.to_embed(), view=view, mention_author=False)
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("❌ Este formulário não é seu.", ephemeral=True)
+        form_doc = await forms_col.find_one({"guild_id": self.guild_id, "nome": self.nome})
+        draft = await form_drafts_col.find_one({"guild_id": self.guild_id, "nome": self.nome, "user_id": self.user_id})
+        if not form_doc or not draft:
+            return await interaction.response.send_message("❌ Sessão expirada.", ephemeral=True)
+        idx = draft.get("index", 0)
+        valor = self.item.values[0]
+        await form_drafts_col.update_one({"_id": draft["_id"]}, {"$set": {f"respostas.{idx}": valor}})
+        draft.setdefault("respostas", {})[str(idx)] = valor
+        embed, view = await _render_form_step(form_doc, draft)
+        await interaction.response.edit_message(embed=embed, view=view)
 
 
-async def setup(bot):
-    # Registra os botões persistentes (votação de enquete / abertura de formulário)
-    # para que continuem funcionando mesmo depois de um restart do bot.
-    bot.add_dynamic_items(PollVoteButton, PollCloseButton, FormOpenButton)
-    await bot.add_cog(Create(bot))
+class FormSubmitButton(discord.ui.DynamicItem[discord.ui.Button], template=r"form:enviar:(?P<guild_id>[0-9]+):(?P<nome>.+):(?P<user_id>[0-9]+)"):
+    def __init__(self, guild_id: int, nome: str, user_id: int):
+        super().__init__(discord.ui.Button(
+            label="Enviar Formulário", emoji="✅", style=discord.ButtonStyle.success, row=2,
+            custom_id=f"form:enviar:{guild_id}:{nome}:{user_id}",
+        ))
+        self.guild_id, self.nome, self.user_id = guild_id, nome, user_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: "re.Match[str]"):
+        return cls(int(match["guild_id"]), match["nome"], int(match["user_id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("❌ Este formulário não é seu.", ephemeral=True)
+        form_doc = await forms_col.find_one({"guild_id": self.guild_id, "nome": self.nome})
+        draft = await form_drafts_col.find_one({"guild_id": self.guild_id, "nome": self.nome, "user_id": self.user_id})
+        if not form_doc or not draft:
+            return await interaction.response.send_message("❌ Sessão expirada, clique em Preencher Formulário novamente.", ephemeral=True)
+        campos = form_doc.get("campos", [])
+        respostas = draft.get("respostas", {})
+        faltando = [c["label"] for i, c in enumerate(campos) if c.get("obrigatorio") and not respostas.get(str(i))]
+        if faltando:
+            return await interaction.response.send_message(
+                "⚠️ Responda as perguntas obrigatórias antes de enviar:\n• " + "\n• ".join(faltando[:10]), ephemeral=True,
+            )
+
+        respostas_final = {campos[i]["label"]: respostas.get(str(i)) or "*(não respondida)*" for i in range(len(campos))}
+        sub = {
+            "guild_id": self.guild_id, "nome_formulario": self.nome, "user_id": self.user_id,
+     
