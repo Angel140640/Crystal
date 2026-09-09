@@ -97,3 +97,4 @@ polls_col = db["polls"]
 poll_votes_col = db["poll_votes"]
 forms_col = db["forms"]
 form_respostas_col = db["form_respostas"]
+form_drafts_col = db["form_drafts"]  # rascunhos em andamento do preenchimento
