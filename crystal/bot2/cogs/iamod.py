@@ -51,7 +51,7 @@ async def _chamar_ia(mensagens_api: list[dict]) -> dict:
 
     if groq_key:
         base_url = "https://api.groq.com/openai/v1/chat/completions"
-        model    = "llama-3.3-70b-versatile"
+        model    = "openai/gpt-oss-120b"
         api_key  = groq_key
     elif openai_key:
         base_url = "https://api.openai.com/v1/chat/completions"
