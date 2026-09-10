@@ -127,7 +127,7 @@ async def _chamar_ia_json(system_prompt: str, user_prompt: str, max_tokens: int 
         return None, "Nenhuma chave `GROQ_API_KEY` configurada."
 
     base_url = "https://api.groq.com/openai/v1/chat/completions"
-    model = "llama-3.3-70b-versatile"
+    model = "openai/gpt-oss-120b"
     api_key = groq_key
 
     payload = {
