@@ -8,7 +8,7 @@ já vêm com os valores resolvidos (não são mais nós da AST).
 Nem toda função da documentação está implementada nesta primeira versão do
 motor — as que faltam (marcadas "_NAO_IMPLEMENTADA") registram um aviso nos
 Logs em vez de derrubar o script, pra dar espaço pra próximas versões sem
-quebrar Facetas existentes.
+quebrar Módulos existentes.
 """
 from __future__ import annotations
 
@@ -292,6 +292,82 @@ async def _f_adicionar_ao_ticket(interp, env, args, kwargs, line):
     return None
 
 
+async def _f_tickets_abertos(interp, env, args, kwargs, line):
+    """tickets_abertos() -> lista de `ticket` (todos os tickets abertos do servidor)."""
+    if interp.tickets_db is None:
+        raise CrystalCodesRuntimeError("tickets não estão disponíveis nesta execução", line)
+    cursor = interp.tickets_db.find({"guild_id": interp.guild.id, "status": "aberto"})
+    tickets = []
+    async for doc in cursor:
+        tickets.append(TicketObj(doc, interp.guild))
+    return tickets
+
+
+async def _f_nomes_canais_tickets_abertos(interp, env, args, kwargs, line):
+    """nomes_canais_tickets_abertos() -> lista de textos com o nome de cada
+    canal de ticket aberto no servidor (tickets cujo canal já foi apagado
+    são ignorados)."""
+    if interp.tickets_db is None:
+        raise CrystalCodesRuntimeError("tickets não estão disponíveis nesta execução", line)
+    cursor = interp.tickets_db.find({"guild_id": interp.guild.id, "status": "aberto"})
+    nomes = []
+    async for doc in cursor:
+        canal = interp.guild.get_channel(doc.get("channel_id"))
+        if canal is not None:
+            nomes.append(canal.name)
+    return nomes
+
+
+# ── reações ───────────────────────────────────────────────────────────────────
+
+async def _f_quem_reagiu(interp, env, args, kwargs, line):
+    """
+    quem_reagiu(canal, mensagem_id, emoji: opcional) -> lista de `membro`
+
+    Só funciona em mensagens que o BOT enviou ou nas quais o bot também
+    reagiu — é uma restrição proposital: um script não pode usar isso pra
+    ler as reações de uma mensagem qualquer de outra pessoa no servidor,
+    só das mensagens "configuradas" (enviadas/marcadas pelo próprio bot).
+    """
+    canal = _resolve_channel(interp, args[0] if args else _kw(kwargs, args, "canal"))
+    mensagem_id_valor = args[1] if len(args) > 1 else _kw(kwargs, args, "mensagem_id")
+    emoji_filtro = args[2] if len(args) > 2 else _kw(kwargs, args, "emoji", default=None)
+
+    try:
+        mensagem_id = int(float(mensagem_id_valor))
+    except (TypeError, ValueError):
+        raise CrystalCodesRuntimeError("'mensagem_id' precisa ser um id válido", line)
+
+    await interp.checar_orcamento(line)
+    try:
+        mensagem = await canal.fetch_message(mensagem_id)
+    except discord.NotFound:
+        raise CrystalCodesRuntimeError("mensagem não encontrada nesse canal", line)
+    except discord.Forbidden:
+        raise CrystalCodesRuntimeError("o bot não tem permissão para ler essa mensagem", line)
+
+    bot_id = interp.bot.user.id if interp.bot.user else None
+    enviada_pelo_bot = mensagem.author.id == bot_id
+    reagida_pelo_bot = any(reacao.me for reacao in mensagem.reactions)
+    if not enviada_pelo_bot and not reagida_pelo_bot:
+        raise CrystalCodesRuntimeError(
+            "só é possível ver quem reagiu numa mensagem que o bot enviou ou em que o bot também reagiu",
+            line,
+        )
+
+    membros: dict[int, MembroObj] = {}
+    for reacao in mensagem.reactions:
+        if emoji_filtro is not None and str(reacao.emoji) != cc_str(emoji_filtro):
+            continue
+        async for usuario in reacao.users():
+            if usuario.bot:
+                continue
+            membro = interp.guild.get_member(usuario.id)
+            if membro is not None:
+                membros[usuario.id] = MembroObj(membro)
+    return list(membros.values())
+
+
 # ── xp e economia ─────────────────────────────────────────────────────────────
 
 async def _f_somar_xp(interp, env, args, kwargs, line):
@@ -425,6 +501,10 @@ BUILTINS = {
     "abrir_ticket": _f_abrir_ticket,
     "fechar_ticket": _f_fechar_ticket,
     "adicionar_ao_ticket": _f_adicionar_ao_ticket,
+    "tickets_abertos": _f_tickets_abertos,
+    "nomes_canais_tickets_abertos": _f_nomes_canais_tickets_abertos,
+
+    "quem_reagiu": _f_quem_reagiu,
 
     "somar_xp": _f_somar_xp,
     "nivel_xp": _f_nivel_xp,
