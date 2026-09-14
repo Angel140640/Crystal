@@ -96,7 +96,7 @@ class Interpreter:
     """
 
     def __init__(self, *, bot, guild, global_env: Environment, lapidacoes: dict,
-                 xp_users, economy, mod_config, faceta_nome: str = ""):
+                 xp_users, economy, mod_config, tickets_db=None, modulo_nome: str = ""):
         self.bot = bot
         self.guild = guild
         self.global_env = global_env
@@ -104,13 +104,17 @@ class Interpreter:
         self.xp_users = xp_users
         self.economy = economy
         self.mod_config = mod_config
-        self.faceta_nome = faceta_nome
+        self.tickets_db = tickets_db
+        self.modulo_nome = modulo_nome
 
         self.dirty_globals: set[str] = set()
         self._pending_logs: list[str] = []
         self._budget_calls = 0
         self._budget_started = time.monotonic()
-        self._interaction = None  # setado pelo engine quando é execução de `comando`
+        # async def responder(texto: str) -> None — setado pelo engine quando é
+        # execução de `comando` (funciona tanto pra prefixo quanto pra qualquer
+        # outro tipo de "canal de resposta" que o engine queira usar).
+        self._responder = None
 
     # ── infraestrutura de segurança / logs ──────────────────────────────────
 
@@ -134,13 +138,10 @@ class Interpreter:
         self._pending_logs.append(cc_str(texto))
 
     async def responder_comando(self, texto: str):
-        if self._interaction is None:
+        if self._responder is None:
             self._pending_logs.append(f"(responder chamado fora de um comando: {texto})")
             return
-        if self._interaction.response.is_done():
-            await self._interaction.followup.send(texto)
-        else:
-            await self._interaction.response.send_message(texto)
+        await self._responder(texto)
 
     # ── chamadas de função ──────────────────────────────────────────────────
 
@@ -357,8 +358,8 @@ class Interpreter:
         except ReturnSignal:
             pass
 
-    async def run_comando(self, decl: ast.ComandoDecl, ctx_obj, valores_parametros: list, interaction):
-        self._interaction = interaction
+    async def run_comando(self, decl: ast.ComandoDecl, ctx_obj, valores_parametros: list, responder):
+        self._responder = responder
         env = Environment(parent=self.global_env)
         nomes = decl.executar_params or ["ctx"]
         env.define(nomes[0], ctx_obj)
