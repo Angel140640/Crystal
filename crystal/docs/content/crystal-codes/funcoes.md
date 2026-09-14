@@ -68,6 +68,28 @@ enviar_embed(canal: "#geral", embed: embed)
 | `abrir_ticket(membro, motivo:)` | Cria um ticket manualmente. |
 | `fechar_ticket(ticket, motivo:)` | Encerra um ticket. |
 | `adicionar_ao_ticket(ticket, membro)` | Dá acesso a mais alguém no ticket. |
+| `tickets_abertos()` → lista | Retorna a lista de tickets abertos no servidor (objetos `ticket`). |
+| `nomes_canais_tickets_abertos()` → lista | Retorna só os nomes dos canais de cada ticket aberto no servidor. |
+
+## 👍 Reações
+
+| Função | Descrição |
+|---|---|
+| `quem_reagiu(canal, mensagem_id, emoji: opcional)` → lista de `membro` | Quem reagiu a uma mensagem. Só funciona em mensagens que o **bot enviou** ou nas quais o **bot também reagiu** — não dá pra ler as reações de uma mensagem qualquer de outra pessoa. Se `emoji` não for informado, retorna quem reagiu com qualquer emoji. |
+
+```cc
+comando "quem-topou" {
+    descricao: "Lista quem reagiu com ✅ na mensagem do evento"
+    permissao: moderador
+
+    parametro mensagem_id { tipo: texto obrigatorio: verdadeiro }
+
+    executar(ctx, mensagem_id) {
+        var participantes = quem_reagiu(ctx.canal, mensagem_id, "✅")
+        responder(ctx, texto: "{participantes.tamanho} pessoa(s) confirmaram presença.")
+    }
+}
+```
 
 ## ⭐ XP e economia
 
@@ -91,7 +113,7 @@ enviar_embed(canal: "#geral", embed: embed)
 
 | Função | Descrição |
 |---|---|
-| `esperar(segundos)` | Pausa a execução da Faceta por N segundos (respeitando o limite de tempo total do evento). |
+| `esperar(segundos)` | Pausa a execução do Módulo por N segundos (respeitando o limite de tempo total do evento). |
 | `agora()` → texto | Data e hora atual, no fuso do servidor. |
 | `agendar(em:, executar:)` | Agenda uma lapidação (`lapidar`) pra rodar depois de um tempo, mesmo após o evento atual terminar. |
 
@@ -111,9 +133,9 @@ quando ticket_aberto(ticket) {
 
 | Função | Descrição |
 |---|---|
-| `registrar_log(texto)` | Escreve uma linha nos Logs de Moderação do Dashboard, marcada com o nome da Faceta. |
+| `registrar_log(texto)` | Escreve uma linha nos Logs de Moderação do Dashboard, marcada com o nome do Módulo. |
 
 ## Próximo passo
 
-Veja como usar tudo isso pra criar comandos com `/` em
+Veja como usar tudo isso pra criar comandos de prefixo em
 [Comandos personalizados](/docs/crystal-codes/comandos).
