@@ -1,24 +1,25 @@
 """
 Comandos personalizados criados pela dashboard.
-Cada servidor pode ter até 50 comandos /slash próprios, guardados no Mongo
-(collection `custom_commands`) e sincronizados aqui como comandos de barra
-por servidor (guild commands — aparecem na hora, sem esperar o cache global
-de até 1h dos comandos globais).
+Cada servidor pode ter até 50 comandos de PREFIXO próprios (ex.: `*boasvindas`),
+guardados no Mongo (collection `custom_commands`) e executados aqui via
+`on_message`, usando o mesmo prefixo configurado pelo servidor (cogs/prefix.py)
+— não são mais slash commands, então não é preciso registrar nada no
+`bot.tree` nem esperar sincronização de comandos do Discord.
 """
-import asyncio
 import discord
-from discord import app_commands
 from discord.ext import commands, tasks
 
-from utils.db import custom_commands
+from utils.db import custom_commands, prefixes
+
+DEFAULT_PREFIX = "*"  # precisa bater com DEFAULT_PREFIX em app.py
 
 
-def _apply_placeholders(text: str, interaction: discord.Interaction) -> str:
+def _apply_placeholders(text: str, message: discord.Message) -> str:
     if not text:
         return text
-    user = interaction.user
-    guild = interaction.guild
-    channel = interaction.channel
+    user = message.author
+    guild = message.guild
+    channel = message.channel
     out = (
         text
         .replace("{user}", user.mention)
@@ -39,11 +40,11 @@ def _apply_placeholders(text: str, interaction: discord.Interaction) -> str:
             .replace("{member_count}", str(guild.member_count))
         )
     if channel:
-        out = out.replace("{channel}", getattr(channel, "mention", channel.name)).replace("{channel.id}", str(channel.id))
+        out = out.replace("{channel}", getattr(channel, "mention", getattr(channel, "name", ""))).replace("{channel.id}", str(channel.id))
     return out
 
 
-def _build_embed(cfg: dict, interaction: discord.Interaction) -> discord.Embed | None:
+def _build_embed(cfg: dict, message: discord.Message) -> discord.Embed | None:
     if not cfg:
         return None
     if not (cfg.get("title") or cfg.get("description") or cfg.get("footer")):
@@ -55,23 +56,23 @@ def _build_embed(cfg: dict, interaction: discord.Interaction) -> discord.Embed |
         color = 0x5865F2
     embed = discord.Embed(color=color)
     if cfg.get("title"):
-        embed.title = _apply_placeholders(cfg["title"], interaction)
+        embed.title = _apply_placeholders(cfg["title"], message)
     if cfg.get("description"):
-        embed.description = _apply_placeholders(cfg["description"], interaction)
+        embed.description = _apply_placeholders(cfg["description"], message)
     if cfg.get("footer"):
-        embed.set_footer(text=_apply_placeholders(cfg["footer"], interaction))
+        embed.set_footer(text=_apply_placeholders(cfg["footer"], message))
     if cfg.get("thumbnail") == "user_avatar":
-        embed.set_thumbnail(url=str(interaction.user.display_avatar.url))
-    elif cfg.get("thumbnail") == "guild_icon" and interaction.guild and interaction.guild.icon:
-        embed.set_thumbnail(url=str(interaction.guild.icon.url))
+        embed.set_thumbnail(url=str(message.author.display_avatar.url))
+    elif cfg.get("thumbnail") == "guild_icon" and message.guild and message.guild.icon:
+        embed.set_thumbnail(url=str(message.guild.icon.url))
     elif cfg.get("thumbnail", "").startswith("http"):
         embed.set_thumbnail(url=cfg["thumbnail"])
     if cfg.get("image"):
         embed.set_image(url=cfg["image"])
     for field in (cfg.get("fields") or []):
         embed.add_field(
-            name=_apply_placeholders(field.get("name") or "\u200b", interaction),
-            value=_apply_placeholders(field.get("value") or "\u200b", interaction),
+            name=_apply_placeholders(field.get("name") or "\u200b", message),
+            value=_apply_placeholders(field.get("value") or "\u200b", message),
             inline=bool(field.get("inline", False)),
         )
     return embed
@@ -97,6 +98,8 @@ def _build_view(buttons: list[dict]) -> discord.ui.View | None:
 class CustomCommands(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        # guild_id -> {nome: doc}
+        self._cache: dict[int, dict[str, dict]] = {}
         self._synced_hash: dict[int, str] = {}
 
     async def cog_load(self):
@@ -105,43 +108,22 @@ class CustomCommands(commands.Cog):
     async def cog_unload(self):
         self.sync_loop.cancel()
 
-    def _make_callback(self, doc: dict):
+    async def _get_prefix(self, guild_id: int) -> str:
+        doc = await prefixes.find_one({"guild_id": guild_id})
+        return (doc or {}).get("prefix", DEFAULT_PREFIX)
+
+    async def _executar(self, message: discord.Message, doc: dict):
         cmd_type = doc.get("type", "text")
         text = doc.get("text", "")
         embed_cfg = doc.get("embed") or {}
         buttons = doc.get("buttons") or []
 
-        async def _callback(interaction: discord.Interaction):
-            content = _apply_placeholders(text, interaction) if cmd_type in ("text", "both") and text else None
-            embed = _build_embed(embed_cfg, interaction) if cmd_type in ("embed", "both") else None
-            view = _build_view(buttons)
-            if not content and not embed:
-                content = "\u200b"
-            await interaction.response.send_message(content=content, embed=embed, view=view)
-
-        return _callback
-
-    async def _sync_guild(self, guild: discord.Guild, docs: list[dict]):
-        self.bot.tree.clear_commands(guild=guild)
-        for doc in docs:
-            name = doc.get("name")
-            if not name:
-                continue
-            cb = self._make_callback(doc)
-            cmd = app_commands.Command(
-                name=name,
-                description=f"Comando personalizado「 {name} 」",
-                callback=cb,
-            )
-            try:
-                self.bot.tree.add_command(cmd, guild=guild)
-            except Exception as e:
-                print(f"❌ Erro ao registrar comando personalizado /{name} em {guild.id}: {e}")
-        try:
-            await self.bot.tree.sync(guild=guild)
-            print(f"✅ {len(docs)} comando(s) personalizado(s) sincronizado(s) em {guild.name}")
-        except Exception as e:
-            print(f"❌ Erro ao sincronizar comandos personalizados em {guild.id}: {e}")
+        content = _apply_placeholders(text, message) if cmd_type in ("text", "both") and text else None
+        embed = _build_embed(embed_cfg, message) if cmd_type in ("embed", "both") else None
+        view = _build_view(buttons)
+        if not content and not embed:
+            content = "\u200b"
+        await message.reply(content=content, embed=embed, view=view, mention_author=False)
 
     async def sync_all(self):
         await self.bot.wait_until_ready()
@@ -151,7 +133,8 @@ class CustomCommands(commands.Cog):
             if self._synced_hash.get(guild.id) == h:
                 continue
             self._synced_hash[guild.id] = h
-            await self._sync_guild(guild, docs)
+            self._cache[guild.id] = {d["name"]: d for d in docs if d.get("name")}
+            print(f"✅ {len(docs)} comando(s) personalizado(s) atualizado(s) em {guild.name}")
 
     @tasks.loop(seconds=60)
     async def sync_loop(self):
@@ -159,6 +142,38 @@ class CustomCommands(commands.Cog):
             await self.sync_all()
         except Exception as e:
             print(f"⚠️ Erro no loop de comandos personalizados: {e}")
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or not message.guild:
+            return
+
+        docs = self._cache.get(message.guild.id)
+        if not docs:
+            return
+
+        prefixo = await self._get_prefix(message.guild.id)
+        if not message.content.startswith(prefixo):
+            return
+        resto = message.content[len(prefixo):].strip()
+        if not resto:
+            return
+        nome = resto.split(maxsplit=1)[0].lower()
+
+        doc = docs.get(nome)
+        if doc is None:
+            return
+
+        # não deixa um comando personalizado sobrepor um comando nativo do
+        # bot (ex.: alguém criando um comando chamado "ban" pela dashboard).
+        ctx = await self.bot.get_context(message)
+        if ctx.valid:
+            return
+
+        try:
+            await self._executar(message, doc)
+        except discord.HTTPException as e:
+            print(f"❌ Erro ao executar comando personalizado {nome} em {message.guild.id}: {e}")
 
 
 async def setup(bot: commands.Bot):
