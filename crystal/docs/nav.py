@@ -26,7 +26,7 @@ CRYSTAL_CODES_NAV = [
     {"slug": "crystal-codes", "title": "Visão geral", "icon": "💠", "file": "crystal-codes/index.md"},
     {"slug": "crystal-codes/comecando", "title": "Começando", "icon": "🚀", "file": "crystal-codes/comecando.md"},
     {"slug": "crystal-codes/sintaxe", "title": "Sintaxe da linguagem", "icon": "✍️", "file": "crystal-codes/sintaxe.md"},
-    {"slug": "crystal-codes/facetas", "title": "Facetas (módulos)", "icon": "🧩", "file": "crystal-codes/facetas.md"},
+    {"slug": "crystal-codes/modulos", "title": "Módulos", "icon": "🧩", "file": "crystal-codes/modulos.md"},
     {"slug": "crystal-codes/eventos", "title": "Eventos", "icon": "⚡", "file": "crystal-codes/eventos.md"},
     {"slug": "crystal-codes/funcoes", "title": "Funções nativas", "icon": "📦", "file": "crystal-codes/funcoes.md"},
     {"slug": "crystal-codes/comandos", "title": "Comandos personalizados", "icon": "⌨️", "file": "crystal-codes/comandos.md"},
