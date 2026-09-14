@@ -1,9 +1,14 @@
 """
 Crystal Codes — Compiler
-Junta todos os arquivos `.cc` de um servidor (várias Facetas, em vários
+Junta todos os arquivos `.cc` de um servidor (vários Módulos, em vários
 arquivos) num único `GuildProgram`, já indexado por evento e com as
 lapidações (funções) de todos os arquivos disponíveis entre si.
 Puro Python, sem tocar em discord.py nem em Mongo — fácil de testar isolado.
+
+Todo `modulo` só é carregado se declarar `autorizacao: TOKEN` (veja
+REQUIRED_AUTORIZACAO abaixo) — módulos sem essa declaração (ou com o valor
+errado) são ignorados e viram uma entrada em `program.erros`, sem derrubar
+o resto do arquivo.
 """
 from __future__ import annotations
 
@@ -12,6 +17,11 @@ from dataclasses import dataclass, field
 from . import ast_nodes as ast
 from .lexer import CrystalCodesSyntaxError
 from .parser import parse_source
+
+# Valor exigido no campo `autorizacao:` de todo `modulo` pra ele ser
+# carregado. Sem essa declaração (ou com um valor diferente), o módulo é
+# ignorado — vira um erro em `program.erros`, não derruba o arquivo inteiro.
+REQUIRED_AUTORIZACAO = "TOKEN"
 
 
 def meta_literal(node, default=None):
@@ -30,16 +40,16 @@ def meta_literal(node, default=None):
 
 @dataclass
 class GuildProgram:
-    facetas: list = field(default_factory=list)          # [(ast.Faceta, nome_arquivo)]
-    events_index: dict = field(default_factory=dict)      # evento -> [(ast.Faceta, ast.QuandoDecl)]
-    comandos: list = field(default_factory=list)          # [(ast.Faceta, ast.ComandoDecl)]
+    modulos: list = field(default_factory=list)           # [(ast.Modulo, nome_arquivo)]
+    events_index: dict = field(default_factory=dict)      # evento -> [(ast.Modulo, ast.QuandoDecl)]
+    comandos: list = field(default_factory=list)          # [(ast.Modulo, ast.ComandoDecl)]
     lapidacoes: dict = field(default_factory=dict)        # nome -> ast.LapidarDecl
     default_globals: dict = field(default_factory=dict)   # nome -> valor padrão (literal)
     erros: list = field(default_factory=list)             # [(nome_arquivo, mensagem)]
 
     @property
     def is_empty(self) -> bool:
-        return not self.facetas and not self.comandos
+        return not self.modulos and not self.comandos
 
 
 def compile_program(files: dict[str, str]) -> GuildProgram:
@@ -60,21 +70,30 @@ def compile_program(files: dict[str, str]) -> GuildProgram:
         for vg in parsed.variaveis_globais:
             program.default_globals[vg.nome] = meta_literal(vg.expr)
 
-        for faceta in parsed.facetas:
-            program.facetas.append((faceta, filename))
+        for modulo in parsed.modulos:
+            autorizacao = meta_literal(modulo.meta.get("autorizacao"))
+            if autorizacao != REQUIRED_AUTORIZACAO:
+                program.erros.append((
+                    filename,
+                    f"módulo \"{modulo.nome}\" ignorado: precisa declarar "
+                    f"'autorizacao: {REQUIRED_AUTORIZACAO}' logo no início do módulo.",
+                ))
+                continue
 
-            for lap in faceta.lapidacoes:
+            program.modulos.append((modulo, filename))
+
+            for lap in modulo.lapidacoes:
                 program.lapidacoes[lap.nome] = lap
-            for vg in faceta.variaveis_globais:
+            for vg in modulo.variaveis_globais:
                 program.default_globals[vg.nome] = meta_literal(vg.expr)
 
-            for quando in faceta.eventos:
-                program.events_index.setdefault(quando.evento, []).append((faceta, quando))
+            for quando in modulo.eventos:
+                program.events_index.setdefault(quando.evento, []).append((modulo, quando))
 
-            for comando in faceta.comandos:
-                program.comandos.append((faceta, comando))
+            for comando in modulo.comandos:
+                program.comandos.append((modulo, comando))
 
-    # Facetas com prioridade maior rodam primeiro no mesmo evento.
+    # Módulos com prioridade maior rodam primeiro no mesmo evento.
     for evento, handlers in program.events_index.items():
         handlers.sort(key=lambda par: meta_literal(par[0].meta.get("prioridade"), 0) or 0, reverse=True)
 
