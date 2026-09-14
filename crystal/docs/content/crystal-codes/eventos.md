@@ -1,11 +1,11 @@
 ---
 title: "Crystal Codes — Eventos"
-description: "Referência completa de todos os eventos que uma Faceta pode escutar com 'quando', com os parâmetros disponíveis em cada um."
+description: "Referência completa de todos os eventos que um Módulo pode escutar com 'quando', com os parâmetros disponíveis em cada um."
 ---
 
 # ⚡ Eventos
 
-Um evento é declarado dentro de uma [Faceta](/docs/crystal-codes/facetas)
+Um evento é declarado dentro de um [Módulo](/docs/crystal-codes/modulos)
 com `quando nome_do_evento(parametros) { ... }`. Assim que o evento
 acontecer no seu servidor, o bloco roda — recebendo os dados do que
 aconteceu prontos pra usar.
