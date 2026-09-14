@@ -9,54 +9,50 @@ Como funciona por baixo dos panos:
   1. A cada ~45s (`refresh_loop`), pra cada servidor com a Crystal Codes
      ligada (`config_servidores.crystal_codes_enabled`), busca os arquivos
      .cc salvos (`crystal_codes_files`) e recompila (crystalcodes.compiler)
-     só se algo mudou desde a última vez.
-  2. Comandos personalizados (`comando "..." { }`) viram slash commands
-     daquele servidor, registrados dinamicamente.
+     só se algo mudou desde a última vez. Só entram no programa os módulos
+     que declararem `autorizacao: TOKEN` — os demais ficam de fora e viram
+     um erro reportado no canal de logs (ver crystalcodes/compiler.py).
+  2. Comandos personalizados (`comando "..." { }`) são comandos de PREFIXO
+     daquele servidor (o mesmo prefixo configurado em cogs/prefix.py, ex.:
+     `*ping`) — não são mais slash commands. São resolvidos via `on_message`
+     contra um índice nome->comando construído a cada refresh, sem precisar
+     registrar nada no `bot.tree`.
   3. Os listeners do discord.py abaixo (on_member_join, on_message, ...)
      despacham pro motor sempre que o evento correspondente tiver pelo
-     menos uma Faceta escutando naquele servidor.
+     menos um Módulo escutando naquele servidor.
   4. `var global` são carregadas em memória (Environment) na primeira
      execução depois de um reload e persistidas no Mongo
      (`crystal_codes_globals`) sempre que uma execução muda alguma.
 
 Limitação conhecida: o cog `custom_commands.py` (comandos personalizados
-"clássicos", sem ser Crystal Codes) também registra slash commands por
-servidor e usa `tree.clear_commands(guild=...)` — isso apaga TODOS os
-comandos daquele servidor antes de re-adicionar só os dele. Como este cog
-evita fazer isso (só remove/adiciona os comandos que ele mesmo registrou),
-o pior cenário é uma janela de até ~60s de comandos "piscando" quando os
-dois sistemas sincronizam quase ao mesmo tempo — não é destrutivo, mas o
-ideal a médio prazo é unificar os dois registradores num só. Fica como
-próximo passo.
+"clássicos", sem ser Crystal Codes) também roda comandos de prefixo via
+`on_message`, com seu próprio índice nome->comando por servidor. Se alguém
+cadastrar o mesmo nome nos dois sistemas ao mesmo tempo, os dois listeners
+disparam (cada `on_message` de cada cog roda independente) e a pessoa recebe
+duas respostas. Não é destrutivo, mas o ideal a médio prazo é unificar os
+dois num só índice/dispatcher. Fica como próximo passo — por enquanto, evite
+usar o mesmo nome de comando nos dois sistemas no mesmo servidor.
 """
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import shlex
 import time
-import typing
 
 import discord
-from discord import app_commands
 from discord.ext import commands, tasks
 
 from utils.db import (
     config_servidores, crystal_codes_files, crystal_codes_globals,
-    mod_config, xp_users, economy,
+    mod_config, xp_users, economy, tickets_db, prefixes,
 )
 from crystalcodes import compile_program, Interpreter, Environment, CrystalCodesRuntimeError
 from crystalcodes.compiler import GuildProgram, meta_literal
-from crystalcodes.runtime import MembroObj, CanalObj, CargoObj, ServidorObj, CtxObj, TicketObj
+from crystalcodes.runtime import MembroObj, CanalObj, CargoObj, ServidorObj, CtxObj
 
 ENABLED_CACHE_TTL = 30  # segundos
-_TYPE_MAP = {
-    "texto": "str",
-    "numero": "float",
-    "membro": "discord.Member",
-    "cargo": "discord.Role",
-    "canal": "discord.abc.GuildChannel",
-    "booleano": "bool",
-}
+DEFAULT_PREFIX = "*"    # precisa bater com DEFAULT_PREFIX em app.py
 _PERM_CHECKS = {
     "qualquer": lambda perms: True,
     "moderador": lambda perms: perms.administrator or perms.moderate_members or perms.kick_members,
@@ -80,7 +76,8 @@ class CrystalCodesEngine(commands.Cog):
         self._file_hash: dict[int, str] = {}
         self._enabled_cache: dict[int, tuple[bool, float]] = {}
         self._locks: dict[int, asyncio.Lock] = {}
-        self._registered_commands: dict[int, set[str]] = {}
+        # guild_id -> {nome_do_comando: (ast.Modulo, ast.ComandoDecl)}
+        self._comando_index: dict[int, dict[str, tuple]] = {}
 
     async def cog_load(self):
         self.refresh_loop.start()
@@ -98,6 +95,10 @@ class CrystalCodesEngine(commands.Cog):
         enabled = bool(cfg.get("crystal_codes_enabled", False))
         self._enabled_cache[guild_id] = (enabled, time.monotonic())
         return enabled
+
+    async def _get_prefix(self, guild_id: int) -> str:
+        doc = await prefixes.find_one({"guild_id": guild_id})
+        return (doc or {}).get("prefix", DEFAULT_PREFIX)
 
     def _get_lock(self, guild_id: int) -> asyncio.Lock:
         lock = self._locks.get(guild_id)
@@ -144,7 +145,7 @@ class CrystalCodesEngine(commands.Cog):
         if not interp._pending_logs:
             return
         texto = "\n".join(f"• {linha}" for linha in interp._pending_logs[:15])
-        titulo = f"💠 Crystal Codes — {interp.faceta_nome}" if interp.faceta_nome else "💠 Crystal Codes"
+        titulo = f"💠 Crystal Codes — {interp.modulo_nome}" if interp.modulo_nome else "💠 Crystal Codes"
         await self._send_mod_log(guild, titulo, texto)
 
     # ── loop de recarregamento ───────────────────────────────────────────
@@ -165,11 +166,10 @@ class CrystalCodesEngine(commands.Cog):
         enabled = await self._is_enabled(guild.id)
 
         if not enabled:
-            if self._registered_commands.get(guild.id):
-                await self._sync_commands(guild, GuildProgram())
             self._programs.pop(guild.id, None)
             self._file_hash.pop(guild.id, None)
             self._global_envs.pop(guild.id, None)
+            self._comando_index.pop(guild.id, None)
             return
 
         docs = await crystal_codes_files.find({"guild_id": guild.id}).to_list(length=100)
@@ -183,131 +183,128 @@ class CrystalCodesEngine(commands.Cog):
         self._programs[guild.id] = program
         self._global_envs.pop(guild.id, None)
 
-        await self._sync_commands(guild, program)
+        self._reindex_comandos(guild.id, program)
 
         if program.erros:
             texto = "\n".join(f"❌ **{fname}** — {msg}" for fname, msg in program.erros)
             await self._send_mod_log(guild, "🧩 Crystal Codes — erro ao carregar arquivo(s)", texto)
 
-    # ── comandos personalizados (comando "..." { }) ─────────────────────────
+    def _reindex_comandos(self, guild_id: int, program: GuildProgram):
+        """Reconstrói o índice nome -> (modulo, comando) usado pelo `on_message`
+        pra resolver comandos de prefixo, sem precisar registrar nada no bot."""
+        indice: dict[str, tuple] = {}
+        for modulo, comando_decl in program.comandos:
+            nome = comando_decl.nome.strip().lower().replace(" ", "-")
+            if not nome or nome in indice:
+                continue
+            indice[nome] = (modulo, comando_decl)
+        self._comando_index[guild_id] = indice
 
-    def _build_run_fn(self, faceta, comando_decl):
-        async def run(interaction: discord.Interaction, valores: dict):
-            perms = interaction.user.guild_permissions
-            permissao = meta_literal(comando_decl.meta.get("permissao"), "qualquer")
-            checker = _PERM_CHECKS.get(permissao, _PERM_CHECKS["qualquer"])
-            if not checker(perms):
-                await interaction.response.send_message(
-                    "❌ Você não tem permissão para usar este comando.", ephemeral=True,
-                )
-                return
+    # ── comandos personalizados (comando "..." { }) — via PREFIXO ───────────
 
-            guild = interaction.guild
-            program = self._programs.get(guild.id)
-            if program is None:
-                await interaction.response.send_message("❌ Crystal Codes indisponível agora.", ephemeral=True)
-                return
-            global_env = await self._get_global_env(guild.id, program)
-
-            ctx_obj = CtxObj(
-                MembroObj(interaction.user),
-                CanalObj(interaction.channel),
-                ServidorObj(guild),
-            )
-            valores_ordenados = []
-            for p in comando_decl.parametros:
-                v = valores.get(p.nome)
-                if isinstance(v, discord.Member):
-                    v = MembroObj(v)
-                elif isinstance(v, discord.Role):
-                    v = CargoObj(v)
-                elif isinstance(v, (discord.TextChannel, discord.VoiceChannel, discord.Thread)):
-                    v = CanalObj(v)
-                valores_ordenados.append(v)
-
-            interp = Interpreter(
-                bot=self.bot, guild=guild, global_env=global_env,
-                lapidacoes=program.lapidacoes, xp_users=xp_users, economy=economy,
-                mod_config=mod_config, faceta_nome=faceta.nome,
-            )
+    async def _converter_parametro(self, ctx: commands.Context, tipo_raw: str, cru: str):
+        if tipo_raw == "numero":
             try:
-                await interp.run_comando(comando_decl, ctx_obj, valores_ordenados, interaction)
-            except CrystalCodesRuntimeError as e:
-                msg = f"❌ Erro no script (linha {e.line}): {e.message}"
-                if interaction.response.is_done():
-                    await interaction.followup.send(msg, ephemeral=True)
-                else:
-                    await interaction.response.send_message(msg, ephemeral=True)
-            except Exception as e:
-                print(f"⚠️ Crystal Codes: erro inesperado no comando /{comando_decl.nome}: {e}")
+                return float(cru.replace(",", "."))
+            except ValueError:
+                return None
+        if tipo_raw == "booleano":
+            return cru.strip().lower() in ("sim", "s", "true", "1", "verdadeiro")
+        if tipo_raw == "membro":
+            try:
+                membro = await commands.MemberConverter().convert(ctx, cru)
+            except commands.BadArgument:
+                return None
+            return MembroObj(membro)
+        if tipo_raw == "cargo":
+            try:
+                cargo = await commands.RoleConverter().convert(ctx, cru)
+            except commands.BadArgument:
+                return None
+            return CargoObj(cargo)
+        if tipo_raw == "canal":
+            try:
+                canal = await commands.TextChannelConverter().convert(ctx, cru)
+            except commands.BadArgument:
+                return None
+            return CanalObj(canal)
+        return cru  # texto
 
-            async with self._get_lock(guild.id):
-                await self._persist_dirty_globals(guild.id, interp)
-            await self._flush_logs(guild, interp)
+    async def _resolver_parametros(self, ctx: commands.Context, comando_decl, args_texto: str):
+        try:
+            partes = shlex.split(args_texto) if args_texto.strip() else []
+        except ValueError:
+            # aspas desbalanceadas etc — cai pro split ingênuo em vez de quebrar
+            partes = args_texto.split()
 
-        return run
-
-    def _build_callback(self, faceta, comando_decl):
-        run_fn = self._build_run_fn(faceta, comando_decl)
-
-        param_specs = []
-        for p in comando_decl.parametros:
+        valores = []
+        for i, p in enumerate(comando_decl.parametros):
             tipo_raw = meta_literal(p.meta.get("tipo"), "texto")
-            py_tipo = _TYPE_MAP.get(tipo_raw, "str")
             obrigatorio = meta_literal(p.meta.get("obrigatorio"))
             obrigatorio = True if obrigatorio is None else bool(obrigatorio)
-            param_specs.append((p.nome, py_tipo, obrigatorio))
 
-        arg_defs = ["interaction: discord.Interaction"]
-        for nome, py_tipo, obrigatorio in param_specs:
-            if obrigatorio:
-                arg_defs.append(f"{nome}: {py_tipo}")
-            else:
-                arg_defs.append(f"{nome}: typing.Optional[{py_tipo}] = None")
-
-        kwargs_dict_src = ", ".join(f"{n!r}: {n}" for n, _, _ in param_specs)
-        fn_src = (
-            f"async def _cc_cmd({', '.join(arg_defs)}):\n"
-            f"    await __run_fn(interaction, {{{kwargs_dict_src}}})\n"
-        )
-        namespace = {"discord": discord, "typing": typing, "__run_fn": run_fn}
-        exec(fn_src, namespace)  # nosec — só gera a assinatura tipada, sem input externo
-        fn = namespace["_cc_cmd"]
-
-        descs = {}
-        for p in comando_decl.parametros:
-            d = meta_literal(p.meta.get("descricao"))
-            if d:
-                descs[p.nome] = d[:100]
-        if descs:
-            fn = app_commands.describe(**descs)(fn)
-        return fn
-
-    async def _sync_commands(self, guild: discord.Guild, program: GuildProgram):
-        for nome in self._registered_commands.get(guild.id, set()):
-            self.bot.tree.remove_command(nome, guild=guild)
-
-        novos = set()
-        vistos = set()
-        for faceta, comando_decl in program.comandos:
-            nome = comando_decl.nome.strip().lower().replace(" ", "-")[:32]
-            if not nome or nome in vistos:
+            cru = partes[i] if i < len(partes) else None
+            if cru is None:
+                if obrigatorio:
+                    prefixo = await self._get_prefix(ctx.guild.id)
+                    uso = " ".join(f"<{pp.nome}>" for pp in comando_decl.parametros)
+                    return None, f"❌ Uso: `{prefixo}{comando_decl.nome} {uso}`".rstrip()
+                valores.append(None)
                 continue
-            vistos.add(nome)
-            try:
-                cb = self._build_callback(faceta, comando_decl)
-                descricao = (meta_literal(comando_decl.meta.get("descricao")) or f"Comando {nome}")[:100]
-                cmd = app_commands.Command(name=nome, description=descricao, callback=cb)
-                self.bot.tree.add_command(cmd, guild=guild)
-                novos.add(nome)
-            except Exception as e:
-                print(f"⚠️ Crystal Codes: falha ao registrar /{nome} em {guild.id}: {e}")
 
-        self._registered_commands[guild.id] = novos
+            valor = await self._converter_parametro(ctx, tipo_raw, cru)
+            if valor is None and obrigatorio:
+                return None, f"❌ Valor inválido para **{p.nome}**: `{cru}`"
+            valores.append(valor)
+        return valores, None
+
+    async def _executar_comando_prefixo(self, message: discord.Message, modulo, comando_decl, args_texto: str):
+        guild = message.guild
+
+        perms = message.author.guild_permissions
+        permissao = meta_literal(comando_decl.meta.get("permissao"), "qualquer")
+        checker = _PERM_CHECKS.get(permissao, _PERM_CHECKS["qualquer"])
+        if not checker(perms):
+            await message.reply("❌ Você não tem permissão para usar este comando.", mention_author=False)
+            return
+
+        program = self._programs.get(guild.id)
+        if program is None:
+            await message.reply("❌ Crystal Codes indisponível agora.", mention_author=False)
+            return
+
+        ctx = await self.bot.get_context(message)
+        valores_ordenados, erro = await self._resolver_parametros(ctx, comando_decl, args_texto)
+        if erro:
+            await message.reply(erro, mention_author=False)
+            return
+
+        global_env = await self._get_global_env(guild.id, program)
+        ctx_obj = CtxObj(
+            MembroObj(message.author),
+            CanalObj(message.channel),
+            ServidorObj(guild),
+        )
+
+        async def responder(texto: str):
+            await message.reply(texto, mention_author=False)
+
+        interp = Interpreter(
+            bot=self.bot, guild=guild, global_env=global_env,
+            lapidacoes=program.lapidacoes, xp_users=xp_users, economy=economy,
+            mod_config=mod_config, tickets_db=tickets_db, modulo_nome=modulo.nome,
+        )
         try:
-            await self.bot.tree.sync(guild=guild)
+            await interp.run_comando(comando_decl, ctx_obj, valores_ordenados, responder)
+        except CrystalCodesRuntimeError as e:
+            msg = f"❌ Erro no script (linha {e.line}): {e.message}"
+            await message.reply(msg, mention_author=False)
         except Exception as e:
-            print(f"⚠️ Crystal Codes: falha ao sincronizar comandos em {guild.id}: {e}")
+            print(f"⚠️ Crystal Codes: erro inesperado no comando {comando_decl.nome}: {e}")
+
+        async with self._get_lock(guild.id):
+            await self._persist_dirty_globals(guild.id, interp)
+        await self._flush_logs(guild, interp)
 
     # ── despacho genérico de eventos ────────────────────────────────────────
 
@@ -324,20 +321,20 @@ class CrystalCodesEngine(commands.Cog):
             return
 
         global_env = await self._get_global_env(guild.id, program)
-        for faceta, quando_decl in handlers:
+        for modulo, quando_decl in handlers:
             interp = Interpreter(
                 bot=self.bot, guild=guild, global_env=global_env,
                 lapidacoes=program.lapidacoes, xp_users=xp_users, economy=economy,
-                mod_config=mod_config, faceta_nome=faceta.nome,
+                mod_config=mod_config, tickets_db=tickets_db, modulo_nome=modulo.nome,
             )
             try:
                 await interp.run_quando(quando_decl, valores)
             except CrystalCodesRuntimeError as e:
                 interp._pending_logs.append(
-                    f"❌ Erro na Faceta \"{faceta.nome}\" (evento `{evento}`, linha {e.line}): {e.message}"
+                    f"❌ Erro no Módulo \"{modulo.nome}\" (evento `{evento}`, linha {e.line}): {e.message}"
                 )
             except Exception as e:
-                interp._pending_logs.append(f"❌ Erro inesperado na Faceta \"{faceta.nome}\": {e}")
+                interp._pending_logs.append(f"❌ Erro inesperado no Módulo \"{modulo.nome}\": {e}")
 
             async with self._get_lock(guild.id):
                 await self._persist_dirty_globals(guild.id, interp)
@@ -369,9 +366,40 @@ class CrystalCodesEngine(commands.Cog):
     async def on_message(self, message: discord.Message):
         if message.author.bot or not message.guild:
             return
+
         await self._dispatch(message.guild, "mensagem_enviada", [
             {"texto": message.content, "autor": MembroObj(message.author), "canal": CanalObj(message.channel)},
         ])
+
+        # ── comandos de prefixo (comando "..." { } dentro de um `modulo`) ──
+        if not await self._is_enabled(message.guild.id):
+            return
+        indice = self._comando_index.get(message.guild.id)
+        if not indice:
+            return
+
+        prefixo = await self._get_prefix(message.guild.id)
+        if not message.content.startswith(prefixo):
+            return
+        resto = message.content[len(prefixo):].strip()
+        if not resto:
+            return
+        partes = resto.split(maxsplit=1)
+        nome_cmd = partes[0].lower()
+        args_texto = partes[1] if len(partes) > 1 else ""
+
+        alvo = indice.get(nome_cmd)
+        if alvo is None:
+            return
+
+        # não deixa a Crystal Codes sequestrar um comando nativo do bot
+        # (ex.: alguém criando um comando "ban" pela dashboard).
+        ctx = await self.bot.get_context(message)
+        if ctx.valid:
+            return
+
+        modulo, comando_decl = alvo
+        await self._executar_comando_prefixo(message, modulo, comando_decl, args_texto)
 
     @commands.Cog.listener()
     async def on_message_delete(self, message: discord.Message):
