@@ -53,8 +53,8 @@ quando membro_entrou(membro) {
 }
 ```
 
-Cada variável `global` é isolada por servidor: dois servidores usando a
-mesma Faceta nunca compartilham o mesmo valor.
+Cada variável `global` é isolada por servidor: dois servidores usando o
+mesmo Módulo nunca compartilham o mesmo valor.
 
 ## Operadores
 
@@ -113,7 +113,7 @@ ou demorar demais, ele é interrompido automaticamente.
 
 ## Funções reutilizáveis: `lapidar`
 
-Quando um pedaço de lógica se repete em vários lugares da sua Faceta, você
+Quando um pedaço de lógica se repete em vários lugares do seu Módulo, você
 pode "lapidar" ele — ou seja, transformar num bloco reutilizável com nome e
 parâmetros, parecido com uma função:
 
@@ -124,7 +124,9 @@ lapidar boas_vindas_padrao(membro, cargo_inicial) {
     devolver verdadeiro
 }
 
-faceta "entrada" {
+modulo "entrada" {
+    autorizacao: TOKEN
+
     quando membro_entrou(membro) {
         lapidar boas_vindas_padrao(membro, "Novato")
     }
@@ -136,5 +138,5 @@ faceta "entrada" {
 
 ## Próximo passo
 
-Veja como organizar tudo isso dentro de [Facetas](/docs/crystal-codes/facetas),
+Veja como organizar tudo isso dentro de [Módulos](/docs/crystal-codes/modulos),
 o sistema de módulos da Crystal Codes.
