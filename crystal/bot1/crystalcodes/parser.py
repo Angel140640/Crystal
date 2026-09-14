@@ -53,15 +53,15 @@ class Parser:
     def parse_program(self) -> ast.Program:
         program = ast.Program()
         while not self._check("EOF"):
-            if self._check("FACETA"):
-                program.facetas.append(self._parse_faceta())
+            if self._check("MODULO"):
+                program.modulos.append(self._parse_modulo())
             elif self._check("LAPIDAR"):
                 program.lapidacoes.append(self._parse_lapidar_decl())
             elif self._check("VAR") and self._peek().type == "GLOBAL":
                 program.variaveis_globais.append(self._parse_var_global())
             else:
                 raise CrystalCodesSyntaxError(
-                    "só é permitido 'faceta', 'lapidar' ou 'var global' no nível do arquivo",
+                    "só é permitido 'modulo', 'lapidar' ou 'var global' no nível do arquivo",
                     self.cur.line,
                 )
         return program
@@ -75,30 +75,30 @@ class Parser:
         expr = self._parse_expr()
         return ast.VarGlobalDecl(nome=nome, expr=expr, line=line)
 
-    def _parse_faceta(self) -> ast.Faceta:
+    def _parse_modulo(self) -> ast.Modulo:
         line = self.cur.line
-        self._expect("FACETA")
+        self._expect("MODULO")
         nome = self._expect("STRING").value
         self._expect("{")
-        faceta = ast.Faceta(nome=nome, line=line)
+        modulo = ast.Modulo(nome=nome, line=line)
         while not self._check("}"):
             if self._check("QUANDO"):
-                faceta.eventos.append(self._parse_quando())
+                modulo.eventos.append(self._parse_quando())
             elif self._check("COMANDO"):
-                faceta.comandos.append(self._parse_comando())
+                modulo.comandos.append(self._parse_comando())
             elif self._check("LAPIDAR"):
-                faceta.lapidacoes.append(self._parse_lapidar_decl())
+                modulo.lapidacoes.append(self._parse_lapidar_decl())
             elif self._check("VAR") and self._peek().type == "GLOBAL":
-                faceta.variaveis_globais.append(self._parse_var_global())
+                modulo.variaveis_globais.append(self._parse_var_global())
             elif self._check("IDENT") and self._peek().type == ":":
                 k, v = self._parse_meta_field()
-                faceta.meta[k] = v
+                modulo.meta[k] = v
             else:
                 raise CrystalCodesSyntaxError(
-                    f"token inesperado dentro da faceta: {self.cur.type}", self.cur.line,
+                    f"token inesperado dentro do modulo: {self.cur.type}", self.cur.line,
                 )
         self._expect("}")
-        return faceta
+        return modulo
 
     def _parse_meta_field(self):
         nome = self._expect("IDENT").value
