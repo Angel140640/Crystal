@@ -1,11 +1,11 @@
 ---
 title: "Crystal Codes — Exemplo completo"
-description: "Um arquivo .cc completo combinando eventos, comando personalizado, variável global e lapidações, pronto pra copiar e adaptar."
+description: "Um arquivo .cc completo combinando eventos, comando de prefixo, variável global e lapidações, pronto pra copiar e adaptar."
 ---
 
 # 🧪 Exemplo completo
 
-Um arquivo `.cc` único, `sistema-de-suporte.cc`, combinando várias Facetas,
+Um arquivo `.cc` único, `sistema-de-suporte.cc`, combinando vários Módulos,
 um comando, uma variável global e uma lapidação reutilizável. Copie, adapte
 os nomes de canais/cargos pro seu servidor, e suba na aba **Crystal Codes →
 Arquivos** do Dashboard.
@@ -20,7 +20,8 @@ lapidar avisar_staff(ticket) {
     enviar(canal: "#staff-suporte", texto: "🎫 Novo ticket de {ticket.autor} — assunto: {ticket.assunto}")
 }
 
-faceta "boas_vindas" {
+modulo "boas_vindas" {
+    autorizacao: TOKEN
     descricao: "Recebe novos membros e explica como pedir suporte"
 
     quando membro_entrou(membro) {
@@ -35,7 +36,8 @@ faceta "boas_vindas" {
     }
 }
 
-faceta "suporte" {
+modulo "suporte" {
+    autorizacao: TOKEN
     descricao: "Acompanha o ciclo de vida dos tickets"
     prioridade: 5
 
@@ -73,15 +75,15 @@ faceta "suporte" {
 2. **`suporte`** avisa a staff assim que um ticket é aberto, agenda um
    lembrete pra 1 hora depois caso ainda esteja aberto, conta quantos
    tickets foram fechados no mês (guardado numa `var global`, então o
-   contador não zera se o bot reiniciar) e expõe isso num comando
-   `/tickets-do-mes` restrito a moderadores.
-3. A `lapidar avisar_staff` é compartilhada fora das Facetas — nesse caso
+   contador não zera se o bot reiniciar) e expõe isso num comando de
+   prefixo `*tickets-do-mes` restrito a moderadores.
+3. A `lapidar avisar_staff` é compartilhada fora dos Módulos — nesse caso
    ela é declarada no nível do arquivo, então tanto `boas_vindas` quanto
    `suporte` poderiam chamá-la (aqui só `suporte` usa).
 
 ## Testando antes de valer
 
-Recomendado: gere um segundo token só de `testes`, suba essa mesma Faceta
+Recomendado: gere um segundo token só de `testes`, suba esse mesmo arquivo
 com nomes de canal/cargo de um servidor de testes seu, e só depois copie
 pro arquivo do servidor principal — trocando os nomes de canal/cargo pelos
 reais.
