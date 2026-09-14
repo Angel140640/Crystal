@@ -30,12 +30,13 @@ admin em vários.
 
 ## 2. Escreva seu primeiro arquivo `.cc`
 
-Um arquivo `.cc` guarda uma ou mais [Facetas](/docs/crystal-codes/facetas).
-Comece simples:
+Um arquivo `.cc` guarda um ou mais [Módulos](/docs/crystal-codes/modulos).
+Comece simples — repare que todo módulo precisa da linha `autorizacao: TOKEN`:
 
 ```cc
-faceta "ola_mundo" {
-    descricao: "Minha primeira Faceta"
+modulo "ola_mundo" {
+    autorizacao: TOKEN
+    descricao: "Meu primeiro Módulo"
 
     quando membro_entrou(membro) {
         enviar(canal: "#geral", texto: "Olá, {membro.mencao}! 👋")
@@ -57,7 +58,7 @@ Na aba **📁 Crystal Codes — Arquivos** você tem três formas de trabalhar:
   servidor de volta, pra ter um backup local ou versionar no Git.
 
 Cada servidor pode ter até **25 arquivos `.cc`** salvos, com até ~60KB cada
-— de sobra pra dezenas de Facetas.
+— de sobra pra dezenas de Módulos.
 
 ## 4. Ligue o motor
 
