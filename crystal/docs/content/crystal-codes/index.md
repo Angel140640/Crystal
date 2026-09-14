@@ -16,7 +16,8 @@ você. A ideia é simples: **quando alguma coisa acontecer no seu servidor,
 rode este código.**
 
 ```cc
-faceta "boas_vindas_extra" {
+modulo "boas_vindas_extra" {
+    autorizacao: TOKEN
     descricao: "Dá um cargo temporário pra quem acabou de entrar"
 
     quando membro_entrou(membro) {
@@ -33,20 +34,20 @@ lado, ligue o interruptor da Crystal Codes — e pronto, está rodando.
 
 ## Por que "Codes" e não só "Crystal Script"?
 
-Porque cada arquivo `.cc` guarda uma ou mais **Facetas** — o nosso sistema de
+Porque cada arquivo `.cc` guarda um ou mais **Módulos** — o nosso sistema de
 módulos, parecido com o conceito de *cogs* que devs de bots em Python
-conhecem, mas desenhado pra ser lido por qualquer pessoa. Cada Faceta é um
-"lado lapidado" do seu servidor: uma responsabilidade isolada (boas-vindas,
-moderação extra, um mini-jogo, o que for), que liga e desliga sozinha sem
-bagunçar o resto. Veja mais em [Facetas (módulos)](/docs/crystal-codes/facetas).
+conhecem, mas desenhado pra ser lido por qualquer pessoa. Cada Módulo é uma
+responsabilidade isolada (boas-vindas, moderação extra, um mini-jogo, o que
+for), que liga e desliga sozinha sem bagunçar o resto — e só roda se
+declarar `autorizacao: TOKEN`. Veja mais em [Módulos](/docs/crystal-codes/modulos).
 
 ## O que dá pra fazer
 
 - Reagir a **eventos** do servidor: entrada/saída de membros, mensagens,
   reações, tickets, cargos, canais, voz, XP, parcerias e mais — veja a lista
   completa em [Eventos](/docs/crystal-codes/eventos).
-- Criar **comandos personalizados** (`/algumacoisa`) com sua própria lógica —
-  veja [Comandos personalizados](/docs/crystal-codes/comandos).
+- Criar **comandos personalizados de prefixo** (ex.: `*algumacoisa`) com sua
+  própria lógica — veja [Comandos personalizados](/docs/crystal-codes/comandos).
 - Usar **funções nativas** prontas pra mandar mensagem, criar embed, dar/
   remover cargo, mutar, banir, somar XP, dar moeda, sortear, esperar um
   tempo, e dezenas de outras — veja [Funções nativas](/docs/crystal-codes/funcoes).
