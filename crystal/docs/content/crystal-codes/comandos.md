@@ -1,15 +1,18 @@
 ---
 title: "Crystal Codes — Comandos personalizados"
-description: "Como criar comandos de barra (/) com lógica própria dentro de uma Faceta da Crystal Codes."
+description: "Como criar comandos de prefixo com lógica própria dentro de um Módulo da Crystal Codes."
 ---
 
 # ⌨️ Comandos personalizados
 
-Além de escutar eventos, uma [Faceta](/docs/crystal-codes/facetas) pode
-registrar **comandos de barra** (`/comando`) com o bloco `comando`.
+Além de escutar eventos, um [Módulo](/docs/crystal-codes/modulos) pode
+registrar **comandos de prefixo** (ex.: `*comando`, usando o mesmo prefixo
+já configurado pro bot no servidor) com o bloco `comando`.
 
 ```cc
-faceta "utilidades" {
+modulo "utilidades" {
+    autorizacao: TOKEN
+
     comando "avatar" {
         descricao: "Mostra o avatar de um membro"
         permissao: qualquer
@@ -37,7 +40,7 @@ faceta "utilidades" {
 
 | Campo | Obrigatório | Descrição |
 |---|---|---|
-| `descricao` | sim | Aparece no autocomplete do Discord. |
+| `descricao` | sim | Texto livre, só pra documentação (aparece nos Logs). |
 | `permissao` | não | `qualquer` (padrão), `moderador` ou `administrador`. |
 | `parametro <nome> { }` | não (0 ou mais) | Um bloco por parâmetro que o comando aceita. |
 | `executar(ctx, ...)` | sim | O código que roda quando o comando é usado. Os nomes depois de `ctx` precisam bater com os nomes dos `parametro` declarados, na mesma ordem. |
@@ -102,10 +105,14 @@ isso manualmente dentro do `executar`.
 ## Nomes de comando
 
 - Precisam ser únicos **dentro do servidor** — se dois arquivos `.cc`
-  tentarem registrar o mesmo nome, o segundo é ignorado e um aviso aparece
-  nos Logs.
-- Seguem as mesmas regras do Discord: minúsculas, sem espaço (use `-`),
-  até 32 caracteres.
+  tentarem registrar o mesmo nome, o segundo é ignorado silenciosamente.
+- Minúsculas, sem espaço (use `-`).
+- Não pode ser o nome de um comando nativo do bot (ex.: `ban`, `ping`) —
+  nesse caso o comando nativo sempre tem prioridade e o seu Módulo nunca é
+  chamado por esse nome.
+- Se você também usa **Comandos Personalizados** clássicos da dashboard
+  (fora da Crystal Codes) com o mesmo nome de um comando de um Módulo, os
+  dois respondem — evite repetir nomes entre os dois sistemas.
 
 ## Próximo passo
 
