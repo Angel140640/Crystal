@@ -11,13 +11,13 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Program:
-    facetas: list["Faceta"] = field(default_factory=list)
+    modulos: list["Modulo"] = field(default_factory=list)
     lapidacoes: list["LapidarDecl"] = field(default_factory=list)
     variaveis_globais: list["VarGlobalDecl"] = field(default_factory=list)
 
 
 @dataclass
-class Faceta:
+class Modulo:
     nome: str
     meta: dict = field(default_factory=dict)
     eventos: list["QuandoDecl"] = field(default_factory=list)
