@@ -9,7 +9,7 @@ from __future__ import annotations
 KEYWORDS = {
     "var", "global", "se", "entao", "senao", "fim",
     "repetir", "vezes", "para", "cada", "em", "enquanto",
-    "lapidar", "devolver", "faceta", "quando", "comando",
+    "lapidar", "devolver", "modulo", "quando", "comando",
     "executar", "parametro", "e", "ou", "nao",
     "verdadeiro", "falso", "nulo",
 }
