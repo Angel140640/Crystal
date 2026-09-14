@@ -737,6 +737,10 @@ def _dash_user(data: dict) -> tuple:
 
 MAX_CUSTOM_COMMANDS_PER_GUILD_FREE = 20
 MAX_CUSTOM_COMMANDS_PER_GUILD_PREMIUM = 30
+# Comandos personalizados agora são comandos de PREFIXO (não slash) — usado
+# só pra mensagens/log da dashboard; o prefixo real de cada servidor é
+# resolvido pelo bot em tempo de execução (collection `prefixes`).
+DEFAULT_PREFIX = "*"
 
 
 @app.route("/internal/guild/<int:guild_id>/custom-commands", methods=["POST"])
@@ -760,7 +764,7 @@ def custom_command_save(guild_id):
 
     existing = custom_commands.find_one({"guild_id": guild_id, "name": name})
     if existing and (not original_name or original_name != name):
-        return jsonify({"ok": False, "error": f"Já existe um comando chamado /{name}."}), 400
+        return jsonify({"ok": False, "error": f"Já existe um comando chamado {DEFAULT_PREFIX}{name}."}), 400
 
     limite = MAX_CUSTOM_COMMANDS_PER_GUILD_PREMIUM if _is_guild_premium(guild_id) else MAX_CUSTOM_COMMANDS_PER_GUILD_FREE
     if not existing and custom_commands.count_documents({"guild_id": guild_id}) >= limite:
@@ -785,7 +789,7 @@ def custom_command_save(guild_id):
     )
     uid, uname = _dash_user(data)
     acao = "criou" if not existing else "editou"
-    registrar_log_dashboard("custom_command", uname, uid, f"{acao} o comando /{name}", guild_id)
+    registrar_log_dashboard("custom_command", uname, uid, f"{acao} o comando {DEFAULT_PREFIX}{name}", guild_id)
     return jsonify({"ok": True})
 
 
@@ -927,7 +931,7 @@ def ticket_painel_delete(guild_id, panel_id):
 def custom_command_delete(guild_id, name):
     custom_commands.delete_one({"guild_id": guild_id, "name": name.strip().lower()})
     uid, uname = _dash_user({})
-    registrar_log_dashboard("custom_command", uname, uid, f"apagou o comando /{name.strip().lower()}", guild_id)
+    registrar_log_dashboard("custom_command", uname, uid, f"apagou o comando {DEFAULT_PREFIX}{name.strip().lower()}", guild_id)
     return jsonify({"ok": True})
 
 # ─── PREMIUM (pessoal + de servidor) ──────────────────────────────────────────
