@@ -11,6 +11,11 @@ import io
 import secrets
 import traceback
 
+try:
+    import chat_exporter
+except ImportError:
+    chat_exporter = None
+
 # Limite de painéis de ticket por servidor (servidor sem Premium x com Premium)
 MAX_PAINEIS_FREE = 3
 MAX_PAINEIS_PREMIUM = 7
@@ -567,8 +572,8 @@ class CloseTicketView(CrystalView):
         if not await self._is_staff(interaction, ticket):
             return await interaction.response.send_message("❌ Apenas staff pode gerar transcript.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        content = await generate_transcript(interaction.channel)
-        file = discord.File(io.BytesIO(content.encode("utf-8")), filename=f"transcript-{interaction.channel.name}.txt")
+        file_bytes, ext = await _build_transcript_file(interaction.channel, interaction.client)
+        file = discord.File(io.BytesIO(file_bytes), filename=f"transcript-{interaction.channel.name}.{ext}")
         await interaction.followup.send(f"📄 Transcript de **{interaction.channel.name}**:", file=file, ephemeral=True)
 
 
@@ -601,13 +606,12 @@ class ConfirmCloseView(CrystalView):
         await interaction.response.defer()
         channel = interaction.channel
         ticket = await tickets_db.find_one({"channel_id": channel.id})
-        transcript = await generate_transcript(channel)
+        transcript_bytes, transcript_ext = await _build_transcript_file(channel, interaction.client)
         await tickets_db.update_one(
             {"channel_id": channel.id},
             {"$set": {"status": "fechado", "closed_at": int(time.time()), "closed_by": interaction.user.id}},
         )
         cfg = await ticket_config.find_one({"guild_id": interaction.guild_id})
-        transcript_bytes = transcript.encode("utf-8")
         if cfg and cfg.get("log_channel"):
             log_ch = interaction.guild.get_channel(cfg["log_channel"])
             if log_ch:
@@ -618,7 +622,7 @@ class ConfirmCloseView(CrystalView):
                 log_embed.add_field(name="Fechado por", value=interaction.user.mention, inline=True)
                 log_embed.add_field(name="Canal", value=channel.name, inline=True)
                 log_embed.timestamp = discord.utils.utcnow()
-                file = discord.File(io.BytesIO(transcript_bytes), filename=f"transcript-{channel.name}.txt")
+                file = discord.File(io.BytesIO(transcript_bytes), filename=f"transcript-{channel.name}.{transcript_ext}")
                 await log_ch.send(embed=log_embed, file=file)
         if ticket:
             user = interaction.guild.get_member(ticket["user_id"])
@@ -630,7 +634,7 @@ class ConfirmCloseView(CrystalView):
                         color=discord.Color.orange(),
                     )
                     dm_embed.add_field(name="Fechado por", value=str(interaction.user), inline=True)
-                    file = discord.File(io.BytesIO(transcript_bytes), filename=f"transcript-{channel.name}.txt")
+                    file = discord.File(io.BytesIO(transcript_bytes), filename=f"transcript-{channel.name}.{transcript_ext}")
                     await user.send(embed=dm_embed, file=file)
                 except Exception:
                     pass
@@ -667,6 +671,38 @@ async def generate_transcript(channel: discord.TextChannel) -> str:
             content += f" [Anexo: {urls}]"
         lines.append(f"[{ts}] {msg.author} ({msg.author.id}): {content}")
     return "\n".join(lines)
+
+
+async def generate_transcript_html(channel: discord.TextChannel, bot: commands.Bot | None = None) -> str | None:
+    """Gera um transcript em HTML no estilo do próprio chat do Discord: avatar, nick,
+    cor do cargo, embeds, anexos, reações, comandos de barra, etc. Retorna None se a
+    lib `chat-exporter` não estiver disponível ou se a geração falhar (nesse caso o
+    chamador deve cair pro fallback em texto)."""
+    if chat_exporter is None:
+        return None
+    try:
+        return await chat_exporter.export(
+            channel,
+            limit=1000,
+            tz_info="America/Sao_Paulo",
+            guild=channel.guild,
+            bot=bot,
+            military_time=True,
+            fancy_times=True,
+        )
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+async def _build_transcript_file(channel: discord.TextChannel, bot: commands.Bot | None = None) -> tuple[bytes, str]:
+    """Tenta gerar o transcript em HTML (estilo Discord); se falhar, cai pro .txt
+    simples. Retorna (bytes_do_arquivo, extensao)."""
+    html = await generate_transcript_html(channel, bot)
+    if html:
+        return html.encode("utf-8"), "html"
+    content = await generate_transcript(channel)
+    return content.encode("utf-8"), "txt"
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -949,8 +985,8 @@ class Tickets(commands.Cog):
         if not ticket:
             return await ctx.reply("❌ Este canal não é um ticket.", ephemeral=True)
         await ctx.defer(ephemeral=True)
-        content = await generate_transcript(ctx.channel)
-        file = discord.File(io.BytesIO(content.encode("utf-8")), filename=f"transcript-{ctx.channel.name}.txt")
+        file_bytes, ext = await _build_transcript_file(ctx.channel, ctx.bot)
+        file = discord.File(io.BytesIO(file_bytes), filename=f"transcript-{ctx.channel.name}.{ext}")
         await ctx.reply(f"📄 Transcript de **{ctx.channel.name}**:", file=file, ephemeral=True)
 
     @ticket.command(name="painel", description="「 Ticket 」Abre o construtor interativo de painel de tickets", aliases=["panel", "builder"])
