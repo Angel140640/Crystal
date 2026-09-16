@@ -18,6 +18,7 @@ Dependência: pip install motor
 
 from __future__ import annotations
 
+import io
 import random
 import re
 import time
@@ -159,8 +160,10 @@ def compute_entries(member: discord.Member, draft: dict) -> int:
         return 1
     if draft.get("modo_entradas") == "maior_cargo":
         cargo, qtd = max(correspondentes, key=lambda par: par[0].position)
-        return 1 + qtd
-    return 1 + sum(qtd for _, qtd in correspondentes)
+        total = 1 + qtd
+    else:
+        total = 1 + sum(qtd for _, qtd in correspondentes)
+    return max(1, total)
 
 
 # ---------------------------------------------------------------------------
@@ -314,8 +317,11 @@ class ModoToggleButton(discord.ui.Button):
 
     async def callback(self, interaction: discord.Interaction):
         atual = self.view_ref.draft.get(self.campo, "qualquer")
-        self.view_ref.draft[self.campo] = "todos" if atual == "qualquer" else "qualquer"
-        await self.view_ref.refresh(interaction)
+        novo = "todos" if atual == "qualquer" else "qualquer"
+        self.view_ref.draft[self.campo] = novo
+        self.label = f"Modo: {'TODOS' if novo == 'todos' else 'QUALQUER UM'}"
+        await interaction.response.edit_message(view=self.view)
+        await self.view_ref.refresh_main(interaction.guild)
 
 
 class CargosSubView(discord.ui.View):
@@ -338,7 +344,10 @@ class CargosSubView(discord.ui.View):
             if isinstance(item, discord.ui.RoleSelect):
                 self.parent.draft[self.campo] = [str(r.id) for r in item.values]
                 break
-        await self.parent.refresh(interaction)
+        await interaction.response.edit_message(
+            content=f"✅ Cargos ({self.titulo}) atualizados.", view=self
+        )
+        await self.parent.refresh_main(interaction.guild)
 
 
 class TemplatesSubView(discord.ui.View):
@@ -367,7 +376,10 @@ class TemplatesSubView(discord.ui.View):
                 dados = await parent.db.get_template(parent.guild_id, select.values[0])
                 if dados:
                     parent.draft.update(dados)
-                    await parent.refresh(interaction)
+                    await interaction.response.edit_message(
+                        content=f"✅ Template **{select.values[0]}** carregado.", view=None
+                    )
+                    await parent.refresh_main(interaction.guild)
                 else:
                     await interaction.response.send_message("Template não encontrado.", ephemeral=True)
 
@@ -392,7 +404,9 @@ class CanalSelectView(discord.ui.View):
             if isinstance(item, discord.ui.ChannelSelect):
                 self.parent.draft["channel_id"] = item.values[0].id
                 break
-        await self.parent.refresh(interaction)
+        canal_id = self.parent.draft["channel_id"]
+        await interaction.response.edit_message(content=f"✅ Canal definido: <#{canal_id}>", view=None)
+        await self.parent.refresh_main(interaction.guild)
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +431,19 @@ class ConfigView(discord.ui.View):
                 await self.message.edit(embed=embed, view=self)
         else:
             await interaction.response.edit_message(embed=embed, view=self)
+
+    async def refresh_main(self, guild: discord.Guild):
+        """Atualiza a mensagem original do painel quando quem chamou foi uma
+        sub-view em mensagem efêmera separada (canal, cargos, templates).
+        Usar `refresh()` nesses casos edita a mensagem errada (a da sub-view)
+        e deixa o painel principal desatualizado / duplicado."""
+        if not self.message:
+            return
+        embed = build_embed(self.draft, guild)
+        try:
+            await self.message.edit(embed=embed, view=self)
+        except discord.HTTPException:
+            pass
 
     # -- linha 1 --
     @discord.ui.button(label="📝 Título/Descrição", style=discord.ButtonStyle.primary, row=0)
@@ -505,6 +532,7 @@ class GiveawayEntryView(discord.ui.View):
         self.cog = cog
         self.giveaway_id = giveaway_id
         self.participar.custom_id = f"sorteio_participar:{giveaway_id}"
+        self.ver_participantes.custom_id = f"sorteio_verparticipantes:{giveaway_id}"
 
     @discord.ui.button(label="🎉 Participar", style=discord.ButtonStyle.success)
     async def participar(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -528,6 +556,45 @@ class GiveawayEntryView(discord.ui.View):
             await interaction.response.send_message(
                 f"🔄 Sua participação foi atualizada para **{entradas}** entrada(s).", ephemeral=True
             )
+
+    @discord.ui.button(label="📋 Participantes", style=discord.ButtonStyle.secondary)
+    async def ver_participantes(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Só staff com "Gerenciar servidor" pode exportar a lista (mesma permissão exigida pelo grupo /sorteio)
+        if not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.manage_guild:
+            await interaction.response.send_message(
+                "❌ Você não tem permissão para ver a lista de participantes.", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        draft = await self.cog.db.get(self.giveaway_id)
+        entradas = await self.cog.db.get_entries(self.giveaway_id)
+        if not entradas:
+            await interaction.followup.send("Ainda não há participantes.", ephemeral=True)
+            return
+
+        entradas.sort(key=lambda e: e["entradas"], reverse=True)
+
+        titulo = draft.get("titulo") if draft else None
+        linhas = [f"Participantes do sorteio #{self.giveaway_id} — {titulo or 'Sorteio'}"]
+        linhas.append(f"Total: {len(entradas)} participante(s)")
+        linhas.append("-" * 40)
+        for e in entradas:
+            uid = e["user_id"]
+            qtd = e.get("entradas", 1)
+            membro = interaction.guild.get_member(uid) if interaction.guild else None
+            nome = str(membro) if membro else "usuário não está mais no servidor"
+            linhas.append(f"{nome} | ID: {uid} | {qtd} entrada(s)")
+
+        conteudo = "\n".join(linhas)
+        arquivo = discord.File(
+            io.BytesIO(conteudo.encode("utf-8")),
+            filename=f"participantes_sorteio_{self.giveaway_id}.txt",
+        )
+        await interaction.followup.send(
+            content=f"📋 Lista de participantes ({len(entradas)}):", file=arquivo, ephemeral=True
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -636,7 +703,6 @@ class Sorteios(commands.Cog):
             pool.extend([e["user_id"]] * max(1, e["entradas"]))
         qtd = min(draft.get("vencedores_qtd") or 1, len(set(pool)))
         vencedores: List[int] = []
-        pool_unico = list({uid: None for uid in pool}.keys())  # preserva ordem, remove duplicata p/ sampling justo abaixo
         if qtd > 0 and pool:
             # sorteio ponderado por nº de entradas, sem repetir vencedor
             restante = pool[:]
@@ -759,13 +825,14 @@ class Sorteios(commands.Cog):
         else:
             alvo_reroll = vencedores_atuais
 
-        candidatos = [uid for uid in pool if uid not in (set(vencedores_atuais) - set(alvo_reroll))]
-        novos_vencedores = []
+        # Exclui TODOS os vencedores atuais (inclusive quem está sendo re-sorteado),
+        # senão a mesma pessoa podia ser sorteada de novo para a própria vaga que perdeu.
+        candidatos = [uid for uid in pool if uid not in set(vencedores_atuais)]
+        novos_vencedores: List[int] = []
         restante = candidatos[:]
-        já_venceu = set(vencedores_atuais) - set(alvo_reroll)
         while len(novos_vencedores) < len(alvo_reroll) and restante:
             escolha = random.choice(restante)
-            if escolha not in já_venceu and escolha not in novos_vencedores:
+            if escolha not in novos_vencedores:
                 novos_vencedores.append(escolha)
             restante = [uid for uid in restante if uid != escolha]
 
@@ -788,10 +855,10 @@ class Sorteios(commands.Cog):
         embed = discord.Embed(title="🎉 Sorteios ativos", color=discord.Color.green())
         for d in ativos:
             total = await self.db.count_participants(d["id"])
+            canal_txt = f"<#{d['channel_id']}>" if d.get("channel_id") else "canal não definido"
             embed.add_field(
                 name=f"#{d['id']} — {d.get('titulo') or 'Sorteio'}",
-                value=f"Termina {fmt_ts(d.get('fim_ts'))} • 👥 {total} participante(s) • "
-                      f"<#{d['channel_id']}>" if d.get("channel_id") else "canal não definido",
+                value=f"Termina {fmt_ts(d.get('fim_ts'))} • 👥 {total} participante(s) • {canal_txt}",
                 inline=False,
             )
         await interaction.response.send_message(embed=embed, ephemeral=True)
