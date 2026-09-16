@@ -200,7 +200,8 @@ class DataHoraModal(discord.ui.Modal, title="Data e hora / vencedores"):
             dt = datetime.fromtimestamp(fim, tz=timezone.utc)
             default_dt = dt.strftime("%d/%m/%Y %H:%M")
         self.duracao = discord.ui.TextInput(
-            label="Termina em (dd/mm/aaaa hh:mm, UTC) ou '2h', '30m', '1d'",
+            label="Termina em (data ou duração)",
+            placeholder="dd/mm/aaaa hh:mm (UTC) ou 2h / 30m / 1d",
             default=default_dt, max_length=32,
         )
         self.vencedores = discord.ui.TextInput(
