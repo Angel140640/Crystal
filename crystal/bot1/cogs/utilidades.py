@@ -104,6 +104,85 @@ def _build_ajuda_embed(data: dict) -> discord.Embed:
     return embed
 
 
+def _buscar_comando(bot: commands.Bot, query: str):
+    """Procura um comando (ou subcomando) pelo nome ou por qualquer um dos seus aliases."""
+    query = query.lower().strip()
+    if query.startswith("/"):
+        query = query[1:].strip()
+
+    direto = bot.get_command(query)
+    if direto:
+        return direto
+
+    for cmd in bot.commands:
+        alvo = [cmd.name.lower(), *[a.lower() for a in (cmd.aliases or [])]]
+        if query in alvo:
+            return cmd
+        if hasattr(cmd, "commands") and cmd.commands:
+            for sub in cmd.commands:
+                alvo_sub = [sub.name.lower(), *[a.lower() for a in (sub.aliases or [])]]
+                if query in alvo_sub:
+                    return sub
+    return None
+
+
+def _gerar_exemplo(cmd: commands.Command) -> str:
+    """Monta um exemplo de uso plausível com base nos parâmetros do comando."""
+    partes = [f"/{cmd.qualified_name}"]
+
+    for nome, param in cmd.clean_params.items():
+        anno = param.annotation
+        opcional = param.default is not param.empty
+
+        if anno in (int,):
+            valor = "100"
+        elif anno in (float,):
+            valor = "10.5"
+        elif anno in (bool,):
+            valor = "true"
+        elif anno in (discord.Member, discord.User):
+            valor = "@usuario"
+        elif anno in (discord.TextChannel, discord.VoiceChannel, discord.abc.GuildChannel):
+            valor = "#canal"
+        elif anno is discord.Role:
+            valor = "@cargo"
+        else:
+            valor = nome
+
+        partes.append(f"[{valor}]" if opcional else valor)
+
+    return " ".join(partes)
+
+
+def _build_comando_embed(cmd: commands.Command, bot: commands.Bot) -> discord.Embed:
+    desc = cmd.description or cmd.help or "Sem descrição disponível."
+    if "」" in desc:
+        desc = desc.split("」", 1)[-1].strip()
+
+    aliases = list(cmd.aliases or [])
+    aliases_str = ", ".join(f"`{a}`" for a in aliases) if aliases else "Nenhum"
+
+    assinatura = f"/{cmd.qualified_name} {cmd.signature}".strip()
+    uso = f"`{assinatura}`"
+    exemplo = f"`{_gerar_exemplo(cmd)}`"
+
+    embed = discord.Embed(
+        title=f"📖 Comando: /{cmd.qualified_name}",
+        description=desc,
+        color=discord.Color.from_str("#a78bfa"),
+    )
+    embed.add_field(name="🔧 Como usar", value=uso, inline=False)
+    embed.add_field(name="💡 Exemplo", value=exemplo, inline=False)
+    embed.add_field(name="🔁 Atalhos (aliases)", value=aliases_str, inline=False)
+
+    if cmd.cog_name:
+        emoji, nome_cat = CATEGORIAS_META.get(cmd.cog_name, ("📁", cmd.cog_name))
+        embed.add_field(name="📁 Categoria", value=f"{emoji} {nome_cat}", inline=True)
+
+    embed.set_footer(text="Crystal Bot  •  Use /crystal ajuda para ver todos os comandos")
+    return embed
+
+
 class AjudaSelect(discord.ui.Select):
     def __init__(self, categorias: dict, ctx: commands.Context):
         self.categorias = categorias
@@ -175,10 +254,21 @@ class Utilidades(commands.Cog):
     async def crystal(self, ctx: commands.Context):
         await self.crystal_ajuda(ctx)
 
-    @crystal.command(name="ajuda", description="「 Utilitário 」Veja todos os comandos do bot", aliases=["help", "comandos", "cmds"])
+    @crystal.command(name="ajuda", description="「 Utilitário 」Veja todos os comandos do bot, ou os detalhes de um comando específico", aliases=["help", "comandos", "cmds"])
     @not_banned()
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    async def crystal_ajuda(self, ctx: commands.Context):
+    @app_commands.describe(comando="Nome do comando que você quer ver em detalhes (opcional)")
+    async def crystal_ajuda(self, ctx: commands.Context, *, comando: str = None):
+        if comando:
+            cmd_encontrado = _buscar_comando(self.bot, comando)
+            if not cmd_encontrado:
+                return await ctx.reply(
+                    f"❌ Não encontrei nenhum comando chamado `{comando}`. Use `/crystal ajuda` para ver a lista completa.",
+                    mention_author=False
+                )
+            embed = _build_comando_embed(cmd_encontrado, self.bot)
+            return await ctx.reply(embed=embed, mention_author=False)
+
         categorias = _coletar_categorias(self.bot)
 
         if not categorias:
@@ -223,24 +313,61 @@ class Utilidades(commands.Cog):
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     async def crystal_ping(self, ctx: commands.Context):
         start = time.perf_counter()
-        msg = await ctx.reply("🏓 Pong...", mention_author=False)
+        msg = await ctx.reply("🏓 Calculando latência...", mention_author=False)
         end = time.perf_counter()
 
         shard_id = ctx.guild.shard_id if ctx.guild else 0
         total_shards = self.bot.shard_count if self.bot.shard_count else 1
-        cluster_id = socket.gethostname()
-        node_info = os.environ.get("SERVER_ID", os.environ.get("PTERODACTYL_SERVER_ID", cluster_id))
-        cluster_name = node_info[:8] if node_info else "Desconhecido"
 
-        await msg.edit(
-            content=(
-                "🏓 **Pong!**\n"
-                f"📡 API: `{round(self.bot.latency * 1000)}ms`\n"
-                f"💬 Mensagem: `{round((end - start) * 1000)}ms`\n"
-                f"💎 Shard: `{shard_id}/{total_shards}`\n"
-                f"☁️ Cluster: `#crystal`"
-            )
+        api_ping = round(self.bot.latency * 1000)
+        msg_ping = round((end - start) * 1000)
+
+        extras_urls = {
+            "site": ("🌐 Site Ping", "https://site.crystalbot.xyz"),
+            "docs": ("📚 Docs Ping", "https://docs.crystalbot.xyz"),
+            "api": ("🔌 API Ping", "https://api.crystalbot.xyz"),
+        }
+        extras_resultado = {}
+        try:
+            async with aiohttp.ClientSession() as session:
+                for chave, (label, url) in extras_urls.items():
+                    inicio = time.perf_counter()
+                    try:
+                        async with session.get(url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                            await resp.read()
+                        fim = time.perf_counter()
+                        extras_resultado[chave] = f"`{round((fim - inicio) * 1000)}ms`"
+                    except Exception:
+                        extras_resultado[chave] = "`Offline`"
+        except Exception:
+            for chave in extras_urls:
+                extras_resultado.setdefault(chave, "`Offline`")
+
+        embed = discord.Embed(title="🏓 Pong!", color=discord.Color.from_str("#a78bfa"))
+
+        embed.add_field(
+            name="🤖 Informações do bot",
+            value=(
+                f"📡 **API Ping:** `{api_ping}ms`\n"
+                f"💬 **Message Ping:** `{msg_ping}ms`\n"
+                f"💎 **Cluster/Shard:** `#crystal | {shard_id}/{total_shards}`"
+            ),
+            inline=False,
         )
+
+        embed.add_field(
+            name="✨ Informações Extras",
+            value=(
+                f"🌐 **Site Ping:** {extras_resultado['site']}\n"
+                f"📚 **Docs Ping:** {extras_resultado['docs']}\n"
+                f"🔌 **API Ping:** {extras_resultado['api']}"
+            ),
+            inline=False,
+        )
+
+        embed.set_footer(text="Crystal Bot  •  Latência medida em tempo real")
+
+        await msg.edit(content=None, embed=embed)
 
     @crystal.command(name="site", description="「 Utilitário 」Acesse o website da Crystal", aliases=["dash", "web", "website", "dashboard"])
     @not_banned()
