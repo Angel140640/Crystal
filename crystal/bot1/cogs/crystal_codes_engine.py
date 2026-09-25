@@ -148,6 +148,49 @@ class CrystalCodesEngine(commands.Cog):
         titulo = f"💠 Crystal Codes — {interp.modulo_nome}" if interp.modulo_nome else "💠 Crystal Codes"
         await self._send_mod_log(guild, titulo, texto)
 
+    # ── agendar(em:, executar:) — roda uma lapidação depois de um tempo,
+    #    mesmo após o evento/comando que chamou agendar() já ter terminado ──
+
+    def _fazer_agendar_callback(self, guild: discord.Guild):
+        """Fábrica de callback passado pro Interpreter — mantém a persistência
+        no Mongo e o flush de logs centralizados aqui no cog (o motor em
+        crystalcodes/ não toca em Mongo além das collections de xp/economia
+        que já recebe prontas)."""
+        def _callback(segundos: float, nome_lapidar: str, valores: list, line: int, modulo_nome: str):
+            self.bot.loop.create_task(
+                self._executar_agendado(guild.id, segundos, nome_lapidar, valores, line, modulo_nome)
+            )
+        return _callback
+
+    async def _executar_agendado(self, guild_id: int, segundos: float, nome_lapidar: str,
+                                  valores: list, line: int, modulo_nome: str):
+        await asyncio.sleep(segundos)
+
+        guild = self.bot.get_guild(guild_id)
+        program = self._programs.get(guild_id)
+        if guild is None or program is None:
+            return  # bot saiu do servidor / Crystal Codes foi desativada nesse meio tempo
+        if nome_lapidar not in program.lapidacoes:
+            return  # a lapidação foi removida/renomeada nesse meio tempo
+
+        global_env = await self._get_global_env(guild_id, program)
+        interp = Interpreter(
+            bot=self.bot, guild=guild, global_env=global_env,
+            lapidacoes=program.lapidacoes, xp_users=xp_users, economy=economy,
+            mod_config=mod_config, tickets_db=tickets_db, modulo_nome=modulo_nome,
+            agendar_callback=self._fazer_agendar_callback(guild),
+        )
+        try:
+            await interp.call_lapidar(nome_lapidar, valores, line)
+        except CrystalCodesRuntimeError as e:
+            interp._pending_logs.append(f"❌ Erro na lapidação agendada \"{nome_lapidar}\": {e.message}")
+        except Exception as e:
+            interp._pending_logs.append(f"❌ Erro inesperado na lapidação agendada \"{nome_lapidar}\": {e}")
+
+        async with self._get_lock(guild_id):
+            await self._persist_dirty_globals(guild_id, interp)
+        await self._flush_logs(guild, interp)
+
     # ── loop de recarregamento ───────────────────────────────────────────
 
     @tasks.loop(seconds=45)
@@ -293,6 +336,7 @@ class CrystalCodesEngine(commands.Cog):
             bot=self.bot, guild=guild, global_env=global_env,
             lapidacoes=program.lapidacoes, xp_users=xp_users, economy=economy,
             mod_config=mod_config, tickets_db=tickets_db, modulo_nome=modulo.nome,
+            agendar_callback=self._fazer_agendar_callback(guild),
         )
         try:
             await interp.run_comando(comando_decl, ctx_obj, valores_ordenados, responder)
@@ -326,6 +370,7 @@ class CrystalCodesEngine(commands.Cog):
                 bot=self.bot, guild=guild, global_env=global_env,
                 lapidacoes=program.lapidacoes, xp_users=xp_users, economy=economy,
                 mod_config=mod_config, tickets_db=tickets_db, modulo_nome=modulo.nome,
+                agendar_callback=self._fazer_agendar_callback(guild),
             )
             try:
                 await interp.run_quando(quando_decl, valores)
