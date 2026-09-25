@@ -19,6 +19,7 @@ from discord import app_commands
 from utils.ban_decorator import not_banned
 from utils.base_view import CrystalView
 from utils.db import mod_config, warns
+from utils.transcript_image import gerar_imagem_mensagens
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PARSER DE TEMPO — aceita "1h30m", "2 horas", "1 dia", "10s", "300" (bruto)...
@@ -123,13 +124,23 @@ class Moderação(commands.Cog):
             return None
         return guild.get_channel(data["log_channel"])
 
-    async def send_log(self, guild: discord.Guild, tipo: str, embed: discord.Embed):
+    async def send_log(self, guild: discord.Guild, tipo: str, embed: discord.Embed,
+                        imagem: discord.File | None = None):
+        """`imagem`, se vier preenchida (gerada com utils.transcript_image), é
+        anexada e colocada como imagem do embed — visual de chat do Discord em
+        vez de só o campo de texto. Se vier None (renderer indisponível ou
+        chat-exporter não instalado), o log segue normal, só com texto."""
         canal = await self._canal_log_ativo(guild, tipo)
-        if canal:
-            try:
+        if not canal:
+            return
+        try:
+            if imagem is not None:
+                embed.set_image(url=f"attachment://{imagem.filename}")
+                await canal.send(embed=embed, file=imagem)
+            else:
                 await canal.send(embed=embed)
-            except discord.HTTPException:
-                pass
+        except discord.HTTPException:
+            pass
 
     # ─────────────────────────────────────────────────────────────────
     # LISTENERS — alimentam os logs "passivos" (não vêm de comando)
@@ -144,7 +155,11 @@ class Moderação(commands.Cog):
         embed.add_field(name="Antes", value=(before.content or "*vazio*")[:1000], inline=False)
         embed.add_field(name="Depois", value=(after.content or "*vazio*")[:1000], inline=False)
         embed.timestamp = discord.utils.utcnow()
-        await self.send_log(before.guild, "mensagem_editada", embed)
+        # imagem com o visual da mensagem (versão atual, já editada) — se o
+        # chat-exporter/renderizador não estiver disponível, vem None e o log
+        # segue só com os campos de texto acima.
+        imagem = await gerar_imagem_mensagens(after.channel, [after], before.guild, self.bot)
+        await self.send_log(before.guild, "mensagem_editada", embed, imagem=imagem)
 
     @commands.Cog.listener()
     async def on_message_delete(self, message: discord.Message):
@@ -155,7 +170,8 @@ class Moderação(commands.Cog):
         embed.add_field(name="Canal", value=message.channel.mention, inline=True)
         embed.add_field(name="Conteúdo", value=(message.content or "*vazio/anexo*")[:1000], inline=False)
         embed.timestamp = discord.utils.utcnow()
-        await self.send_log(message.guild, "mensagem_excluida", embed)
+        imagem = await gerar_imagem_mensagens(message.channel, [message], message.guild, self.bot)
+        await self.send_log(message.guild, "mensagem_excluida", embed, imagem=imagem)
 
     @commands.Cog.listener()
     async def on_user_update(self, before: discord.User, after: discord.User):
