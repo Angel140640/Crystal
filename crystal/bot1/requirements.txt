@@ -7,3 +7,4 @@ aiohttp
 chat-exporter
 requests
 moviepy
+wkhtmltoimage
