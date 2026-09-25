@@ -8,6 +8,7 @@ execuções é o `Environment` global, ver crystal_codes_engine.py).
 """
 from __future__ import annotations
 
+import re
 import time
 
 from . import ast_nodes as ast
@@ -15,9 +16,38 @@ from .runtime import CrystalCodesRuntimeError, cc_str
 from .builtins import BUILTINS
 
 # ── limites de segurança (evita que um script trave o bot) ──────────────────
+# O limite de TEMPO total por execução foi removido de propósito (antes eram
+# 8s) — ele inviabilizava `esperar` e `agendar` com durações reais tipo "2
+# minutos". A proteção contra script travado/em loop agora é só por
+# quantidade de operações (MAX_CHAMADAS_POR_EXECUCAO) e por iteração de laço
+# (MAX_ITERACOES_LOOP) abaixo.
 MAX_CHAMADAS_POR_EXECUCAO = 200      # funções nativas chamadas num único evento/comando
-MAX_SEGUNDOS_POR_EXECUCAO = 8        # tempo de parede por execução
 MAX_ITERACOES_LOOP = 500             # por laço (repetir/para cada/enquanto)
+
+# ── `agendar(em:, executar:)` ────────────────────────────────────────────────
+_TEMPO_UNIDADES_CC = {
+    "s": 1, "seg": 1, "segundo": 1, "segundos": 1,
+    "m": 60, "min": 60, "minuto": 60, "minutos": 60,
+    "h": 3600, "hora": 3600, "horas": 3600,
+    "d": 86400, "dia": 86400, "dias": 86400,
+}
+# mesmo formato aceito pelo /mod mute do bot (cogs/moderação.py): "1h30m",
+# "2 horas", "10s", "300" (bruto, assume segundos)
+_PADRAO_TEMPO_CC = re.compile(
+    r"(\d+)\s*(segundos?|seg|s|minutos?|min|m|horas?|h|dias?|d)(?![a-zA-Z])", re.IGNORECASE
+)
+
+
+def _parse_tempo_cc(texto: str) -> float | None:
+    texto = (texto or "").strip().lower()
+    if not texto:
+        return None
+    encontrados = _PADRAO_TEMPO_CC.findall(texto)
+    if encontrados:
+        return float(sum(int(qtd) * _TEMPO_UNIDADES_CC[unidade] for qtd, unidade in encontrados))
+    if texto.isdigit():
+        return float(texto)
+    return None
 
 
 class ReturnSignal(Exception):
@@ -96,7 +126,8 @@ class Interpreter:
     """
 
     def __init__(self, *, bot, guild, global_env: Environment, lapidacoes: dict,
-                 xp_users, economy, mod_config, tickets_db=None, modulo_nome: str = ""):
+                 xp_users, economy, mod_config, tickets_db=None, modulo_nome: str = "",
+                 agendar_callback=None):
         self.bot = bot
         self.guild = guild
         self.global_env = global_env
@@ -106,6 +137,12 @@ class Interpreter:
         self.mod_config = mod_config
         self.tickets_db = tickets_db
         self.modulo_nome = modulo_nome
+        # callback(segundos, nome_lapidar, valores_args, line, modulo_nome) -> None
+        # setado pelo cog (crystal_codes_engine.py) — é ele quem sabe criar um
+        # novo Interpreter e persistir globals/logs quando a lapidação agendada
+        # rodar, depois do evento atual já ter terminado. Sem callback (ex.:
+        # uso isolado/testes), agendar() só avisa que não está disponível.
+        self.agendar_callback = agendar_callback
 
         self.dirty_globals: set[str] = set()
         self._pending_logs: list[str] = []
@@ -123,10 +160,6 @@ class Interpreter:
         if self._budget_calls > MAX_CHAMADAS_POR_EXECUCAO:
             raise CrystalCodesRuntimeError(
                 "limite de operações por execução atingido — script interrompido por segurança", line,
-            )
-        if time.monotonic() - self._budget_started > MAX_SEGUNDOS_POR_EXECUCAO:
-            raise CrystalCodesRuntimeError(
-                "tempo máximo de execução atingido — script interrompido por segurança", line,
             )
 
     def avisar_nao_implementado(self, nome_funcao: str, line: int):
@@ -176,6 +209,51 @@ class Interpreter:
             return await self.call_lapidar(nome, args, line)
         raise CrystalCodesRuntimeError(f"função desconhecida: '{nome}'", line)
 
+    async def _eval_agendar(self, node: "ast.Call", env: Environment):
+        """`agendar(em: "30m", executar: minha_funcao(args))`.
+
+        Precisa ser tratado à parte (em vez de cair no eval_call/BUILTINS
+        normal) porque o argumento `executar:` tem que continuar como nó da
+        AST, sem ser avaliado agora — se avaliássemos normalmente, o
+        `_eval_args` genérico já chamaria `minha_funcao(args)` na hora,
+        rodando a lapidação imediatamente em vez de adiada.
+        """
+        em_node = node.kwargs.get("em")
+        executar_node = node.kwargs.get("executar")
+        if em_node is None or executar_node is None:
+            raise CrystalCodesRuntimeError(
+                "agendar precisa de 'em' e 'executar', ex: "
+                'agendar(em: "30m", executar: minha_funcao())', node.line,
+            )
+
+        em_texto = cc_str(await self.eval_expr(em_node, env))
+        segundos = _parse_tempo_cc(em_texto)
+        if segundos is None or segundos <= 0:
+            raise CrystalCodesRuntimeError(
+                f"agendar: não entendi o tempo '{em_texto}' (use algo como \"30m\", \"1h\", \"10s\")",
+                node.line,
+            )
+
+        if not isinstance(executar_node, ast.Call):
+            raise CrystalCodesRuntimeError(
+                "agendar: 'executar' precisa ser uma chamada de lapidar, ex: executar: minha_funcao(arg)",
+                node.line,
+            )
+        nome_lapidar = executar_node.nome
+        if nome_lapidar not in self.lapidacoes:
+            raise CrystalCodesRuntimeError(f"agendar: função desconhecida '{nome_lapidar}'", node.line)
+
+        # os argumentos da lapidação agendada são avaliados AGORA (valores
+        # "congelados" no momento do agendar), só a execução em si é adiada.
+        valores = [await self.eval_expr(a, env) for a in executar_node.args]
+
+        if self.agendar_callback is None:
+            self.avisar_nao_implementado("agendar", node.line)
+            return None
+
+        self.agendar_callback(segundos, nome_lapidar, valores, node.line, self.modulo_nome)
+        return None
+
     # ── expressões ────────────────────────────────────────────────────────
 
     async def eval_expr(self, node, env: Environment):
@@ -205,6 +283,8 @@ class Interpreter:
             return _get_field(alvo, node.campo, node.line)
 
         if isinstance(node, ast.Call):
+            if node.nome == "agendar":
+                return await self._eval_agendar(node, env)
             return await self.eval_call(node.nome, node.args, node.kwargs, env, node.line)
 
         if isinstance(node, ast.UnaryOp):
