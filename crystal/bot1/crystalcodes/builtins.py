@@ -442,12 +442,14 @@ async def _f_numero_aleatorio(interp, env, args, kwargs, line):
 
 # ── tempo e controle ──────────────────────────────────────────────────────────
 
-MAX_ESPERAR_SEGUNDOS = 10
-
-
 async def _f_esperar(interp, env, args, kwargs, line):
+    # Sem limite máximo — quem escreve o script decide quanto tempo esperar
+    # (era limitado a 10s antes, o que inviabilizava módulos tipo "a cada 2
+    # minutos"). O limite de operações por execução (MAX_CHAMADAS_POR_EXECUCAO,
+    # em interpreter.py) continua valendo como proteção contra scripts
+    # travados/abusivos.
     segundos = float(args[0] if args else _kw(kwargs, args, "segundos", default=1))
-    segundos = max(0.0, min(segundos, MAX_ESPERAR_SEGUNDOS))
+    segundos = max(0.0, segundos)
     await interp.checar_orcamento(line)
     await asyncio.sleep(segundos)
     return None
@@ -458,9 +460,16 @@ async def _f_agora(interp, env, args, kwargs, line):
     return now.strftime("%d/%m/%Y %H:%M")
 
 
+# `agendar(em:, executar:)` NÃO passa mais por aqui — precisa acessar o nó da
+# AST de `executar:` sem avaliar na hora (senão a lapidação rodaria
+# imediatamente em vez de ser adiada), então é tratado num caso especial
+# dentro de `Interpreter._eval_agendar` (crystalcodes/interpreter.py). Esta
+# entrada em BUILTINS só existe como uma rede de segurança, pro caso de
+# `agendar` ser chamado de um jeito que o caso especial não reconheça.
 async def _f_agendar(interp, env, args, kwargs, line):
-    interp.avisar_nao_implementado("agendar", line)
-    return None
+    raise CrystalCodesRuntimeError(
+        "uso inválido de agendar — use: agendar(em: \"30m\", executar: minha_funcao(args))", line,
+    )
 
 
 # ── log / depuração ───────────────────────────────────────────────────────────
