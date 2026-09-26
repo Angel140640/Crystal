@@ -353,6 +353,12 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     fonte_titulo = _carregar_fonte(1)
     fonte_bio = _carregar_fonte(1)
 
+    # Altura de uma linha renderizada com a fonte bitmap (já multiplicada pela
+    # escala). Usamos isso pra espaçar tudo proporcional ao tamanho real do
+    # texto, em vez de números fixos que sobravam demais com a fonte pequena.
+    _bbox_linha = fonte_bio.getbbox("Ág")
+    ALTURA_LINHA = (_bbox_linha[3] - _bbox_linha[1]) * FONTE_ESCALA
+
     y = CANVAS_H - PAINEL_ALTURA + 15
     _desenhar_texto(
         canvas,
@@ -362,7 +368,7 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
         (255, 255, 255, 255)
     )
 
-    y += 88
+    y += ALTURA_LINHA + 18
     _desenhar_texto(
         canvas,
         (texto_x, y),
@@ -371,8 +377,8 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
         tuple(rgb) + (255,)
     )
 
-    y += 77
-    for linha in _quebrar_texto(_texto_seguro(bio), fonte_bio, texto_largura_max, draw, max_linhas=2):
+    y += ALTURA_LINHA + 14
+    for linha in _quebrar_texto(_texto_seguro(bio), fonte_bio, texto_largura_max, draw, max_linhas=3):
         _desenhar_texto(
             canvas,
             (texto_x, y),
@@ -380,7 +386,7 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
             fonte_bio,
             (220, 220, 220, 255)
         )
-        y += 75
+        y += ALTURA_LINHA + 8
 
 
 
