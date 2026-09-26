@@ -173,24 +173,29 @@ def buscar_banner_por_nome(nome: str):
 
 
 def _carregar_fonte(tamanho: int, negrito: bool = False) -> ImageFont.ImageFont:
-    """Tenta alguns caminhos comuns de fonte do projeto; cai pro padrão do Pillow se não achar nenhuma
-    OU se essa instalação do Pillow não tiver suporte a FreeType (erro clássico no Termux:
-    'cannot import name _imagingft' — resolve instalando `pkg install freetype` e reinstalando o Pillow).
-    Se o projeto já tem uma fonte fixa (usada em cogs/xp.py, por ex.), troque o caminho aqui."""
     candidatos = (
-        ["fonts/Poppins-Bold.ttf", "assets/fonts/Poppins-Bold.ttf", "fonts/Montserrat-Bold.ttf"]
+        [
+            "fonts/Poppins-Bold.ttf",
+            "assets/fonts/Poppins-Bold.ttf",
+            "fonts/Montserrat-Bold.ttf",
+            "/system/fonts/NotoSans-Bold.ttf",
+        ]
         if negrito else
-        ["fonts/Poppins-Regular.ttf", "assets/fonts/Poppins-Regular.ttf", "fonts/Montserrat-Regular.ttf"]
+        [
+            "fonts/Poppins-Regular.ttf",
+            "assets/fonts/Poppins-Regular.ttf",
+            "fonts/Montserrat-Regular.ttf",
+            "/system/fonts/NotoSans-Regular.ttf",
+        ]
     )
+
     for caminho in candidatos:
         try:
             return ImageFont.truetype(caminho, tamanho)
         except Exception:
             continue
-    try:
-        return ImageFont.load_default(size=tamanho)
-    except Exception:
-        return ImageFont.load_default()
+
+    return ImageFont.load_default()
 
 
 async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, espessura_borda: int = 6) -> Image.Image:
@@ -214,16 +219,8 @@ async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, esp
     resultado.paste(avatar_redondo, (espessura_borda, espessura_borda), avatar_redondo)
     return resultado
 
-
 def _texto_seguro(texto: str) -> str:
-    """Remove caracteres que a fonte em uso não consegue desenhar (acontece com emoji na fonte
-    bitmap padrão do Pillow, usada como fallback quando não há suporte a FreeType instalado)."""
-    try:
-        texto.encode("latin-1")
-        return texto
-    except UnicodeEncodeError:
-        return texto.encode("latin-1", errors="ignore").decode("latin-1").strip()
-
+    return texto
 
 def _quebrar_texto(texto: str, fonte: ImageFont.ImageFont, largura_max: int, draw: ImageDraw.ImageDraw, max_linhas: int = 2) -> list:
     """Quebra o texto em linhas que cabem em largura_max pixels, sem esticar/cortar palavras ao meio."""
