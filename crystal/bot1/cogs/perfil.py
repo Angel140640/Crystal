@@ -173,7 +173,44 @@ def buscar_banner_por_nome(nome: str):
 
 
 def _carregar_fonte(tamanho: int, negrito: bool = False):
-    return ImageFont.load_default(size=tamanho)
+    return ImageFont.load_default_imagefont()
+
+
+FONTE_ESCALA = 2
+
+
+def _medir_texto(texto: str, fonte) -> float:
+    return fonte.getlength(texto) * FONTE_ESCALA
+
+
+def _desenhar_texto(canvas, pos, texto, fonte, fill):
+    """Desenha a fonte bitmap antiga ampliada sem perder o visual pixelado."""
+    bbox = fonte.getbbox(texto)
+
+    largura = max(1, bbox[2] - bbox[0])
+    altura = max(1, bbox[3] - bbox[1])
+
+    temp = Image.new(
+        "RGBA",
+        (largura + 4, altura + 4),
+        (0, 0, 0, 0)
+    )
+
+    temp_draw = ImageDraw.Draw(temp)
+
+    temp_draw.text(
+        (2 - bbox[0], 2 - bbox[1]),
+        texto,
+        font=fonte,
+        fill=fill
+    )
+
+    temp = temp.resize(
+        (temp.width * FONTE_ESCALA, temp.height * FONTE_ESCALA),
+        Image.Resampling.NEAREST
+    )
+
+    canvas.alpha_composite(temp, pos)
 
 
 async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, espessura_borda: int = 6) -> Image.Image:
@@ -207,7 +244,7 @@ def _quebrar_texto(texto: str, fonte: ImageFont.ImageFont, largura_max: int, dra
 
     for palavra in palavras:
         teste = f"{linha_atual} {palavra}".strip()
-        if draw.textlength(teste, font=fonte) <= largura_max:
+        if _medir_texto(teste, fonte) <= largura_max:
             linha_atual = teste
         else:
             if linha_atual:
@@ -219,9 +256,9 @@ def _quebrar_texto(texto: str, fonte: ImageFont.ImageFont, largura_max: int, dra
     if linha_atual and len(linhas) < max_linhas:
         linhas.append(linha_atual)
 
-    if len(linhas) == max_linhas and draw.textlength(" ".join(palavras), font=fonte) > largura_max:
+    if len(linhas) == max_linhas and _medir_texto(" ".join(palavras), fonte) > largura_max:
         ultima = linhas[-1]
-        while draw.textlength(ultima + "...", font=fonte) > largura_max and len(ultima) > 1:
+        while _medir_texto(ultima + "...", fonte) > largura_max and len(ultima) > 1:
             ultima = ultima[:-1]
         linhas[-1] = ultima.rstrip() + "..."
 
@@ -281,14 +318,20 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     draw = ImageDraw.Draw(canvas)
 
     # badge de reputação no canto superior direito
-    fonte_badge = _carregar_fonte(26, negrito=True)
+    fonte_badge = _carregar_fonte(1, negrito=True)
     texto_badge = _texto_seguro(f"{total_reps} REPS")
-    largura_badge = draw.textlength(texto_badge, font=fonte_badge) + 34
+    largura_badge = _medir_texto(texto_badge, fonte_badge) + 34
     draw.rounded_rectangle(
         (CANVAS_W - largura_badge - 20, 18, CANVAS_W - 20, 64),
         radius=20, fill=(0, 0, 0, 165)
     )
-    draw.text((CANVAS_W - largura_badge - 3, 29), texto_badge, font=fonte_badge, fill=(255, 255, 255, 255))
+    _desenhar_texto(
+        canvas,
+        (int(CANVAS_W - largura_badge - 3), 29),
+        texto_badge,
+        fonte_badge,
+        (255, 255, 255, 255)
+    )
 
     # avatar circular "vazando" por cima do painel
     diametro_avatar = 150
@@ -302,19 +345,37 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     texto_x = pos_avatar[0] + diametro_avatar + 40
     texto_largura_max = CANVAS_W - texto_x - 25
 
-    fonte_nome = _carregar_fonte(45, negrito=True)
-    fonte_titulo = _carregar_fonte(28)
-    fonte_bio = _carregar_fonte(28)
+    fonte_nome = _carregar_fonte(1, negrito=True)
+    fonte_titulo = _carregar_fonte(1)
+    fonte_bio = _carregar_fonte(1)
 
     y = CANVAS_H - PAINEL_ALTURA + 15
-    draw.text((texto_x, y), _texto_seguro(membro.display_name), font=fonte_nome, fill=(255, 255, 255, 255))
+    _desenhar_texto(
+        canvas,
+        (texto_x, y),
+        _texto_seguro(membro.display_name),
+        fonte_nome,
+        (255, 255, 255, 255)
+    )
 
     y += 88
-    draw.text((texto_x, y), _texto_seguro(f"Título: {titulo_equipado}"), font=fonte_titulo, fill=tuple(rgb) + (255,))
+    _desenhar_texto(
+        canvas,
+        (texto_x, y),
+        _texto_seguro(f"Título: {titulo_equipado}"),
+        fonte_titulo,
+        tuple(rgb) + (255,)
+    )
 
     y += 77
     for linha in _quebrar_texto(_texto_seguro(bio), fonte_bio, texto_largura_max, draw, max_linhas=2):
-        draw.text((texto_x, y), linha, font=fonte_bio, fill=(220, 220, 220, 255))
+        _desenhar_texto(
+            canvas,
+            (texto_x, y),
+            linha,
+            fonte_bio,
+            (220, 220, 220, 255)
+        )
         y += 75
 
 
