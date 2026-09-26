@@ -299,24 +299,24 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
             pass
 
     # ------- painel inferior semi-transparente com as infos do perfil -------
-    PAINEL_ALTURA = 190
+    PAINEL_ALTURA = 220
     painel = Image.new("RGBA", (CANVAS_W, PAINEL_ALTURA), (0, 0, 0, 165))
     canvas.alpha_composite(painel, (0, CANVAS_H - PAINEL_ALTURA))
 
     draw = ImageDraw.Draw(canvas)
 
     # badge de reputação no canto superior direito
-    fonte_badge = _carregar_fonte(20, negrito=True)
+    fonte_badge = _carregar_fonte(26, negrito=True)
     texto_badge = _texto_seguro(f"{total_reps} REPS")
-    largura_badge = draw.textlength(texto_badge, font=fonte_badge) + 30
+    largura_badge = draw.textlength(texto_badge, font=fonte_badge) + 34
     draw.rounded_rectangle(
-        (CANVAS_W - largura_badge - 20, 20, CANVAS_W - 20, 58),
-        radius=18, fill=(0, 0, 0, 165)
+        (CANVAS_W - largura_badge - 20, 18, CANVAS_W - 20, 64),
+        radius=20, fill=(0, 0, 0, 165)
     )
-    draw.text((CANVAS_W - largura_badge - 5, 29), texto_badge, font=fonte_badge, fill=(255, 255, 255, 255))
+    draw.text((CANVAS_W - largura_badge - 3, 29), texto_badge, font=fonte_badge, fill=(255, 255, 255, 255))
 
     # avatar circular "vazando" por cima do painel
-    diametro_avatar = 110
+    diametro_avatar = 150
     try:
         avatar_img = await _baixar_avatar_circular(membro.display_avatar.url, diametro_avatar, rgb)
         pos_avatar = (30, CANVAS_H - PAINEL_ALTURA - diametro_avatar // 2)
@@ -324,23 +324,24 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     except Exception:
         pos_avatar = (30, CANVAS_H - PAINEL_ALTURA - diametro_avatar // 2)
 
-    texto_x = pos_avatar[0] + diametro_avatar + 30
+    texto_x = pos_avatar[0] + diametro_avatar + 40
     texto_largura_max = CANVAS_W - texto_x - 25
 
-    fonte_nome = _carregar_fonte(30, negrito=True)
-    fonte_titulo = _carregar_fonte(18)
-    fonte_bio = _carregar_fonte(16)
+    fonte_nome = _carregar_fonte(40, negrito=True)
+    fonte_titulo = _carregar_fonte(24)
+    fonte_bio = _carregar_fonte(20)
 
-    y = CANVAS_H - PAINEL_ALTURA + 18
+    y = CANVAS_H - PAINEL_ALTURA + 26
     draw.text((texto_x, y), _texto_seguro(membro.display_name), font=fonte_nome, fill=(255, 255, 255, 255))
 
-    y += 42
+    y += 52
     draw.text((texto_x, y), _texto_seguro(f"Título: {titulo_equipado}"), font=fonte_titulo, fill=tuple(rgb) + (255,))
 
-    y += 32
-    for linha in _quebrar_texto(_texto_seguro(bio), fonte_bio, texto_largura_max, draw, max_linhas=3):
+    y += 38
+    for linha in _quebrar_texto(_texto_seguro(bio), fonte_bio, texto_largura_max, draw, max_linhas=2):
         draw.text((texto_x, y), linha, font=fonte_bio, fill=(220, 220, 220, 255))
-        y += 22
+        y += 27
+
 
     buffer = io.BytesIO()
     canvas.convert("RGB").save(buffer, format="PNG")
