@@ -327,9 +327,9 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     texto_x = pos_avatar[0] + diametro_avatar + 40
     texto_largura_max = CANVAS_W - texto_x - 25
 
-    fonte_nome = _carregar_fonte(50, negrito=True)
-    fonte_titulo = _carregar_fonte(30)
-    fonte_bio = _carregar_fonte(30)
+    fonte_nome = _carregar_fonte(30, negrito=True)
+    fonte_titulo = _carregar_fonte(18)
+    fonte_bio = _carregar_fonte(18)
 
     y = CANVAS_H - PAINEL_ALTURA + 15
     draw.text((texto_x, y), _texto_seguro(membro.display_name), font=fonte_nome, fill=(255, 255, 255, 255))
