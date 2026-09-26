@@ -172,16 +172,86 @@ def buscar_banner_por_nome(nome: str):
     return next((b for b in BANNERS_LOJA if b["nome"].lower() == nome.lower()), None)
 
 
-def compor_imagem_perfil(rgb: tuple, banner_arquivo: Optional[str]) -> io.BytesIO:
-    """Monta a imagem final do perfil em 800x600 sem distorcer nenhuma camada."""
+def _carregar_fonte(tamanho: int, negrito: bool = False) -> ImageFont.FreeTypeFont:
+    """Tenta alguns caminhos comuns de fonte do projeto; cai pro padrão do Pillow se não achar nenhuma.
+    Se o projeto já tem uma fonte fixa (usada em cogs/xp.py, por ex.), troque o caminho aqui."""
+    candidatos = (
+        ["fonts/Poppins-Bold.ttf", "assets/fonts/Poppins-Bold.ttf", "fonts/Montserrat-Bold.ttf"]
+        if negrito else
+        ["fonts/Poppins-Regular.ttf", "assets/fonts/Poppins-Regular.ttf", "fonts/Montserrat-Regular.ttf"]
+    )
+    for caminho in candidatos:
+        try:
+            return ImageFont.truetype(caminho, tamanho)
+        except (FileNotFoundError, OSError):
+            continue
+    try:
+        return ImageFont.load_default(size=tamanho)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, espessura_borda: int = 6) -> Image.Image:
+    """Baixa o avatar, corta em círculo (sem distorcer) e adiciona uma borda colorida."""
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url) as resp:
+            avatar_bytes = await resp.read()
+
+    avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
+    avatar = ImageOps.fit(avatar, (diametro, diametro), Image.LANCZOS)
+
+    mascara = Image.new("L", (diametro, diametro), 0)
+    ImageDraw.Draw(mascara).ellipse((0, 0, diametro, diametro), fill=255)
+
+    avatar_redondo = Image.new("RGBA", (diametro, diametro), (0, 0, 0, 0))
+    avatar_redondo.paste(avatar, (0, 0), mascara)
+
+    tam_final = diametro + espessura_borda * 2
+    resultado = Image.new("RGBA", (tam_final, tam_final), (0, 0, 0, 0))
+    ImageDraw.Draw(resultado).ellipse((0, 0, tam_final, tam_final), fill=cor_borda + (255,))
+    resultado.paste(avatar_redondo, (espessura_borda, espessura_borda), avatar_redondo)
+    return resultado
+
+
+def _quebrar_texto(texto: str, fonte: ImageFont.FreeTypeFont, largura_max: int, draw: ImageDraw.ImageDraw, max_linhas: int = 2) -> list:
+    """Quebra o texto em linhas que cabem em largura_max pixels, sem esticar/cortar palavras ao meio."""
+    palavras = texto.split()
+    linhas, linha_atual = [], ""
+
+    for palavra in palavras:
+        teste = f"{linha_atual} {palavra}".strip()
+        if draw.textlength(teste, font=fonte) <= largura_max:
+            linha_atual = teste
+        else:
+            if linha_atual:
+                linhas.append(linha_atual)
+            linha_atual = palavra
+        if len(linhas) == max_linhas:
+            break
+
+    if linha_atual and len(linhas) < max_linhas:
+        linhas.append(linha_atual)
+
+    if len(linhas) == max_linhas and draw.textlength(" ".join(palavras), font=fonte) > largura_max:
+        ultima = linhas[-1]
+        while draw.textlength(ultima + "...", font=fonte) > largura_max and len(ultima) > 1:
+            ultima = ultima[:-1]
+        linhas[-1] = ultima.rstrip() + "..."
+
+    return linhas or [""]
+
+
+async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], bio: str, titulo_equipado: str, total_reps: int) -> io.BytesIO:
+    """Monta o card de perfil inteiro (fundo, avatar, nome, título, bio, reputação) em UMA imagem 800x600,
+    sem distorcer nenhuma camada. Nada disso vai em campos de embed — é tudo desenhado aqui."""
     CANVAS_W, CANVAS_H = 800, 600
     canvas = Image.new("RGBA", (CANVAS_W, CANVAS_H), (20, 20, 24, 255))
 
     if banner_arquivo:
+        # Um banner foi equipado: ele É o fundo. O cristal padrão vira só uma
+        # marca-d'água pequena no canto, pra não "brigar" com o banner novo.
         try:
             banner = Image.open(f"{BANNER_DIR}/{banner_arquivo}").convert("RGBA")
-            # "cover": redimensiona mantendo a proporção e recorta o excesso,
-            # nunca estica a imagem
             escala = max(CANVAS_W / banner.width, CANVAS_H / banner.height)
             novo_tam = (round(banner.width * escala), round(banner.height * escala))
             banner = banner.resize(novo_tam, Image.LANCZOS)
@@ -189,28 +259,76 @@ def compor_imagem_perfil(rgb: tuple, banner_arquivo: Optional[str]) -> io.BytesI
             topo = (banner.height - CANVAS_H) // 2
             banner = banner.crop((esquerda, topo, esquerda + CANVAS_W, topo + CANVAS_H))
             canvas.paste(banner, (0, 0))
+        except (FileNotFoundError, OSError):
+            banner_arquivo = None  # some com o fundo, cai pro caso "sem banner" abaixo
 
-            # leve escurecida por cima do banner pra destacar o cristal
-            escurecer = Image.new("RGBA", canvas.size, (0, 0, 0, 70))
-            canvas = Image.alpha_composite(canvas, escurecer)
+    if banner_arquivo:
+        try:
+            cristal = Image.open("images/crystal.png").convert("RGBA")
+            overlay = Image.new("RGBA", cristal.size, rgb + (255,))
+            cristal_colorido = ImageChops.multiply(cristal, overlay)
+            cristal_colorido = ImageOps.contain(cristal_colorido, (130, 130))
+            alpha = cristal_colorido.getchannel("A").point(lambda a: int(a * 0.55))
+            cristal_colorido.putalpha(alpha)
+            canvas.paste(cristal_colorido, (CANVAS_W - cristal_colorido.width - 24, 24), cristal_colorido)
+        except (FileNotFoundError, OSError):
+            pass
+    else:
+        # Sem banner equipado: usa o cristal colorido como peça central (visual padrão).
+        try:
+            cristal = Image.open("images/crystal.png").convert("RGBA")
+            overlay = Image.new("RGBA", cristal.size, rgb + (255,))
+            cristal_colorido = ImageChops.multiply(cristal, overlay)
+            cristal_colorido = ImageOps.contain(cristal_colorido, (int(CANVAS_W * 0.55), int(CANVAS_H * 0.62)))
+            pos_x = (CANVAS_W - cristal_colorido.width) // 2
+            pos_y = 20
+            canvas.paste(cristal_colorido, (pos_x, pos_y), cristal_colorido)
         except (FileNotFoundError, OSError):
             pass
 
+    # ------- painel inferior semi-transparente com as infos do perfil -------
+    PAINEL_ALTURA = 190
+    painel = Image.new("RGBA", (CANVAS_W, PAINEL_ALTURA), (0, 0, 0, 165))
+    canvas.alpha_composite(painel, (0, CANVAS_H - PAINEL_ALTURA))
+
+    draw = ImageDraw.Draw(canvas)
+
+    # badge de reputação no canto superior direito
+    fonte_badge = _carregar_fonte(20, negrito=True)
+    texto_badge = f"👍 {total_reps} reps"
+    largura_badge = draw.textlength(texto_badge, font=fonte_badge) + 30
+    draw.rounded_rectangle(
+        (CANVAS_W - largura_badge - 20, 20, CANVAS_W - 20, 58),
+        radius=18, fill=(0, 0, 0, 165)
+    )
+    draw.text((CANVAS_W - largura_badge - 5, 29), texto_badge, font=fonte_badge, fill=(255, 255, 255, 255))
+
+    # avatar circular "vazando" por cima do painel
+    diametro_avatar = 110
     try:
-        cristal = Image.open("images/crystal.png").convert("RGBA")
-        overlay = Image.new("RGBA", cristal.size, rgb + (255,))
-        cristal_colorido = ImageChops.multiply(cristal, overlay)
+        avatar_img = await _baixar_avatar_circular(membro.display_avatar.url, diametro_avatar, rgb)
+        pos_avatar = (30, CANVAS_H - PAINEL_ALTURA - diametro_avatar // 2)
+        canvas.alpha_composite(avatar_img, pos_avatar)
+    except Exception:
+        pos_avatar = (30, CANVAS_H - PAINEL_ALTURA - diametro_avatar // 2)
 
-        # "contain": redimensiona mantendo a proporção, sem esticar
-        cristal_colorido = ImageOps.contain(
-            cristal_colorido, (int(CANVAS_W * 0.55), int(CANVAS_H * 0.8))
-        )
+    texto_x = pos_avatar[0] + diametro_avatar + 30
+    texto_largura_max = CANVAS_W - texto_x - 25
 
-        pos_x = (CANVAS_W - cristal_colorido.width) // 2
-        pos_y = (CANVAS_H - cristal_colorido.height) // 2
-        canvas.paste(cristal_colorido, (pos_x, pos_y), cristal_colorido)
-    except (FileNotFoundError, OSError):
-        pass
+    fonte_nome = _carregar_fonte(30, negrito=True)
+    fonte_titulo = _carregar_fonte(18)
+    fonte_bio = _carregar_fonte(16)
+
+    y = CANVAS_H - PAINEL_ALTURA + 18
+    draw.text((texto_x, y), membro.display_name, font=fonte_nome, fill=(255, 255, 255, 255))
+
+    y += 42
+    draw.text((texto_x, y), f"🏆 {titulo_equipado}", font=fonte_titulo, fill=tuple(rgb) + (255,))
+
+    y += 32
+    for linha in _quebrar_texto(bio, fonte_bio, texto_largura_max, draw, max_linhas=3):
+        draw.text((texto_x, y), linha, font=fonte_bio, fill=(220, 220, 220, 255))
+        y += 22
 
     buffer = io.BytesIO()
     canvas.convert("RGB").save(buffer, format="PNG")
@@ -444,43 +562,26 @@ class Perfil(commands.Cog):
 
         rgb = cor_membro.to_rgb()
 
+        total_reps = await reputacao.count_documents({"guild_id": guild_id, "receiver_id": membro.id}) if guild_id else 0
+
+        # Tudo (avatar, nome, título, bio, reputação e o fundo/banner) é desenhado
+        # direto na imagem — não é mais um embed com campos + imagem solta.
         try:
-            buffer = compor_imagem_perfil(rgb, banner_equipado)
-            file = discord.File(buffer, filename="cristal_perfil.png")
+            buffer = await gerar_card_perfil(membro, rgb, banner_equipado, bio, titulo_equipado, total_reps)
+            file = discord.File(buffer, filename="perfil.png")
         except FileNotFoundError:
             return await ctx.reply("❌ Erro: O arquivo `crystal.png` não foi encontrado.")
         except Exception as e:
             return await ctx.reply(f"❌ Erro ao processar imagem: `{e}`")
-
-        total_reps = await reputacao.count_documents({"guild_id": guild_id, "receiver_id": membro.id}) if guild_id else 0
-
-        embed = discord.Embed(
-            title=f"👤 Perfil de {membro.display_name}",
-            description=bio,
-            color=cor_membro
-        )
-
-        if membro.display_avatar:
-            embed.set_author(name=f"{membro.display_name} • 👍 {total_reps} reps", icon_url=membro.display_avatar.url)
-            embed.set_thumbnail(url=membro.display_avatar.url)
-
-        embed.add_field(name="🏆 Título Equipado", value=f"`{titulo_equipado}`", inline=True)
-        embed.add_field(name="👍 Reputação", value=f"**{total_reps}**", inline=True)
-        if banner_equipado:
-            banner_info = buscar_banner_por_arquivo(banner_equipado)
-            embed.add_field(name="🖼️ Background", value=banner_info["nome"] if banner_info else banner_equipado, inline=True)
-
-        embed.set_image(url="attachment://cristal_perfil.png")
-        embed.set_footer(text=f"ID do usuário: {membro.id}")
 
         view = None
         if guild_id and membro.id == ctx.author.id:
             view = PerfilView(ctx, membro, guild_id)
 
         if view:
-            await ctx.reply(file=file, embed=embed, view=view)
+            await ctx.reply(file=file, view=view)
         else:
-            await ctx.reply(file=file, embed=embed)
+            await ctx.reply(file=file)
 
     @perfil_group.command(name="sobremim", description="「 Perfil 」Altere o texto no seu perfil", aliases=["bio", "sb", "about"])
     @not_banned()
