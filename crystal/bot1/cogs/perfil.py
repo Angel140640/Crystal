@@ -5,6 +5,19 @@
 #
 # Estrutura esperada em "reputacao": um documento por reputação DADA
 #   {"guild_id": int, "giver_id": int, "receiver_id": int, "timestamp": datetime}
+#   (a reputação continua por servidor; o total mostrado no card do perfil
+#   agora é GLOBAL, somando todos os servidores/clusters, já que o perfil
+#   em si passou a ser único por usuário)
+#
+# IMPORTANTE - MIGRAÇÃO DE DADOS:
+#   Antes desta mudança, a collection "perfil" usava a chave composta
+#   {guild_id, user_id}. Um mesmo usuário pode ter VÁRIOS documentos
+#   antigos (um por servidor em que usou /perfil). Agora as queries usam
+#   só {user_id}, então find_one() vai pegar um desses documentos
+#   "aleatoriamente" (o primeiro que o Mongo encontrar) e updates com
+#   upsert podem acabar deixando duplicatas antigas órfãs no banco.
+#   Rode uma migração pra mesclar/limpar os documentos antigos antes de
+#   colocar isso em produção (posso te ajudar a escrever esse script).
 #
 # Banners: coloque os arquivos em images/banners/ (mesmos nomes do repositório):
 #   CrystalEyes.png, Nahl'dWin.jpg, céu.jpg, dino.jpg, espaçoBlackHole.jpg, fundoJapão.jpg
@@ -405,13 +418,12 @@ class SobreMimModal(discord.ui.Modal, title="Alterar Sobre Mim"):
         placeholder="Fale um pouco sobre você..."
     )
 
-    def __init__(self, guild_id: int):
+    def __init__(self):
         super().__init__()
-        self.guild_id = guild_id
 
     async def on_submit(self, interaction: discord.Interaction):
         await perfil.update_one(
-            {"guild_id": self.guild_id, "user_id": interaction.user.id},
+            {"user_id": interaction.user.id},
             {"$set": {"bio": str(self.bio_input)}},
             upsert=True
         )
@@ -421,7 +433,7 @@ class SobreMimModal(discord.ui.Modal, title="Alterar Sobre Mim"):
 
 
 class EquiparBackgroundSelect(discord.ui.Select):
-    def __init__(self, guild_id: int, membro_id: int, banners_possuidos: list):
+    def __init__(self, membro_id: int, banners_possuidos: list):
         options = [discord.SelectOption(label="Nenhum (padrão)", value="none", emoji="🚫")]
         for arquivo in banners_possuidos:
             info = buscar_banner_por_arquivo(arquivo)
@@ -429,7 +441,6 @@ class EquiparBackgroundSelect(discord.ui.Select):
             options.append(discord.SelectOption(label=nome, value=arquivo, emoji="🖼️"))
 
         super().__init__(placeholder="Selecione um banner para equipar...", options=options[:25])
-        self.guild_id = guild_id
         self.membro_id = membro_id
 
     async def callback(self, interaction: discord.Interaction):
@@ -439,7 +450,7 @@ class EquiparBackgroundSelect(discord.ui.Select):
         escolha = self.values[0]
         valor_salvo = None if escolha == "none" else escolha
         await perfil.update_one(
-            {"guild_id": self.guild_id, "user_id": self.membro_id},
+            {"user_id": self.membro_id},
             {"$set": {"banner_equipado": valor_salvo}},
             upsert=True
         )
@@ -452,20 +463,19 @@ class EquiparBackgroundSelect(discord.ui.Select):
 
 
 class EquiparBackgroundView(CrystalView):
-    def __init__(self, guild_id: int, membro_id: int, banners_possuidos: list):
+    def __init__(self, membro_id: int, banners_possuidos: list):
         super().__init__(timeout=60)
-        self.add_item(EquiparBackgroundSelect(guild_id, membro_id, banners_possuidos))
+        self.add_item(EquiparBackgroundSelect(membro_id, banners_possuidos))
 
 
 class ComprarBannerSelect(discord.ui.Select):
-    def __init__(self, ctx, guild_id: int):
+    def __init__(self, ctx):
         options = [
             discord.SelectOption(label=b["nome"], value=b["arquivo"], description=f"{b['preco']:,} Rubis", emoji="🖼️")
             for b in BANNERS_LOJA
         ]
         super().__init__(placeholder="Escolha um banner para comprar...", options=options)
         self.ctx = ctx
-        self.guild_id = guild_id
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.ctx.author.id:
@@ -476,7 +486,7 @@ class ComprarBannerSelect(discord.ui.Select):
         if not banner_info:
             return await interaction.response.send_message("❌ Banner inválido.", ephemeral=True)
 
-        perfil_data = await perfil.find_one({"guild_id": self.guild_id, "user_id": interaction.user.id})
+        perfil_data = await perfil.find_one({"user_id": interaction.user.id})
         possuidos = perfil_data.get("banners_desbloqueados", []) if perfil_data else []
         if arquivo in possuidos:
             return await interaction.response.send_message("❌ Você já possui esse banner.", ephemeral=True)
@@ -490,7 +500,7 @@ class ComprarBannerSelect(discord.ui.Select):
 
         await economy.update_one({"user_id": interaction.user.id}, {"$inc": {"wallet": -banner_info["preco"]}})
         await perfil.update_one(
-            {"guild_id": self.guild_id, "user_id": interaction.user.id},
+            {"user_id": interaction.user.id},
             {"$addToSet": {"banners_desbloqueados": arquivo}},
             upsert=True
         )
@@ -501,14 +511,13 @@ class ComprarBannerSelect(discord.ui.Select):
 
 
 class BannerLojaView(CrystalView):
-    def __init__(self, ctx, guild_id: int):
+    def __init__(self, ctx):
         super().__init__(timeout=60)
         self.ctx = ctx
-        self.guild_id = guild_id
-        self.add_item(ComprarBannerSelect(ctx, guild_id))
+        self.add_item(ComprarBannerSelect(ctx))
 
     async def gerar_embed(self):
-        perfil_data = await perfil.find_one({"guild_id": self.guild_id, "user_id": self.ctx.author.id})
+        perfil_data = await perfil.find_one({"user_id": self.ctx.author.id})
         possuidos = perfil_data.get("banners_desbloqueados", []) if perfil_data else []
         user_data = await economy.find_one({"user_id": self.ctx.author.id})
         wallet = user_data.get("wallet", 0) if user_data else 0
@@ -528,11 +537,10 @@ class BannerLojaView(CrystalView):
 class PerfilView(CrystalView):
     """Botões de INTERAÇÃO do perfil (não são botões de link)."""
 
-    def __init__(self, ctx, membro, guild_id: int):
+    def __init__(self, ctx, membro):
         super().__init__(timeout=90)
         self.ctx = ctx
         self.membro = membro
-        self.guild_id = guild_id
 
     async def _checar_dono(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.membro.id:
@@ -544,27 +552,27 @@ class PerfilView(CrystalView):
     async def sobre_mim(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._checar_dono(interaction):
             return
-        await interaction.response.send_modal(SobreMimModal(self.guild_id))
+        await interaction.response.send_modal(SobreMimModal())
 
     @discord.ui.button(label="Background", emoji="🖼️", style=discord.ButtonStyle.grey)
     async def background(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._checar_dono(interaction):
             return
-        data = await perfil.find_one({"guild_id": self.guild_id, "user_id": self.membro.id})
+        data = await perfil.find_one({"user_id": self.membro.id})
         banners_possuidos = data.get("banners_desbloqueados", []) if data else []
         if not banners_possuidos:
             return await interaction.response.send_message(
                 "❌ Você ainda não possui nenhum banner. Use o botão **Loja de Banners** para comprar um!",
                 ephemeral=True
             )
-        view = EquiparBackgroundView(self.guild_id, self.membro.id, banners_possuidos)
+        view = EquiparBackgroundView(self.membro.id, banners_possuidos)
         await interaction.response.send_message("🖼️ Escolha o banner que deseja equipar:", view=view, ephemeral=True)
 
     @discord.ui.button(label="Loja de Banners", emoji="🛒", style=discord.ButtonStyle.blurple)
     async def loja_banners(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._checar_dono(interaction):
             return
-        view = BannerLojaView(self.ctx, self.guild_id)
+        view = BannerLojaView(self.ctx)
         embed = await view.gerar_embed()
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
@@ -605,10 +613,9 @@ class Perfil(commands.Cog):
             if membro_guild:
                 membro = membro_guild
 
-        # 3. Trata o guild_id para evitar o erro em DMs
-        guild_id = ctx.guild.id if ctx.guild else None
-
-        data = await perfil.find_one({"guild_id": guild_id, "user_id": membro.id}) if guild_id else None
+        # 3. Perfil agora é GLOBAL: uma única bio/título/banner por usuário,
+        #    valendo em qualquer servidor ou em DM (igual Loritta).
+        data = await perfil.find_one({"user_id": membro.id})
 
         bio = data.get("bio", "Use `/perfil sobremim` para definir uma bio.") if data else "Use `/perfil sobremim` para definir uma bio."
         titulo_equipado = data.get("titulo", "Nenhum") if data else "Nenhum"
@@ -622,7 +629,9 @@ class Perfil(commands.Cog):
 
         rgb = cor_membro.to_rgb()
 
-        total_reps = await reputacao.count_documents({"guild_id": guild_id, "receiver_id": membro.id}) if guild_id else 0
+        # Reputação total GLOBAL (soma de todos os servidores/clusters),
+        # pra bater com o perfil único do usuário.
+        total_reps = await reputacao.count_documents({"receiver_id": membro.id})
 
         # Tudo (avatar, nome, título, bio, reputação e o fundo/banner) é desenhado
         # direto na imagem — não é mais um embed com campos + imagem solta.
@@ -635,8 +644,8 @@ class Perfil(commands.Cog):
             return await ctx.reply(f"❌ Erro ao processar imagem: `{e}`")
 
         view = None
-        if guild_id and membro.id == ctx.author.id:
-            view = PerfilView(ctx, membro, guild_id)
+        if membro.id == ctx.author.id:
+            view = PerfilView(ctx, membro)
 
         if view:
             await ctx.reply(file=file, view=view)
@@ -651,7 +660,7 @@ class Perfil(commands.Cog):
         if len(bio) > 200:
             return await ctx.reply("❌ Máximo 200 caracteres.")
         await perfil.update_one(
-            {"guild_id": ctx.guild.id, "user_id": ctx.author.id},
+            {"user_id": ctx.author.id},
             {"$set": {"bio": bio}},
             upsert=True
         )
@@ -708,14 +717,14 @@ class Perfil(commands.Cog):
         if not user_data or user_data.get("wallet", 0) < titulo_base["preco"]:
             return await ctx.reply(f"❌ Dinheiro insuficiente. Você precisa de **{titulo_base['preco']:,}** 💎 Rubis.")
 
-        perfil_data = await perfil.find_one({"guild_id": ctx.guild.id, "user_id": ctx.author.id})
+        perfil_data = await perfil.find_one({"user_id": ctx.author.id})
         if perfil_data and nome in perfil_data.get("titulos_desbloqueados", []):
             return await ctx.reply("❌ Você já possui esse título.")
 
         await economy.update_one({"user_id": ctx.author.id}, {"$inc": {"wallet": -titulo_base["preco"]}})
         await titulos_loja.update_one({"nome": nome}, {"$inc": {"estoque": -1}})
         await perfil.update_one(
-            {"guild_id": ctx.guild.id, "user_id": ctx.author.id},
+            {"user_id": ctx.author.id},
             {"$addToSet": {"titulos_desbloqueados": nome}},
             upsert=True
         )
@@ -730,13 +739,13 @@ class Perfil(commands.Cog):
         if not titulo_base:
             return await ctx.reply("❌ Esse título não existe.")
 
-        data = await perfil.find_one({"guild_id": ctx.guild.id, "user_id": ctx.author.id})
+        data = await perfil.find_one({"user_id": ctx.author.id})
         if not data or "titulos_desbloqueados" not in data:
             return await ctx.reply("❌ Você não possui títulos. Compre um com `/titulo comprar`!")
         if nome not in data["titulos_desbloqueados"]:
             return await ctx.reply("❌ Você não possui este título.")
         await perfil.update_one(
-            {"guild_id": ctx.guild.id, "user_id": ctx.author.id},
+            {"user_id": ctx.author.id},
             {"$set": {"titulo": nome}}
         )
         await ctx.reply(f"✅ Título **{nome}** equipado com sucesso!")
@@ -769,9 +778,7 @@ class Perfil(commands.Cog):
     @not_banned()
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     async def banner_loja(self, ctx):
-        if not ctx.guild:
-            return await ctx.reply("❌ Esse comando só funciona em servidores.")
-        view = BannerLojaView(ctx, ctx.guild.id)
+        view = BannerLojaView(ctx)
         embed = await view.gerar_embed()
         await ctx.reply(embed=embed, view=view)
 
@@ -780,14 +787,11 @@ class Perfil(commands.Cog):
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @app_commands.describe(nome="Nome do banner a ser comprado")
     async def banner_comprar(self, ctx, *, nome: str):
-        if not ctx.guild:
-            return await ctx.reply("❌ Esse comando só funciona em servidores.")
-
         banner_info = buscar_banner_por_nome(nome)
         if not banner_info:
             return await ctx.reply("❌ Esse banner não existe.")
 
-        perfil_data = await perfil.find_one({"guild_id": ctx.guild.id, "user_id": ctx.author.id})
+        perfil_data = await perfil.find_one({"user_id": ctx.author.id})
         possuidos = perfil_data.get("banners_desbloqueados", []) if perfil_data else []
         if banner_info["arquivo"] in possuidos:
             return await ctx.reply("❌ Você já possui esse banner.")
@@ -799,7 +803,7 @@ class Perfil(commands.Cog):
 
         await economy.update_one({"user_id": ctx.author.id}, {"$inc": {"wallet": -banner_info["preco"]}})
         await perfil.update_one(
-            {"guild_id": ctx.guild.id, "user_id": ctx.author.id},
+            {"user_id": ctx.author.id},
             {"$addToSet": {"banners_desbloqueados": banner_info["arquivo"]}},
             upsert=True
         )
@@ -810,12 +814,9 @@ class Perfil(commands.Cog):
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @app_commands.describe(nome="Nome do banner que você quer equipar (ou 'nenhum' para remover)")
     async def banner_equipar(self, ctx, *, nome: str):
-        if not ctx.guild:
-            return await ctx.reply("❌ Esse comando só funciona em servidores.")
-
         if nome.lower() in ("nenhum", "remover", "none"):
             await perfil.update_one(
-                {"guild_id": ctx.guild.id, "user_id": ctx.author.id},
+                {"user_id": ctx.author.id},
                 {"$set": {"banner_equipado": None}},
                 upsert=True
             )
@@ -825,13 +826,13 @@ class Perfil(commands.Cog):
         if not banner_info:
             return await ctx.reply("❌ Esse banner não existe.")
 
-        data = await perfil.find_one({"guild_id": ctx.guild.id, "user_id": ctx.author.id})
+        data = await perfil.find_one({"user_id": ctx.author.id})
         possuidos = data.get("banners_desbloqueados", []) if data else []
         if banner_info["arquivo"] not in possuidos:
             return await ctx.reply("❌ Você não possui este banner. Compre com `/banner comprar`!")
 
         await perfil.update_one(
-            {"guild_id": ctx.guild.id, "user_id": ctx.author.id},
+            {"user_id": ctx.author.id},
             {"$set": {"banner_equipado": banner_info["arquivo"]}}
         )
         await ctx.reply(f"✅ Banner **{banner_info['nome']}** equipado com sucesso!")
@@ -840,10 +841,7 @@ class Perfil(commands.Cog):
     @not_banned()
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     async def banner_ver(self, ctx):
-        if not ctx.guild:
-            return await ctx.reply("❌ Esse comando só funciona em servidores.")
-
-        data = await perfil.find_one({"guild_id": ctx.guild.id, "user_id": ctx.author.id})
+        data = await perfil.find_one({"user_id": ctx.author.id})
         possuidos = data.get("banners_desbloqueados", []) if data else []
         equipado = data.get("banner_equipado") if data else None
 
@@ -924,8 +922,8 @@ class Perfil(commands.Cog):
             "receiver_id": membro.id,
             "timestamp": datetime.now(timezone.utc)
         })
-        total = await reputacao.count_documents({"guild_id": ctx.guild.id, "receiver_id": membro.id})
-        await ctx.reply(f"👍 Você deu uma reputação para {membro.mention}! Ele(a) agora tem **{total}** reputações neste servidor.")
+        total = await reputacao.count_documents({"receiver_id": membro.id})
+        await ctx.reply(f"👍 Você deu uma reputação para {membro.mention}! Ele(a) agora tem **{total}** reputações no total.")
 
     @rep.command(name="remover", description="「 Perfil 」Remova uma reputação que você deu", aliases=["remove", "retirar"])
     @not_banned()
@@ -943,25 +941,23 @@ class Perfil(commands.Cog):
             return await ctx.reply(f"❌ Você não deu nenhuma reputação para {membro.mention}.")
 
         await reputacao.delete_one({"_id": registro["_id"]})
-        total = await reputacao.count_documents({"guild_id": ctx.guild.id, "receiver_id": membro.id})
-        await ctx.reply(f"👎 Reputação removida de {membro.mention}. Ele(a) agora tem **{total}** reputações neste servidor.")
+        total = await reputacao.count_documents({"receiver_id": membro.id})
+        await ctx.reply(f"👎 Reputação removida de {membro.mention}. Ele(a) agora tem **{total}** reputações no total.")
 
     @rep.command(name="ver", description="「 Perfil 」Veja a reputação de um membro", aliases=["show", "info"])
     @not_banned()
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @app_commands.describe(membro="Membro que você quer ver a reputação (padrão: você)")
     async def rep_ver(self, ctx: commands.Context, membro: discord.User = None):
-        if not ctx.guild:
-            return await ctx.reply("❌ Esse comando só funciona em servidores.")
         membro = membro or ctx.author
 
-        cursor = reputacao.find({"guild_id": ctx.guild.id, "receiver_id": membro.id}).sort("timestamp", -1)
+        cursor = reputacao.find({"receiver_id": membro.id}).sort("timestamp", -1)
         registros = await cursor.to_list(length=None)
         total = len(registros)
 
         embed = discord.Embed(
             title=f"👍 Reputação de {membro.display_name}",
-            description=f"Total neste servidor: **{total}** reputações",
+            description=f"Total (todos os servidores): **{total}** reputações",
             color=discord.Color.purple()
         )
         if membro.display_avatar:
