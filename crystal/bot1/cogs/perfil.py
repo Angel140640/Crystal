@@ -172,30 +172,8 @@ def buscar_banner_por_nome(nome: str):
     return next((b for b in BANNERS_LOJA if b["nome"].lower() == nome.lower()), None)
 
 
-def _carregar_fonte(tamanho: int, negrito: bool = False) -> ImageFont.ImageFont:
-    candidatos = (
-        [
-            "fonts/Poppins-Bold.ttf",
-            "assets/fonts/Poppins-Bold.ttf",
-            "fonts/Montserrat-Bold.ttf",
-            "/system/fonts/NotoSans-Bold.ttf",
-        ]
-        if negrito else
-        [
-            "fonts/Poppins-Regular.ttf",
-            "assets/fonts/Poppins-Regular.ttf",
-            "fonts/Montserrat-Regular.ttf",
-            "/system/fonts/NotoSans-Regular.ttf",
-        ]
-    )
-
-    for caminho in candidatos:
-        try:
-            return ImageFont.truetype(caminho, tamanho)
-        except Exception:
-            continue
-
-    return ImageFont.load_default()
+def _carregar_fonte(tamanho: int, negrito: bool = False):
+    return ImageFont.load_default(size=tamanho)
 
 
 async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, espessura_borda: int = 6) -> Image.Image:
@@ -324,9 +302,9 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     texto_x = pos_avatar[0] + diametro_avatar + 40
     texto_largura_max = CANVAS_W - texto_x - 25
 
-    fonte_nome = _carregar_fonte(30, negrito=True)
-    fonte_titulo = _carregar_fonte(18)
-    fonte_bio = _carregar_fonte(18)
+    fonte_nome = _carregar_fonte(45, negrito=True)
+    fonte_titulo = _carregar_fonte(28)
+    fonte_bio = _carregar_fonte(28)
 
     y = CANVAS_H - PAINEL_ALTURA + 15
     draw.text((texto_x, y), _texto_seguro(membro.display_name), font=fonte_nome, fill=(255, 255, 255, 255))
