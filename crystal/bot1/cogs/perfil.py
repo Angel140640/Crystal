@@ -172,8 +172,10 @@ def buscar_banner_por_nome(nome: str):
     return next((b for b in BANNERS_LOJA if b["nome"].lower() == nome.lower()), None)
 
 
-def _carregar_fonte(tamanho: int, negrito: bool = False) -> ImageFont.FreeTypeFont:
-    """Tenta alguns caminhos comuns de fonte do projeto; cai pro padrão do Pillow se não achar nenhuma.
+def _carregar_fonte(tamanho: int, negrito: bool = False) -> ImageFont.ImageFont:
+    """Tenta alguns caminhos comuns de fonte do projeto; cai pro padrão do Pillow se não achar nenhuma
+    OU se essa instalação do Pillow não tiver suporte a FreeType (erro clássico no Termux:
+    'cannot import name _imagingft' — resolve instalando `pkg install freetype` e reinstalando o Pillow).
     Se o projeto já tem uma fonte fixa (usada em cogs/xp.py, por ex.), troque o caminho aqui."""
     candidatos = (
         ["fonts/Poppins-Bold.ttf", "assets/fonts/Poppins-Bold.ttf", "fonts/Montserrat-Bold.ttf"]
@@ -183,11 +185,11 @@ def _carregar_fonte(tamanho: int, negrito: bool = False) -> ImageFont.FreeTypeFo
     for caminho in candidatos:
         try:
             return ImageFont.truetype(caminho, tamanho)
-        except (FileNotFoundError, OSError):
+        except Exception:
             continue
     try:
         return ImageFont.load_default(size=tamanho)
-    except TypeError:
+    except Exception:
         return ImageFont.load_default()
 
 
