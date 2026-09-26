@@ -215,7 +215,17 @@ async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, esp
     return resultado
 
 
-def _quebrar_texto(texto: str, fonte: ImageFont.FreeTypeFont, largura_max: int, draw: ImageDraw.ImageDraw, max_linhas: int = 2) -> list:
+def _texto_seguro(texto: str) -> str:
+    """Remove caracteres que a fonte em uso não consegue desenhar (acontece com emoji na fonte
+    bitmap padrão do Pillow, usada como fallback quando não há suporte a FreeType instalado)."""
+    try:
+        texto.encode("latin-1")
+        return texto
+    except UnicodeEncodeError:
+        return texto.encode("latin-1", errors="ignore").decode("latin-1").strip()
+
+
+def _quebrar_texto(texto: str, fonte: ImageFont.ImageFont, largura_max: int, draw: ImageDraw.ImageDraw, max_linhas: int = 2) -> list:
     """Quebra o texto em linhas que cabem em largura_max pixels, sem esticar/cortar palavras ao meio."""
     palavras = texto.split()
     linhas, linha_atual = [], ""
@@ -297,7 +307,7 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
 
     # badge de reputação no canto superior direito
     fonte_badge = _carregar_fonte(20, negrito=True)
-    texto_badge = f"👍 {total_reps} reps"
+    texto_badge = _texto_seguro(f"{total_reps} REPS")
     largura_badge = draw.textlength(texto_badge, font=fonte_badge) + 30
     draw.rounded_rectangle(
         (CANVAS_W - largura_badge - 20, 20, CANVAS_W - 20, 58),
@@ -322,13 +332,13 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     fonte_bio = _carregar_fonte(16)
 
     y = CANVAS_H - PAINEL_ALTURA + 18
-    draw.text((texto_x, y), membro.display_name, font=fonte_nome, fill=(255, 255, 255, 255))
+    draw.text((texto_x, y), _texto_seguro(membro.display_name), font=fonte_nome, fill=(255, 255, 255, 255))
 
     y += 42
-    draw.text((texto_x, y), f"🏆 {titulo_equipado}", font=fonte_titulo, fill=tuple(rgb) + (255,))
+    draw.text((texto_x, y), _texto_seguro(f"Título: {titulo_equipado}"), font=fonte_titulo, fill=tuple(rgb) + (255,))
 
     y += 32
-    for linha in _quebrar_texto(bio, fonte_bio, texto_largura_max, draw, max_linhas=3):
+    for linha in _quebrar_texto(_texto_seguro(bio), fonte_bio, texto_largura_max, draw, max_linhas=3):
         draw.text((texto_x, y), linha, font=fonte_bio, fill=(220, 220, 220, 255))
         y += 22
 
