@@ -235,7 +235,11 @@ async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, esp
     return resultado
 
 def _texto_seguro(texto: str) -> str:
-    return texto
+    """A fonte bitmap antiga (load_default_imagefont) só suporta latin-1
+    (256 caracteres). Emojis, ★, ✦ e outros símbolos fora desse conjunto
+    são removidos aqui para não quebrar a geração do card. Acentos normais
+    (á, é, ã, ç, í...) fazem parte do latin-1 e continuam intactos."""
+    return texto.encode("latin-1", errors="ignore").decode("latin-1")
 
 def _quebrar_texto(texto: str, fonte: ImageFont.ImageFont, largura_max: int, draw: ImageDraw.ImageDraw, max_linhas: int = 2) -> list:
     """Quebra o texto em linhas que cabem em largura_max pixels, sem esticar/cortar palavras ao meio."""
