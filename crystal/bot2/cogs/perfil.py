@@ -299,7 +299,7 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
             pass
 
     # ------- painel inferior semi-transparente com as infos do perfil -------
-    PAINEL_ALTURA = 220
+    PAINEL_ALTURA = 340
     painel = Image.new("RGBA", (CANVAS_W, PAINEL_ALTURA), (0, 0, 0, 165))
     canvas.alpha_composite(painel, (0, CANVAS_H - PAINEL_ALTURA))
 
@@ -327,20 +327,21 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     texto_x = pos_avatar[0] + diametro_avatar + 40
     texto_largura_max = CANVAS_W - texto_x - 25
 
-    fonte_nome = _carregar_fonte(40, negrito=True)
-    fonte_titulo = _carregar_fonte(24)
-    fonte_bio = _carregar_fonte(20)
+    fonte_nome = _carregar_fonte(80, negrito=True)
+    fonte_titulo = _carregar_fonte(69)
+    fonte_bio = _carregar_fonte(69)
 
-    y = CANVAS_H - PAINEL_ALTURA + 26
+    y = CANVAS_H - PAINEL_ALTURA + 15
     draw.text((texto_x, y), _texto_seguro(membro.display_name), font=fonte_nome, fill=(255, 255, 255, 255))
 
-    y += 52
+    y += 88
     draw.text((texto_x, y), _texto_seguro(f"Título: {titulo_equipado}"), font=fonte_titulo, fill=tuple(rgb) + (255,))
 
-    y += 38
+    y += 77
     for linha in _quebrar_texto(_texto_seguro(bio), fonte_bio, texto_largura_max, draw, max_linhas=2):
         draw.text((texto_x, y), linha, font=fonte_bio, fill=(220, 220, 220, 255))
-        y += 27
+        y += 75
+
 
 
     buffer = io.BytesIO()
