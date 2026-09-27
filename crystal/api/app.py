@@ -12,6 +12,7 @@ import time
 import random
 import hashlib
 import secrets
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from functools import wraps
 from zoneinfo import ZoneInfo
@@ -36,6 +37,8 @@ from db import (
     # NOVO: usados pelo painel admin.crystalbot.xyz (bans, devs, logs e o
     # cache de usuários conhecidos gravado pelo bot em cogs/logs.py).
     banned_users, banned_servers, devs, logs, known_users,
+    # NOVO: notificações de vídeo novo do YouTube (dashboard + /youtube no bot).
+    youtube_config,
 )
 
 load_dotenv()
@@ -405,6 +408,80 @@ def _ticket_panel_doc_from_payload(data: dict) -> dict:
     }
 
 
+# ─── YOUTUBE — resolução de canal via feed RSS público (sem API key) ─────────
+
+_YT_NS = {
+    "atom": "http://www.w3.org/2005/Atom",
+    "yt": "http://www.youtube.com/xml/schemas/2015",
+}
+_YT_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; CrystalBot/1.0)"}
+DEFAULT_YT_MESSAGE = "📢 **{video-title}** acabou de ser postado no YouTube!\n{video-url}"
+
+
+def _resolve_youtube_channel(raw: str):
+    """Resolve link/@handle/ID pra {"channel_id","channel_name","last_video_id"} ou None."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+
+    channel_id = None
+    m = re.search(r"(UC[0-9A-Za-z_-]{22})", raw)
+    if m:
+        channel_id = m.group(1)
+
+    if not channel_id:
+        if raw.startswith("http://") or raw.startswith("https://"):
+            page_url = raw
+        elif raw.startswith("@"):
+            page_url = f"https://www.youtube.com/{raw}"
+        elif raw.startswith("youtube.com/") or raw.startswith("www.youtube.com/"):
+            page_url = f"https://{raw}"
+        else:
+            page_url = f"https://www.youtube.com/@{raw}"
+        try:
+            resp = http_requests.get(page_url, headers=_YT_HEADERS, timeout=10)
+        except Exception:
+            return None
+        if resp.status_code != 200:
+            return None
+        m2 = re.search(r'"channelId":"(UC[0-9A-Za-z_-]{22})"', resp.text)
+        if not m2:
+            return None
+        channel_id = m2.group(1)
+
+    try:
+        feed_resp = http_requests.get(
+            "https://www.youtube.com/feeds/videos.xml",
+            params={"channel_id": channel_id},
+            headers=_YT_HEADERS,
+            timeout=10,
+        )
+    except Exception:
+        return None
+    if feed_resp.status_code != 200:
+        return None
+
+    try:
+        root = ET.fromstring(feed_resp.text)
+    except ET.ParseError:
+        return None
+
+    title_el = root.find("atom:title", _YT_NS)
+    channel_name = title_el.text if title_el is not None and title_el.text else channel_id
+
+    last_video_id = None
+    entries = root.findall("atom:entry", _YT_NS)
+    if entries:
+        vid_el = entries[0].find("yt:videoId", _YT_NS)
+        last_video_id = vid_el.text if vid_el is not None else None
+
+    return {
+        "channel_id": channel_id,
+        "channel_name": channel_name,
+        "last_video_id": last_video_id,
+    }
+
+
 @app.route("/internal/guild/<int:guild_id>/config")
 @require_internal_key
 def guild_config(guild_id):
@@ -415,6 +492,7 @@ def guild_config(guild_id):
     tick = ticket_config.find_one({"guild_id": guild_id}) or {}
     xp = xp_config.find_one({"guild_id": guild_id}) or {}
     parceria = parcerias_col.find_one({"guild_id": guild_id}) or {}
+    yt = youtube_config.find_one({"guild_id": guild_id}) or {}
     iamod = ia_mod_config.find_one({"guild_id": guild_id}) or {}
     traps = list(ia_mod_traps.find({"guild_id": guild_id}))
     ccmds = list(custom_commands.find({"guild_id": guild_id}))
@@ -511,6 +589,13 @@ def guild_config(guild_id):
         "parceria_thumbnail": parceria.get("thumbnail", ""),
         "parceria_banner": parceria.get("banner", ""),
         "parceria_invite": parceria.get("invite", ""),
+        # ── YouTube ──
+        "youtube_enabled": yt.get("ativo", False),
+        "youtube_channel": str(yt.get("canal_id") or ""),
+        "youtube_yt_input": yt.get("yt_channel_raw", ""),
+        "youtube_yt_name": yt.get("yt_channel_name", ""),
+        "youtube_message": yt.get("mensagem", DEFAULT_YT_MESSAGE),
+        "youtube_configured": bool(yt.get("yt_channel_id")),
         # ── IA Moderação ──
         "iamod_ativo": iamod.get("ativo", False),
         "iamod_bloqueador_links": iamod.get("bloqueador_links", False),
@@ -648,6 +733,42 @@ def guild_config_save(guild_id):
                     "banner": data.get("banner", ""),
                     "invite": data.get("invite", ""),
                 }},
+                upsert=True,
+            )
+
+        elif section == "youtube":
+            ch = int(data["channel"]) if data.get("channel") else None
+            raw_input = (data.get("yt_channel_raw") or "").strip()
+            enabled = bool(data.get("enabled"))
+            message = data.get("message") or DEFAULT_YT_MESSAGE
+
+            existing = youtube_config.find_one({"guild_id": guild_id}) or {}
+
+            if enabled and not ch:
+                return jsonify({"ok": False, "error": "Selecione um canal para enviar as notificações."}), 400
+            if enabled and not raw_input and not existing.get("yt_channel_id"):
+                return jsonify({"ok": False, "error": "Informe o canal do YouTube."}), 400
+
+            doc = {
+                "canal_id": ch,
+                "mensagem": message,
+                "ativo": enabled,
+            }
+
+            if raw_input and raw_input != existing.get("yt_channel_raw"):
+                resolved = _resolve_youtube_channel(raw_input)
+                if not resolved:
+                    return jsonify({"ok": False, "error": "Não encontrei esse canal do YouTube. Verifique o link/@handle/ID."}), 400
+                doc["yt_channel_raw"] = raw_input
+                doc["yt_channel_id"] = resolved["channel_id"]
+                doc["yt_channel_name"] = resolved["channel_name"]
+                doc["last_video_id"] = resolved["last_video_id"]
+            elif raw_input:
+                doc["yt_channel_raw"] = raw_input
+
+            youtube_config.update_one(
+                {"guild_id": guild_id},
+                {"$set": doc, "$setOnInsert": {"guild_id": guild_id}},
                 upsert=True,
             )
 
@@ -932,6 +1053,15 @@ def custom_command_delete(guild_id, name):
     custom_commands.delete_one({"guild_id": guild_id, "name": name.strip().lower()})
     uid, uname = _dash_user({})
     registrar_log_dashboard("custom_command", uname, uid, f"apagou o comando {DEFAULT_PREFIX}{name.strip().lower()}", guild_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/youtube", methods=["DELETE"])
+@require_internal_key
+def youtube_config_delete(guild_id):
+    youtube_config.delete_one({"guild_id": guild_id})
+    uid, uname = _dash_user({})
+    registrar_log_dashboard("youtube", uname, uid, "removeu a configuração de notificações do YouTube", guild_id)
     return jsonify({"ok": True})
 
 # ─── PREMIUM (pessoal + de servidor) ──────────────────────────────────────────
