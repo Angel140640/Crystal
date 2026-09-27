@@ -67,3 +67,6 @@ config_servidores = db["config_servidores"]
 # Crystal Codes — linguagem de scripting em português pra automações do bot
 crystal_codes_tokens = db["crystal_codes_tokens"]
 crystal_codes_files = db["crystal_codes_files"]
+
+# Notificações de vídeos novos do YouTube (dashboard + /youtube no bot)
+youtube_config = db["youtube_config"]
