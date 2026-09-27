@@ -172,7 +172,7 @@ BANNER_PRECO = 20000
 BANNERS_LOJA = [
     {"nome": "Olhos da Cristal", "arquivo": "CrystalEyes.png", "preco": BANNER_PRECO,
      "descricao": "Um par de olhos brilhando."},
-    {"nome": "Nah, I'd Win", "arquivo": "Nahl'dWin.jpg", "preco": BANNER_PRECO,
+    {"nome": "Nah, I'd Win", "arquivo": "NahI'dWin.jpg", "preco": BANNER_PRECO,
      "descricao": "Nah, i'd Win."},
     {"nome": "Céu", "arquivo": "céu.jpg", "preco": BANNER_PRECO,
      "descricao": "Um céu tranquilo pra deixar seu perfil mais leve."},
