@@ -167,13 +167,21 @@ class LojaView(CrystalView):
 BANNER_DIR = "images/banners"
 BANNER_PRECO = 20000
 
+# "descricao" é o texto que aparece no embed da loja navegável. Ajuste
+# o texto de cada um à vontade.
 BANNERS_LOJA = [
-    {"nome": "Olhos de Cristal", "arquivo": "CrystalEyes.png", "preco": BANNER_PRECO},
-    {"nome": "Nah, I'd Win", "arquivo": "Nahl'dWin.jpg", "preco": BANNER_PRECO},
-    {"nome": "Céu", "arquivo": "céu.jpg", "preco": BANNER_PRECO},
-    {"nome": "Dino", "arquivo": "dino.jpg", "preco": BANNER_PRECO},
-    {"nome": "Buraco Negro", "arquivo": "espaçoBlackHole.jpg", "preco": BANNER_PRECO},
-    {"nome": "Japão", "arquivo": "fundoJapão.jpg", "preco": BANNER_PRECO},
+    {"nome": "Olhos de Cristal", "arquivo": "CrystalEyes.png", "preco": BANNER_PRECO,
+     "descricao": "Um par de olhos brilhando com o poder do cristal."},
+    {"nome": "Nah, I'd Win", "arquivo": "Nahl'dWin.jpg", "preco": BANNER_PRECO,
+     "descricao": "Confiança máxima. Pra quem já sabe que vai ganhar."},
+    {"nome": "Céu", "arquivo": "céu.jpg", "preco": BANNER_PRECO,
+     "descricao": "Um céu tranquilo pra deixar seu perfil mais leve."},
+    {"nome": "Dino", "arquivo": "dino.jpg", "preco": BANNER_PRECO,
+     "descricao": "RAAAAAWR. Simples assim."},
+    {"nome": "Buraco Negro", "arquivo": "espaçoBlackHole.jpg", "preco": BANNER_PRECO,
+     "descricao": "Um vislumbre do vazio do espaço, direto no seu perfil."},
+    {"nome": "Japão", "arquivo": "fundoJapão.jpg", "preco": BANNER_PRECO,
+     "descricao": "Paisagem inspirada no Japão pra dar outro clima ao seu perfil."},
 ]
 
 
@@ -468,31 +476,77 @@ class EquiparBackgroundView(CrystalView):
         self.add_item(EquiparBackgroundSelect(membro_id, banners_possuidos))
 
 
-class ComprarBannerSelect(discord.ui.Select):
-    def __init__(self, ctx):
-        options = [
-            discord.SelectOption(label=b["nome"], value=b["arquivo"], description=f"{b['preco']:,} Rubis", emoji="🖼️")
-            for b in BANNERS_LOJA
-        ]
-        super().__init__(placeholder="Escolha um banner para comprar...", options=options)
-        self.ctx = ctx
+class BannerLojaView(CrystalView):
+    """Loja de banners navegável: um banner por vez, com imagem, descrição
+    e botões de Anterior / Comprar / Próximo."""
 
-    async def callback(self, interaction: discord.Interaction):
-        if interaction.user.id != self.ctx.author.id:
+    def __init__(self, ctx):
+        super().__init__(timeout=120)
+        self.ctx = ctx
+        self.indice = 0
+
+    async def _estado_atual(self):
+        banner = BANNERS_LOJA[self.indice]
+        perfil_data = await perfil.find_one({"user_id": self.ctx.author.id})
+        possuidos = perfil_data.get("banners_desbloqueados", []) if perfil_data else []
+        ja_possui = banner["arquivo"] in possuidos
+
+        user_data = await economy.find_one({"user_id": self.ctx.author.id})
+        wallet = user_data.get("wallet", 0) if user_data else 0
+
+        return banner, ja_possui, wallet
+
+    async def gerar_embed_e_arquivo(self):
+        banner, ja_possui, wallet = await self._estado_atual()
+
+        if ja_possui:
+            status = "✅ Você já possui este banner."
+        else:
+            status = f"💰 Preço: **{banner['preco']:,}** Rubis\n💎 Sua carteira: **{wallet:,}** Rubis"
+
+        embed = discord.Embed(
+            title=f"🖼️ {banner['nome']}",
+            description=f"{banner['descricao']}\n\n{status}",
+            color=discord.Color.purple()
+        )
+        embed.set_footer(text=f"Banner {self.indice + 1}/{len(BANNERS_LOJA)} • Use /banner equipar <nome> depois de comprar")
+
+        arquivo = None
+        try:
+            arquivo = discord.File(f"{BANNER_DIR}/{banner['arquivo']}", filename=banner["arquivo"])
+            embed.set_image(url=f"attachment://{banner['arquivo']}")
+        except (FileNotFoundError, OSError):
+            pass
+
+        # Atualiza o botão de comprar de acordo com o banner atual
+        self.comprar.disabled = ja_possui
+        self.comprar.label = "✅ Adquirido" if ja_possui else f"Comprar ({banner['preco']:,})"
+
+        return embed, arquivo
+
+    async def _atualizar_mensagem(self, interaction: discord.Interaction):
+        embed, arquivo = await self.gerar_embed_e_arquivo()
+        if arquivo:
+            await interaction.response.edit_message(embed=embed, attachments=[arquivo], view=self)
+        else:
+            await interaction.response.edit_message(embed=embed, attachments=[], view=self)
+
+    @discord.ui.button(label="⬅️ Anterior", style=discord.ButtonStyle.grey)
+    async def anterior(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user != self.ctx.author:
+            return await interaction.response.send_message("❌ Não é sua loja.", ephemeral=True)
+        self.indice = (self.indice - 1) % len(BANNERS_LOJA)
+        await self._atualizar_mensagem(interaction)
+
+    @discord.ui.button(label="Comprar", style=discord.ButtonStyle.green)
+    async def comprar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user != self.ctx.author:
             return await interaction.response.send_message("❌ Não é sua loja.", ephemeral=True)
 
-        arquivo = self.values[0]
-        banner_info = buscar_banner_por_arquivo(arquivo)
-        if not banner_info:
-            return await interaction.response.send_message("❌ Banner inválido.", ephemeral=True)
+        banner_info, ja_possui, wallet = await self._estado_atual()
 
-        perfil_data = await perfil.find_one({"user_id": interaction.user.id})
-        possuidos = perfil_data.get("banners_desbloqueados", []) if perfil_data else []
-        if arquivo in possuidos:
+        if ja_possui:
             return await interaction.response.send_message("❌ Você já possui esse banner.", ephemeral=True)
-
-        user_data = await economy.find_one({"user_id": interaction.user.id})
-        wallet = user_data.get("wallet", 0) if user_data else 0
         if wallet < banner_info["preco"]:
             return await interaction.response.send_message(
                 f"❌ Rubis insuficientes. Você precisa de **{banner_info['preco']:,}** 💎 Rubis.", ephemeral=True
@@ -501,37 +555,27 @@ class ComprarBannerSelect(discord.ui.Select):
         await economy.update_one({"user_id": interaction.user.id}, {"$inc": {"wallet": -banner_info["preco"]}})
         await perfil.update_one(
             {"user_id": interaction.user.id},
-            {"$addToSet": {"banners_desbloqueados": arquivo}},
+            {"$addToSet": {"banners_desbloqueados": banner_info["arquivo"]}},
             upsert=True
         )
         await interaction.response.send_message(
-            f"✅ Banner **{banner_info['nome']}** comprado! Use o botão **Background** no seu perfil (ou `/banner equipar`) para equipá-lo.",
+            f"✅ Banner **{banner_info['nome']}** comprado! Use `/banner equipar {banner_info['nome']}` para equipá-lo.",
             ephemeral=True
         )
 
+        # Atualiza a mensagem original da loja (status do banner mudou)
+        embed, arquivo = await self.gerar_embed_e_arquivo()
+        if arquivo:
+            await interaction.message.edit(embed=embed, attachments=[arquivo], view=self)
+        else:
+            await interaction.message.edit(embed=embed, attachments=[], view=self)
 
-class BannerLojaView(CrystalView):
-    def __init__(self, ctx):
-        super().__init__(timeout=60)
-        self.ctx = ctx
-        self.add_item(ComprarBannerSelect(ctx))
-
-    async def gerar_embed(self):
-        perfil_data = await perfil.find_one({"user_id": self.ctx.author.id})
-        possuidos = perfil_data.get("banners_desbloqueados", []) if perfil_data else []
-        user_data = await economy.find_one({"user_id": self.ctx.author.id})
-        wallet = user_data.get("wallet", 0) if user_data else 0
-
-        embed = discord.Embed(
-            title="🛒 Loja de Banners",
-            description=f"💎 Sua carteira: **{wallet:,} Rubis**\n\nCada banner custa **{BANNER_PRECO:,}** Rubis.",
-            color=discord.Color.purple()
-        )
-        for banner in BANNERS_LOJA:
-            status = "✅ Adquirido" if banner["arquivo"] in possuidos else f"💰 {banner['preco']:,} Rubis"
-            embed.add_field(name=f"🖼️ {banner['nome']}", value=status, inline=True)
-        embed.set_footer(text="Selecione abaixo um banner para comprar")
-        return embed
+    @discord.ui.button(label="Próximo ➡️", style=discord.ButtonStyle.grey)
+    async def proximo(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user != self.ctx.author:
+            return await interaction.response.send_message("❌ Não é sua loja.", ephemeral=True)
+        self.indice = (self.indice + 1) % len(BANNERS_LOJA)
+        await self._atualizar_mensagem(interaction)
 
 
 class PerfilView(CrystalView):
@@ -573,8 +617,11 @@ class PerfilView(CrystalView):
         if not await self._checar_dono(interaction):
             return
         view = BannerLojaView(self.ctx)
-        embed = await view.gerar_embed()
-        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        embed, arquivo = await view.gerar_embed_e_arquivo()
+        if arquivo:
+            await interaction.response.send_message(embed=embed, file=arquivo, view=view, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
 
 REP_COOLDOWN_HORAS = 24
@@ -765,8 +812,7 @@ class Perfil(commands.Cog):
         embed = discord.Embed(
             title="🖼️ Comandos de Banner",
             description=(
-                "`/banner loja` — Ver a loja de banners\n"
-                "`/banner comprar <nome>` — Comprar um banner\n"
+                "`/banner loja` — Navegue pelos banners e compre pelo botão\n"
                 "`/banner equipar <nome>` — Equipar um banner\n"
                 "`/banner ver` — Veja seus banners\n"
             ),
@@ -779,35 +825,11 @@ class Perfil(commands.Cog):
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     async def banner_loja(self, ctx):
         view = BannerLojaView(ctx)
-        embed = await view.gerar_embed()
-        await ctx.reply(embed=embed, view=view)
-
-    @banner.command(name="comprar", description="「 Perfil 」Compre um banner disponível na loja", aliases=["buy"])
-    @not_banned()
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    @app_commands.describe(nome="Nome do banner a ser comprado")
-    async def banner_comprar(self, ctx, *, nome: str):
-        banner_info = buscar_banner_por_nome(nome)
-        if not banner_info:
-            return await ctx.reply("❌ Esse banner não existe.")
-
-        perfil_data = await perfil.find_one({"user_id": ctx.author.id})
-        possuidos = perfil_data.get("banners_desbloqueados", []) if perfil_data else []
-        if banner_info["arquivo"] in possuidos:
-            return await ctx.reply("❌ Você já possui esse banner.")
-
-        user_data = await economy.find_one({"user_id": ctx.author.id})
-        wallet = user_data.get("wallet", 0) if user_data else 0
-        if wallet < banner_info["preco"]:
-            return await ctx.reply(f"❌ Rubis insuficientes. Você precisa de **{banner_info['preco']:,}** 💎 Rubis.")
-
-        await economy.update_one({"user_id": ctx.author.id}, {"$inc": {"wallet": -banner_info["preco"]}})
-        await perfil.update_one(
-            {"user_id": ctx.author.id},
-            {"$addToSet": {"banners_desbloqueados": banner_info["arquivo"]}},
-            upsert=True
-        )
-        await ctx.reply(f"✅ Você comprou o banner **{banner_info['nome']}**! Use `/banner equipar {banner_info['nome']}` para equipá-lo.")
+        embed, arquivo = await view.gerar_embed_e_arquivo()
+        if arquivo:
+            await ctx.reply(embed=embed, file=arquivo, view=view)
+        else:
+            await ctx.reply(embed=embed, view=view)
 
     @banner.command(name="equipar", description="「 Perfil 」Equipe um banner que você possui", aliases=["equip", "usar"])
     @not_banned()
@@ -829,7 +851,7 @@ class Perfil(commands.Cog):
         data = await perfil.find_one({"user_id": ctx.author.id})
         possuidos = data.get("banners_desbloqueados", []) if data else []
         if banner_info["arquivo"] not in possuidos:
-            return await ctx.reply("❌ Você não possui este banner. Compre com `/banner comprar`!")
+            return await ctx.reply("❌ Você não possui este banner. Compre com `/banner loja`!")
 
         await perfil.update_one(
             {"user_id": ctx.author.id},
