@@ -751,6 +751,79 @@ def api_ticket_painel_delete(guild_id, panel_id):
 
 
 
+# ─── NOTIFICAÇÕES DO YOUTUBE ──────────────────────────────────────────────────
+# A configuração em si (canal, mensagem, ativo/inativo) é salva pela rota
+# genérica /api/dashboard/<guild_id>/save (section="youtube"), igual ao
+# welcome/leave. Só a exclusão total precisa de rota própria.
+
+
+@app.route(
+    "/api/dashboard/<int:guild_id>/youtube",
+    methods=["DELETE"]
+)
+@require_auth
+@require_guild_admin
+def api_youtube_delete(guild_id):
+
+    r = requests.delete(
+
+        f"{API_URL}/internal/guild/{guild_id}/youtube",
+
+        headers=_api_headers(),
+
+        params={
+            "_user_id": session["user"]["id"],
+            "_user_name": session["user"]["username"],
+        },
+
+        timeout=10
+
+    )
+
+
+    return jsonify(
+        r.json()
+    ), r.status_code
+
+
+
+# ─── NOTIFICAÇÕES DO YOUTUBE ────────────────────────────────────────────────
+# Configurar/ativar/desativar a mensagem em si vai pela rota genérica
+# /api/dashboard/<id>/save (section: "youtube"), igual welcome/leave/xp.
+# Só a exclusão total da config precisa de rota própria (como os painéis de
+# ticket), já que não existe um "section" pra apagar por lá.
+
+
+@app.route(
+    "/api/dashboard/<int:guild_id>/youtube",
+    methods=["DELETE"]
+)
+@require_auth
+@require_guild_admin
+def api_youtube_delete(guild_id):
+
+    r = requests.delete(
+
+        f"{API_URL}/internal/guild/{guild_id}/youtube",
+
+        headers=_api_headers(),
+
+        params={
+            "_user_id": session["user"]["id"],
+            "_user_name": session["user"]["username"],
+        },
+
+        timeout=10
+
+    )
+
+
+    return jsonify(
+        r.json()
+    ), r.status_code
+
+
+
 # ─── CRYSTAL CODES (tokens + arquivos .cc por servidor) ────────────────────────
 # A execução de verdade dos scripts acontece no processo do bot; aqui a gente
 # só expõe CRUD de tokens/arquivos, tudo proxy pro serviço `api` (mesmo padrão
