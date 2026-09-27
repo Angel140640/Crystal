@@ -105,3 +105,6 @@ forms_col = db["forms"]
 form_respostas_col = db["form_respostas"]
 form_drafts_col = db["form_drafts"]  # rascunhos em andamento do preenchimento
 reputacao = db["reputacao"]
+
+# Notificações de vídeos novos do YouTube (/youtube configurar|ativar|desativar|excluir)
+youtube_config = db["youtube_config"]
