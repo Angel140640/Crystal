@@ -170,18 +170,20 @@ BANNER_PRECO = 20000
 # "descricao" é o texto que aparece no embed da loja navegável. Ajuste
 # o texto de cada um à vontade.
 BANNERS_LOJA = [
-    {"nome": "Olhos de Cristal", "arquivo": "CrystalEyes.png", "preco": BANNER_PRECO,
-     "descricao": "Um par de olhos brilhando com o poder do cristal."},
+    {"nome": "Olhos da Cristal", "arquivo": "CrystalEyes.png", "preco": BANNER_PRECO,
+     "descricao": "Um par de olhos brilhando."},
     {"nome": "Nah, I'd Win", "arquivo": "Nahl'dWin.jpg", "preco": BANNER_PRECO,
-     "descricao": "Confiança máxima. Pra quem já sabe que vai ganhar."},
+     "descricao": "Nah, i'd Win."},
     {"nome": "Céu", "arquivo": "céu.jpg", "preco": BANNER_PRECO,
      "descricao": "Um céu tranquilo pra deixar seu perfil mais leve."},
     {"nome": "Dino", "arquivo": "dino.jpg", "preco": BANNER_PRECO,
-     "descricao": "RAAAAAWR. Simples assim."},
+     "descricao": "Jogo do dinossauro, apenas"},
     {"nome": "Buraco Negro", "arquivo": "espaçoBlackHole.jpg", "preco": BANNER_PRECO,
-     "descricao": "Um vislumbre do vazio do espaço, direto no seu perfil."},
+     "descricao": "Uma linda imagem de um buraco negro."},
     {"nome": "Japão", "arquivo": "fundoJapão.jpg", "preco": BANNER_PRECO,
-     "descricao": "Paisagem inspirada no Japão pra dar outro clima ao seu perfil."},
+     "descricao": "Linda paisagem ao sol no Japão."},
+    {"nome": "Windowns XP", "arquivo": "windowns_xp.jpg", "preco": BANNER_PRECO,
+     "descricao": "Fundo do Windowns XP, nostágilco."}
 ]
 
 
