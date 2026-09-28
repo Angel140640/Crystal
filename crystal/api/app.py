@@ -414,8 +414,39 @@ _YT_NS = {
     "atom": "http://www.w3.org/2005/Atom",
     "yt": "http://www.youtube.com/xml/schemas/2015",
 }
-_YT_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; CrystalBot/1.0)"}
+_YT_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+    "Cookie": "CONSENT=YES+1; SOCS=CAI",
+}
+_YT_ID = r"UC[0-9A-Za-z_-]{22}"
+_YT_PADROES_HTML = [
+    r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']https?://www\.youtube\.com/channel/(' + _YT_ID + r')["\']',
+    r'"channelId":"(' + _YT_ID + r')"',
+    r'"channelId"\s*:\s*"(' + _YT_ID + r')"',
+    r'"externalId":"(' + _YT_ID + r')"',
+    r'"browseId":"(' + _YT_ID + r')"',
+    r'<meta[^>]+itemprop=["\']channelId["\'][^>]+content=["\'](' + _YT_ID + r')["\']',
+]
 DEFAULT_YT_MESSAGE = "📢 **{video-title}** acabou de ser postado no YouTube!\n{video-url}"
+_DEF_YT_EMBED = {
+    "title": "{video-title}", "description": "📢 Novo vídeo no canal!", "color": "#FF0000",
+    "footer": "", "thumbnail": "", "image": "{video-thumb}", "fields": [],
+}
+
+
+def _yt_montar_url_pagina(entrada: str) -> str:
+    from urllib.parse import urlsplit, urlunsplit
+    entrada = entrada.strip()
+    if entrada.startswith("http://") or entrada.startswith("https://"):
+        p = urlsplit(entrada)  # remove ?si=... e fragmentos
+        return urlunsplit((p.scheme, p.netloc, p.path, "", ""))
+    if entrada.startswith("@"):
+        return f"https://www.youtube.com/{entrada}"
+    if entrada.startswith("youtube.com/") or entrada.startswith("www.youtube.com/"):
+        return _yt_montar_url_pagina(f"https://{entrada}")
+    return f"https://www.youtube.com/@{entrada}"
 
 
 def _resolve_youtube_channel(raw: str):
@@ -425,29 +456,27 @@ def _resolve_youtube_channel(raw: str):
         return None
 
     channel_id = None
-    m = re.search(r"(UC[0-9A-Za-z_-]{22})", raw)
-    if m:
-        channel_id = m.group(1)
+    if re.fullmatch(_YT_ID, raw):
+        channel_id = raw
+    else:
+        m = re.search(r"/channel/(" + _YT_ID + ")", raw)
+        if m:
+            channel_id = m.group(1)
 
     if not channel_id:
-        if raw.startswith("http://") or raw.startswith("https://"):
-            page_url = raw
-        elif raw.startswith("@"):
-            page_url = f"https://www.youtube.com/{raw}"
-        elif raw.startswith("youtube.com/") or raw.startswith("www.youtube.com/"):
-            page_url = f"https://{raw}"
-        else:
-            page_url = f"https://www.youtube.com/@{raw}"
         try:
-            resp = http_requests.get(page_url, headers=_YT_HEADERS, timeout=10)
+            resp = http_requests.get(_yt_montar_url_pagina(raw), headers=_YT_HEADERS, timeout=10)
         except Exception:
             return None
         if resp.status_code != 200:
             return None
-        m2 = re.search(r'"channelId":"(UC[0-9A-Za-z_-]{22})"', resp.text)
-        if not m2:
+        for padrao in _YT_PADROES_HTML:
+            m2 = re.search(padrao, resp.text)
+            if m2:
+                channel_id = m2.group(1)
+                break
+        if not channel_id:
             return None
-        channel_id = m2.group(1)
 
     try:
         feed_resp = http_requests.get(
@@ -475,11 +504,7 @@ def _resolve_youtube_channel(raw: str):
         vid_el = entries[0].find("yt:videoId", _YT_NS)
         last_video_id = vid_el.text if vid_el is not None else None
 
-    return {
-        "channel_id": channel_id,
-        "channel_name": channel_name,
-        "last_video_id": last_video_id,
-    }
+    return {"channel_id": channel_id, "channel_name": channel_name, "last_video_id": last_video_id}
 
 
 @app.route("/internal/guild/<int:guild_id>/config")
@@ -594,7 +619,9 @@ def guild_config(guild_id):
         "youtube_channel": str(yt.get("canal_id") or ""),
         "youtube_yt_input": yt.get("yt_channel_raw", ""),
         "youtube_yt_name": yt.get("yt_channel_name", ""),
+        "youtube_mode": yt.get("modo", "text"),
         "youtube_message": yt.get("mensagem", DEFAULT_YT_MESSAGE),
+        "youtube_embed": yt.get("embed") or _DEF_YT_EMBED,
         "youtube_configured": bool(yt.get("yt_channel_id")),
         # ── IA Moderação ──
         "iamod_ativo": iamod.get("ativo", False),
@@ -741,6 +768,20 @@ def guild_config_save(guild_id):
             raw_input = (data.get("yt_channel_raw") or "").strip()
             enabled = bool(data.get("enabled"))
             message = data.get("message") or DEFAULT_YT_MESSAGE
+            mode = data.get("mode") if data.get("mode") in ("text", "embed", "both") else "text"
+            raw_embed = data.get("embed") or {}
+            embed_doc = {
+                "title": str(raw_embed.get("title", ""))[:256],
+                "description": str(raw_embed.get("description", ""))[:4000],
+                "color": raw_embed.get("color") or "#FF0000",
+                "footer": str(raw_embed.get("footer", ""))[:2048],
+                "thumbnail": "video_thumb" if raw_embed.get("thumbnail") == "video_thumb" else "",
+                "image": str(raw_embed.get("image", ""))[:300],
+                "fields": [
+                    {"name": str(f.get("name", ""))[:256], "value": str(f.get("value", ""))[:1024], "inline": bool(f.get("inline"))}
+                    for f in (raw_embed.get("fields") or [])[:25] if isinstance(f, dict)
+                ],
+            }
 
             existing = youtube_config.find_one({"guild_id": guild_id}) or {}
 
@@ -751,7 +792,9 @@ def guild_config_save(guild_id):
 
             doc = {
                 "canal_id": ch,
+                "modo": mode,
                 "mensagem": message,
+                "embed": embed_doc,
                 "ativo": enabled,
             }
 
