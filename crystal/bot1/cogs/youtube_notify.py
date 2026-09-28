@@ -185,7 +185,8 @@ class CanalYoutubeModal(discord.ui.Modal, title="Canal do YouTube"):
 
 class MensagemModal(discord.ui.Modal, title="Mensagem personalizada"):
     texto = discord.ui.TextInput(
-        label="Mensagem ({video-title} {video-url} {video-thumb})",
+        label="Mensagem",
+        placeholder="Variáveis: {video-title} {video-url} {video-thumb}",
         style=discord.TextStyle.paragraph,
         max_length=2000,
     )
@@ -415,7 +416,7 @@ class YoutubeNotify(commands.Cog, LoopYoutubeMixin):
 
     @commands.hybrid_group(
         name="youtube",
-        description="「 Crystal 」Notificações de vídeo novo do YouTube",
+        description="「 Youtube 」Notificações de vídeo novo do YouTube",
         aliases=["yt"],
         invoke_without_command=True,
     )
@@ -440,7 +441,7 @@ class YoutubeNotify(commands.Cog, LoopYoutubeMixin):
 
     @youtube.command(
         name="configurar",
-        description="「 Crystal 」Abre o painel: canal do YouTube, canal de avisos e mensagem/embed",
+        description="「 Youtube 」Abre o painel: canal do YouTube, canal de avisos e mensagem/embed",
         aliases=["config", "setup", "painel"],
     )
     @commands.guild_only()
@@ -454,7 +455,7 @@ class YoutubeNotify(commands.Cog, LoopYoutubeMixin):
 
     @youtube.command(
         name="ativar",
-        description="「 Crystal 」Ativa as notificações do YouTube",
+        description="「 Youtube 」Ativa as notificações do YouTube",
         aliases=["enable", "on"],
     )
     @commands.guild_only()
@@ -483,7 +484,7 @@ class YoutubeNotify(commands.Cog, LoopYoutubeMixin):
 
     @youtube.command(
         name="desativar",
-        description="「 Crystal 」Desativa as notificações do YouTube",
+        description="「 Youtube 」Desativa as notificações do YouTube",
         aliases=["disable", "off"],
     )
     @commands.guild_only()
@@ -501,7 +502,7 @@ class YoutubeNotify(commands.Cog, LoopYoutubeMixin):
 
     @youtube.command(
         name="excluir",
-        description="「 Crystal 」Exclui a configuração de notificações do YouTube",
+        description="「 Youtube 」Exclui a configuração de notificações do YouTube",
         aliases=["remove", "delete", "deletar"],
     )
     @commands.guild_only()
@@ -516,7 +517,7 @@ class YoutubeNotify(commands.Cog, LoopYoutubeMixin):
 
     @youtube.command(
         name="placeholders",
-        description="「 Crystal 」Mostra a lista de placeholders disponíveis",
+        description="「 Youtube 」Mostra a lista de placeholders disponíveis",
         aliases=["variaveis", "variavel"],
     )
     @not_banned()
