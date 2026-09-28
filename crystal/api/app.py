@@ -449,11 +449,62 @@ def _yt_montar_url_pagina(entrada: str) -> str:
     return f"https://www.youtube.com/@{entrada}"
 
 
+_YT_HEADERS_SIMPLES = {"User-Agent": "Mozilla/5.0 (compatible; CrystalBot/1.0)"}
+
+
+def _yt_get(url, headers, params=None):
+    """GET com falha explícita. Retorna (texto | None, motivo | None)."""
+    try:
+        resp = http_requests.get(url, headers=headers, params=params, timeout=10)
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
+    if resp.status_code != 200:
+        return None, f"HTTP {resp.status_code}"
+    return resp.text, None
+
+
+def _yt_feed(channel_id: str):
+    """Lê o feed do canal com fallbacks. Retorna (dados | None, motivo | None)."""
+    tentativas = [
+        ({"channel_id": channel_id}, _YT_HEADERS_SIMPLES),
+        ({"channel_id": channel_id}, _YT_HEADERS),
+        ({"playlist_id": "UU" + channel_id[2:]}, _YT_HEADERS_SIMPLES),
+    ]
+    motivos = []
+    for params, headers in tentativas:
+        texto, motivo = _yt_get("https://www.youtube.com/feeds/videos.xml", headers, params)
+        if texto is None:
+            motivos.append(motivo)
+            continue
+        try:
+            root = ET.fromstring(texto)
+        except ET.ParseError:
+            motivos.append("feed inválido")
+            continue
+
+        title_el = root.find("atom:title", _YT_NS)
+        nome = title_el.text if title_el is not None and title_el.text else channel_id
+        if "playlist_id" in params:
+            nome = re.sub(r"^(Uploads from|Envios de)\s+", "", nome)
+
+        last_video_id = None
+        entries = root.findall("atom:entry", _YT_NS)
+        if entries:
+            vid_el = entries[0].find("yt:videoId", _YT_NS)
+            last_video_id = vid_el.text if vid_el is not None else None
+        return {"channel_name": nome, "last_video_id": last_video_id}, None
+
+    return None, "não consegui ler o feed do canal (" + " / ".join(dict.fromkeys(motivos)) + ")"
+
+
 def _resolve_youtube_channel(raw: str):
-    """Resolve link/@handle/ID pra {"channel_id","channel_name","last_video_id"} ou None."""
+    """
+    Resolve link (com/sem ?si=) / @handle / ID.
+    Retorna ({"channel_id","channel_name","last_video_id"} | None, motivo | None).
+    """
     raw = (raw or "").strip()
     if not raw:
-        return None
+        return None, "nada informado"
 
     channel_id = None
     if re.fullmatch(_YT_ID, raw):
@@ -464,47 +515,32 @@ def _resolve_youtube_channel(raw: str):
             channel_id = m.group(1)
 
     if not channel_id:
-        try:
-            resp = http_requests.get(_yt_montar_url_pagina(raw), headers=_YT_HEADERS, timeout=10)
-        except Exception:
-            return None
-        if resp.status_code != 200:
-            return None
-        for padrao in _YT_PADROES_HTML:
-            m2 = re.search(padrao, resp.text)
-            if m2:
-                channel_id = m2.group(1)
+        url = _yt_montar_url_pagina(raw)
+        motivos = []
+        for headers in (_YT_HEADERS, _YT_HEADERS_SIMPLES):
+            html, motivo = _yt_get(url, headers)
+            if html is None:
+                motivos.append(motivo)
+                continue
+            for padrao in _YT_PADROES_HTML:
+                m2 = re.search(padrao, html)
+                if m2:
+                    channel_id = m2.group(1)
+                    break
+            if channel_id:
                 break
+            motivos.append("ID do canal não encontrado na página")
         if not channel_id:
-            return None
+            return None, f"não achei o canal em {url} (" + " / ".join(dict.fromkeys(motivos)) + ")"
 
-    try:
-        feed_resp = http_requests.get(
-            "https://www.youtube.com/feeds/videos.xml",
-            params={"channel_id": channel_id},
-            headers=_YT_HEADERS,
-            timeout=10,
-        )
-    except Exception:
-        return None
-    if feed_resp.status_code != 200:
-        return None
-
-    try:
-        root = ET.fromstring(feed_resp.text)
-    except ET.ParseError:
-        return None
-
-    title_el = root.find("atom:title", _YT_NS)
-    channel_name = title_el.text if title_el is not None and title_el.text else channel_id
-
-    last_video_id = None
-    entries = root.findall("atom:entry", _YT_NS)
-    if entries:
-        vid_el = entries[0].find("yt:videoId", _YT_NS)
-        last_video_id = vid_el.text if vid_el is not None else None
-
-    return {"channel_id": channel_id, "channel_name": channel_name, "last_video_id": last_video_id}
+    dados, motivo = _yt_feed(channel_id)
+    if dados is None:
+        return None, motivo
+    return {
+        "channel_id": channel_id,
+        "channel_name": dados["channel_name"],
+        "last_video_id": dados["last_video_id"],
+    }, None
 
 
 @app.route("/internal/guild/<int:guild_id>/config")
@@ -799,9 +835,9 @@ def guild_config_save(guild_id):
             }
 
             if raw_input and raw_input != existing.get("yt_channel_raw"):
-                resolved = _resolve_youtube_channel(raw_input)
+                resolved, motivo = _resolve_youtube_channel(raw_input)
                 if not resolved:
-                    return jsonify({"ok": False, "error": "Não encontrei esse canal do YouTube. Verifique o link/@handle/ID."}), 400
+                    return jsonify({"ok": False, "error": f"Não consegui usar esse canal do YouTube: {motivo}"}), 400
                 doc["yt_channel_raw"] = raw_input
                 doc["yt_channel_id"] = resolved["channel_id"]
                 doc["yt_channel_name"] = resolved["channel_name"]
