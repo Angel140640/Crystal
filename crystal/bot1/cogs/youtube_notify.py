@@ -7,7 +7,7 @@ from utils.db import youtube_config
 from utils.ban_decorator import not_banned
 from utils.base_view import CrystalView
 from utils.youtube import (
-    resolver_canal, buscar_ultimo_video, montar_mensagem,
+    resolver_canal_ex, buscar_ultimo_video, montar_mensagem,
     DEFAULT_MESSAGE, DEFAULT_EMBED, MODOS,
 )
 
@@ -163,11 +163,12 @@ class CanalYoutubeModal(discord.ui.Modal, title="Canal do YouTube"):
         # Resolver o canal faz requisições externas (pode passar de 3s).
         await interaction.response.defer()
 
-        resolvido = await resolver_canal(interaction.client.session, str(self.entrada))
+        resolvido, motivo = await resolver_canal_ex(interaction.client.session, str(self.entrada))
         if not resolvido:
             return await interaction.followup.send(
-                "❌ Não encontrei esse canal. Confira o link, o `@handle` ou o ID "
-                "e tente de novo.",
+                "❌ Não consegui usar esse canal.\n"
+                f"**Motivo:** {motivo}\n"
+                "Confira o link, o `@handle` ou o ID e tente de novo.",
                 ephemeral=True,
             )
 
