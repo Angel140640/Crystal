@@ -15,6 +15,7 @@ from discord import app_commands
 
 from utils.ban_decorator import not_banned
 from utils.base_view import CrystalView
+from utils.vip_decorator import is_server_premium
 from utils.db import (
     ia_mod_config,
     ia_mod_warns,
@@ -36,6 +37,26 @@ PUNICAO_OPCOES = {
     "ban":    "🔨 Banir",
     "nenhum": "✅ Apenas registrar aviso",
 }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PREMIUM — todo recurso de IA de servidor exige Premium de Servidor
+# ─────────────────────────────────────────────────────────────────────────────
+
+MSG_SEM_PREMIUM = (
+    "💎 Este recurso de **IA** é exclusivo do **Premium de Servidor**.\n"
+    "Um membro com Premium pessoal pode liberar este servidor com `/vip servidor ativar` "
+    "ou pela aba **Premium** da dashboard."
+)
+
+
+async def _exigir_premium_servidor(ctx: commands.Context) -> bool:
+    """True se o servidor tem Premium. Se não tiver, avisa e retorna False
+    (sem levantar CheckFailure, pra não disparar o ERR-010 do error_handler)."""
+    if ctx.guild and await is_server_premium(ctx.guild.id):
+        return True
+    await ctx.reply(MSG_SEM_PREMIUM, ephemeral=True, mention_author=False)
+    return False
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # HELPERS DE IA
@@ -497,6 +518,8 @@ class ConfigView(CrystalView):
     # ── Botão: Prompt ──
     @discord.ui.button(label="🧠 Editar Prompt", style=discord.ButtonStyle.primary, row=0)
     async def btn_prompt(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await is_server_premium(interaction.guild_id):
+            return await interaction.response.send_message(MSG_SEM_PREMIUM, ephemeral=True)
         modal = ModalPrompt(self._config.get("prompt_personalizado", ""))
         # O modal cuida da própria resposta; o painel atualiza ao reabrir.
         await interaction.response.send_modal(modal)
@@ -630,8 +653,13 @@ class IAModeracao(commands.Cog):
         embed = discord.Embed(
             title="🟢 Moderação por IA — Ativada",
             description=(
-                "A inteligência artificial agora monitora as mensagens deste servidor.\n\n"
+                "A moderação agora está ativa neste servidor.\n\n"
                 "Use `/iamod configurar` para personalizar as regras e punições."
+                + (
+                    "" if await is_server_premium(ctx.guild.id) else
+                    "\n\n💎 A **análise de mensagens por IA** é exclusiva do **Premium de Servidor**. "
+                    "Sem ele, ficam ativos o bloqueio de links e a checagem de conta nova."
+                )
             ),
             color=discord.Color.green(),
         )
@@ -707,6 +735,8 @@ class IAModeracao(commands.Cog):
         ctx: commands.Context,
         canal: discord.TextChannel | None = None,
     ):
+        # /iamod armadilha é liberado sem Premium (as demais funções de IA Mod exigem)
+
         # ── Caso 1: canal passado via slash → enviar modal ANTES de qualquer defer ──
         if canal is not None and ctx.interaction is not None:
             trap_atual = await ia_mod_traps.find_one(
@@ -776,6 +806,9 @@ class IAModeracao(commands.Cog):
         quantidade: int = 50,
         canal: discord.TextChannel | None = None,
     ):
+        if not await _exigir_premium_servidor(ctx):
+            return
+
         await ctx.defer(ephemeral=True)
 
         quantidade = max(5, min(200, quantidade))
@@ -1014,7 +1047,10 @@ class IAModeracao(commands.Cog):
                 await self._processar_punicao(message, config, total_warns, "Envio de link não autorizado.")
                 return
 
-        # ── 4. Análise de conteúdo pela IA ───────────────────────────────────
+        # ── 4. Análise de conteúdo pela IA (única etapa que exige Premium) ───
+        if not await is_server_premium(guild_id):
+            return
+
         prompt_extra = config.get("prompt_personalizado", "")
         ia_msgs = [
             {"role": "system", "content": _system_prompt_moderacao(prompt_extra)},
