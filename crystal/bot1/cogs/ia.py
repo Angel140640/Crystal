@@ -1,6 +1,7 @@
+
 """
 Cog: IA (canal privado de conversa com a IA)
-Comandos: /ia criar | excluir | tools
+Comandos: /ia criar | excluir | tools  (exclusivo de servidores com Premium de Servidor)
 
 - /ia criar   → cria um canal privado (só o dono + o bot enxergam) pra conversar com a IA
 - /ia excluir → apaga o canal; ele também é apagado sozinho após 10 min sem mensagens
@@ -35,6 +36,7 @@ import discord
 from discord.ext import commands, tasks
 
 from utils.ban_decorator import not_banned
+from utils.vip_decorator import is_server_premium
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONSTANTES
@@ -69,6 +71,12 @@ EXT_POR_LINGUAGEM = {
     "kotlin": "kt", "ruby": "rb", "markdown": "md", "md": "md",
 }
 
+MSG_SEM_PREMIUM = (
+    "💎 A **Crystal IA** é exclusiva de servidores com **Premium de Servidor**.\n"
+    "Um membro com Premium pessoal pode liberar este servidor com `/vip servidor ativar` "
+    "ou pela aba **Premium** da dashboard."
+)
+
 SYSTEM_PROMPT = """Você é a IA da Crystal, um bot de Discord. Você está conversando em um canal privado com um único usuário.
 
 Regras:
@@ -76,6 +84,11 @@ Regras:
 - Suas respostas devem ter no máximo ~1800 caracteres, a menos que o usuário peça algo longo (código, texto grande).
 - Nunca use @everyone, @here nem mencione usuários/cargos.
 - Você não guarda memória: esta conversa some quando o canal é apagado.
+
+Regras para código:
+- Por padrão, escreva código que roda em terminal (sem interface gráfica: nada de tkinter, PyQt etc.), a menos que o usuário peça explicitamente. O usuário pode estar rodando em Termux/Android.
+- Nunca use eval() ou exec() em entrada de usuário, nem chame isso de "seguro". Para contas matemáticas, use um avaliador baseado em `ast` com operadores permitidos.
+- Diga em uma linha como executar o código e quais dependências precisa instalar.
 
 Ferramentas (você as usa escrevendo a tag NA RESPOSTA; o bot executa e remove a tag do texto):
 - {gerar-imagem <descrição>} — gera uma imagem. Escreva a descrição detalhada e em inglês (dá melhor resultado). Não use os caracteres < ou > dentro da descrição.
@@ -406,7 +419,8 @@ class IAChat(commands.Cog):
                 "`/ia criar` — Cria um canal privado para conversar com a IA\n"
                 "`/ia excluir` — Apaga o seu canal de IA\n"
                 "`/ia tools` — Mostra as ferramentas da IA\n\n"
-                "Canais sem mensagens por **10 minutos** são apagados automaticamente."
+                "Canais sem mensagens por **10 minutos** são apagados automaticamente.\n\n"
+                "💎 Recurso exclusivo de servidores com **Premium de Servidor**."
             ),
             color=0x5865F2,
         )
@@ -419,6 +433,9 @@ class IAChat(commands.Cog):
     @commands.guild_only()
     @commands.cooldown(1, 20, commands.BucketType.user)
     async def ia_criar(self, ctx: commands.Context):
+        if not await is_server_premium(ctx.guild.id):
+            return await ctx.reply(MSG_SEM_PREMIUM, ephemeral=True, mention_author=False)
+
         if not os.getenv("GROQ_API_KEY"):
             return await ctx.reply("❌ A IA não está configurada neste bot.", ephemeral=True, mention_author=False)
 
@@ -557,6 +574,17 @@ class IAChat(commands.Cog):
         # Deixa comandos (ex: `*ia excluir`) passarem sem virar pergunta pra IA
         ctx = await self.bot.get_context(message)
         if ctx.valid:
+            return
+
+        # O Premium do servidor pode ter expirado com o canal aberto
+        if not await is_server_premium(message.guild.id):
+            self.sessoes.pop(message.channel.id, None)
+            try:
+                await message.channel.send(MSG_SEM_PREMIUM + "\n\nEste canal será apagado.")
+                await asyncio.sleep(5)
+                await message.channel.delete(reason="Crystal IA: servidor sem Premium")
+            except discord.HTTPException:
+                pass
             return
 
         sessao.ultima = time.time()
