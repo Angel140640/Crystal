@@ -1,4 +1,3 @@
-
 """
 Cog: IA (canal privado de conversa com a IA)
 Comandos: /ia criar | excluir | tools  (exclusivo de servidores com Premium de Servidor)
@@ -16,6 +15,9 @@ Ferramentas (a IA escreve na resposta, o bot executa):
     {gerar-imagem <descrição>}
     {criar-codigo <arquivo.ext>}          (usa o bloco ``` da própria resposta)
     {enquete <pergunta | opção 1 | opção 2>}
+    {gerar-qrcode <conteúdo>}             (link, Pix copia e cola, texto… qualquer coisa)
+    {gerar-barcode <conteúdo>}            (Code 128; 44 dígitos = boleto em ITF)
+    {pesquisar <texto>[link]}             (pesquisa na internet; [link] é opcional)
 
 Pra adicionar uma ferramenta nova: escreva a função `_tool_xxx` e registre em TOOLS.
 """
@@ -60,7 +62,8 @@ IMAGE_URLS = [
     "https://image.pollinations.ai/prompt/{prompt}",
 ]
 
-TOOL_REGEX = re.compile(r"\{\s*([a-z][a-z0-9-]*)\s*<(.*?)>\s*\}", re.DOTALL | re.IGNORECASE)
+TOOL_REGEX = re.compile(r"\{\s*([a-z][a-z0-9-]*)\s*<(.*?)>\s*(?:\[(.*?)\])?\s*\}", re.DOTALL | re.IGNORECASE)
+URL_REGEX = re.compile(r"^https?://[^\s<>\[\]]{4,500}$", re.IGNORECASE)
 CODE_BLOCK_REGEX = re.compile(r"```[ \t]*([\w+#.-]*)[ \t]*\n(.*?)```", re.DOTALL)
 
 EXT_POR_LINGUAGEM = {
@@ -97,6 +100,13 @@ Ferramentas (você as usa escrevendo a tag NA RESPOSTA; o bot executa e remove a
   Exemplo: {criar-codigo <bot.py>}
 - {enquete <pergunta | opção 1 | opção 2 | ...>} — cria uma enquete (2 a 10 opções, separadas por |).
   Exemplo: {enquete <Melhor linguagem? | Python | JavaScript | Rust>}
+
+- {gerar-qrcode <conteúdo>} — gera um QR Code de qualquer texto: link, Pix "copia e cola", Wi-Fi, etc. Copie o conteúdo EXATAMENTE como o usuário mandou, caractere por caractere, sem resumir nem alterar (um caractere errado invalida o código).
+  Exemplo: {gerar-qrcode <https://exemplo.com/pagina>}
+- {gerar-barcode <conteúdo>} — gera um código de barras (Code 128; número de 44 dígitos vira código de barras de boleto). Só ASCII, até 80 caracteres. Copie o conteúdo exatamente.
+  Exemplo: {gerar-barcode <34191790010104351004791020150008291070026000>}
+- {pesquisar <o que pesquisar>} ou {pesquisar <o que pesquisar>[https://link.com]} — pesquisa na internet e envia o resultado com fontes. O [link] é opcional: se o usuário mandou um link específico, coloque-o entre colchetes logo depois do >; se não, omita os colchetes. Use para notícias, fatos atuais, preços, documentação e tudo que você não sabe com certeza. Use no máximo uma pesquisa por resposta, não invente o resultado e não responda o conteúdo da pesquisa por conta própria: diga só uma frase curta (ex: "Pesquisando…") e deixe a tag fazer o trabalho.
+  Exemplo: {pesquisar <cotação do dólar hoje>}
 
 Só use uma ferramenta quando o usuário pedir ou quando for claramente o melhor jeito de atender. Depois da tag você pode acrescentar um comentário curto. Nunca explique a sintaxe das tags a menos que perguntem."""
 
@@ -177,7 +187,8 @@ class Sessao:
 # CHAMADA À IA (Groq — mesma chave/modelo do iamod)
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def _chamar_ia(mensagens: list[dict]) -> tuple[str | None, str | None]:
+async def _chamar_ia(mensagens: list[dict], extra: dict | None = None,
+                     timeout: int = 60) -> tuple[str | None, str | None]:
     """Retorna (texto, None) ou (None, mensagem_de_erro_pro_usuario)."""
     key = os.getenv("GROQ_API_KEY")
     if not key:
@@ -190,13 +201,15 @@ async def _chamar_ia(mensagens: list[dict]) -> tuple[str | None, str | None]:
         "max_tokens": 2048,
         "reasoning_effort": "low",
     }
+    if extra:
+        payload.update(extra)
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
 
     for tentativa in range(2):
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.post(GROQ_URL, json=payload, headers=headers,
-                                        timeout=aiohttp.ClientTimeout(total=60)) as resp:
+                                        timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
                     corpo = await resp.text()
                     if resp.status == 200:
                         try:
@@ -221,6 +234,148 @@ async def _chamar_ia(mensagens: list[dict]) -> tuple[str | None, str | None]:
             print(f"[ia] erro ao chamar Groq: {e!r}", flush=True)
             return None, "❌ Não consegui falar com a IA agora."
     return None, "❌ Não consegui falar com a IA agora."
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# QR CODE / CÓDIGO DE BARRAS (gerados localmente, sem API externa)
+# ─────────────────────────────────────────────────────────────────────────────
+
+MAX_QR_CHARS = 2000
+MAX_BARCODE_CHARS = 80
+
+# Code 128: largura de cada elemento (barra, espaço, barra, ...), soma 11 módulos
+_C128 = (
+    "212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 "
+    "221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 "
+    "221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 "
+    "212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 "
+    "231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 "
+    "231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 "
+    "314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 "
+    "112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 "
+    "111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 "
+    "214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 "
+    "114131 311141 411131 211412 211214 211232 2331112"
+).split()
+
+# Interleaved 2 of 5: n = estreito, w = largo
+_ITF = ("nnwwn", "wnnnw", "nwnnw", "wwnnn", "nnwnw", "wnwnn", "nwwnn", "nnnww", "wnnwn", "nwnwn")
+
+
+def _png_cinza(largura: int, altura: int, linha: bytes) -> bytes:
+    """PNG 8-bit em tons de cinza com a mesma linha repetida `altura` vezes (sem Pillow)."""
+    import struct
+    import zlib
+
+    def chunk(tipo: bytes, dados: bytes) -> bytes:
+        corpo = tipo + dados
+        return struct.pack(">I", len(dados)) + corpo + struct.pack(">I", zlib.crc32(corpo) & 0xFFFFFFFF)
+
+    bruto = (b"\x00" + linha) * altura
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", largura, altura, 8, 0, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(bruto, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _code128_larguras(texto: str) -> list[int]:
+    if texto.isdigit() and len(texto) % 2 == 0:            # subset C: 2 dígitos por símbolo
+        codigos = [105] + [int(texto[i:i + 2]) for i in range(0, len(texto), 2)]
+    else:                                                   # subset B: ASCII 32..126
+        codigos = [104] + [ord(c) - 32 for c in texto]
+    soma = codigos[0] + sum(c * i for i, c in enumerate(codigos[1:], start=1))
+    codigos += [soma % 103, 106]
+    return [int(d) for c in codigos for d in _C128[c]]
+
+
+def _itf_larguras(digitos: str) -> list[int]:
+    larg = [1, 1, 1, 1]                                      # start
+    for i in range(0, len(digitos), 2):
+        barras, espacos = _ITF[int(digitos[i])], _ITF[int(digitos[i + 1])]
+        for b, e in zip(barras, espacos):
+            larg += [3 if b == "w" else 1, 3 if e == "w" else 1]
+    return larg + [3, 1, 1]                                  # stop
+
+
+def gerar_barcode_png(texto: str) -> tuple[bytes, str]:
+    """Retorna (png, tipo). Levanta ValueError com mensagem pro usuário."""
+    if not texto:
+        raise ValueError("Conteúdo vazio.")
+    if len(texto) > MAX_BARCODE_CHARS:
+        raise ValueError(f"Conteúdo grande demais pra um código de barras (máx. {MAX_BARCODE_CHARS} caracteres). "
+                         "Use um QR Code para links longos.")
+    if any(not (32 <= ord(c) <= 126) for c in texto):
+        raise ValueError("Código de barras só aceita caracteres ASCII (sem acentos/emoji).")
+
+    # Boleto/convênio (44 dígitos) usa ITF; o resto usa Code 128
+    if texto.isdigit() and len(texto) == 44:
+        larguras, tipo = _itf_larguras(texto), "ITF (boleto)"
+    else:
+        larguras, tipo = _code128_larguras(texto), "Code 128"
+
+    quiet = 10
+    modulos = quiet * 2 + sum(larguras)
+    escala = max(1, min(4, 1800 // modulos))
+    linha = bytearray([255] * (quiet * escala))
+    for i, w in enumerate(larguras):
+        linha += bytes([0 if i % 2 == 0 else 255]) * (w * escala)
+    linha += bytes([255] * (quiet * escala))
+    return _png_cinza(len(linha), 140, bytes(linha)), tipo
+
+
+def gerar_qrcode_png(texto: str) -> bytes:
+    if not texto:
+        raise ValueError("Conteúdo vazio.")
+    if len(texto) > MAX_QR_CHARS:
+        raise ValueError(f"Conteúdo grande demais pra um QR Code (máx. {MAX_QR_CHARS} caracteres).")
+    try:
+        import segno
+    except ImportError:
+        raise ValueError("Falta instalar a biblioteca `segno` no servidor do bot (`pip install segno`).")
+    try:
+        qr = segno.make_qr(texto, error="m")
+    except Exception:
+        raise ValueError("Não consegui gerar um QR Code com esse conteúdo.")
+    buf = io.BytesIO()
+    qr.save(buf, kind="png", scale=10, border=4)
+    return buf.getvalue()
+
+
+def _crc16_pix(dados: str) -> str:
+    crc = 0xFFFF
+    for b in dados.encode("utf-8"):
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return f"{crc:04X}"
+
+
+def _pix_valido(payload: str) -> bool:
+    return (payload.startswith("000201") and len(payload) > 12 and payload[-8:-4] == "6304"
+            and _crc16_pix(payload[:-4]) == payload[-4:].upper())
+
+
+
+
+def _corrigir_pix(conteudo: str, texto_usuario: str) -> tuple[str, str | None]:
+    """A IA pode errar 1 caractere ao copiar um Pix "copia e cola" (aí o banco recusa).
+    Se o conteúdo parece Pix mas o CRC não bate, procura o original na mensagem do usuário.
+    Retorna (conteudo, aviso|None)."""
+    if not conteudo.startswith("000201") or _pix_valido(conteudo):
+        return conteudo, None
+    texto = texto_usuario or ""
+    inicio = texto.find("000201")
+    while inicio != -1:
+        fim = texto.find("6304", inicio + 6)
+        while fim != -1:
+            candidato = texto[inicio:fim + 8]
+            if _pix_valido(candidato):
+                return candidato, None
+            fim = texto.find("6304", fim + 1)
+        inicio = texto.find("000201", inicio + 1)
+    return conteudo, "⚠️ Esse código Pix parece estar incompleto ou alterado (o CRC não confere). Confira antes de pagar."
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -322,10 +477,88 @@ async def _tool_enquete(channel: discord.TextChannel, arg: str, ctx: dict):
         await msg.add_reaction(numeros[i])
 
 
+def _resumo_conteudo(conteudo: str, limite: int = 180) -> str:
+    c = conteudo.replace("`", "'").replace("\n", " ")
+    return c if len(c) <= limite else c[:limite] + "…"
+
+
+async def _tool_gerar_qrcode(channel: discord.TextChannel, arg: str, ctx: dict):
+    conteudo = arg.strip()
+    conteudo, aviso = _corrigir_pix(conteudo, ctx.get("texto_usuario", ""))
+    try:
+        png = await asyncio.to_thread(gerar_qrcode_png, conteudo)
+    except ValueError as e:
+        return await channel.send(f"❌ {e}", allowed_mentions=NO_MENTIONS)
+    texto = f"📱 **QR Code** de `{_resumo_conteudo(conteudo)}`"
+    if aviso:
+        texto += f"\n{aviso}"
+    await channel.send(content=texto, file=discord.File(io.BytesIO(png), filename="qrcode.png"),
+                       allowed_mentions=NO_MENTIONS)
+
+
+async def _tool_gerar_barcode(channel: discord.TextChannel, arg: str, ctx: dict):
+    conteudo = arg.strip()
+    try:
+        png, tipo = await asyncio.to_thread(gerar_barcode_png, conteudo)
+    except ValueError as e:
+        return await channel.send(f"❌ {e}", allowed_mentions=NO_MENTIONS)
+    await channel.send(
+        content=f"🏷️ **Código de barras** ({tipo}) de `{_resumo_conteudo(conteudo)}`",
+        file=discord.File(io.BytesIO(png), filename="barcode.png"),
+        allowed_mentions=NO_MENTIONS,
+    )
+
+
+PESQUISA_SYSTEM = (
+    "Você é um assistente de pesquisa na internet. Use a ferramenta de busca para responder com informações "
+    "atuais e confiáveis. Responda em português do Brasil, de forma objetiva e organizada, com no máximo "
+    "~1500 caracteres. Não invente: se não achar, diga. Termine com até 5 fontes, uma por linha, no formato "
+    "`• título — URL completa`."
+)
+
+
+async def _tool_pesquisar(channel: discord.TextChannel, arg: str, ctx: dict):
+    consulta = " ".join(arg.split())[:300]
+    if not consulta:
+        return await channel.send("❌ Pesquisa vazia.", allowed_mentions=NO_MENTIONS)
+
+    link = (ctx.get("extra") or "").strip()
+    if link and not URL_REGEX.match(link):
+        link = ""                                   # link inválido → pesquisa geral
+
+    pedido = f"Pesquise na internet: {consulta}"
+    if link:
+        pedido += f"\n\nAbra e leia esta página e use-a como fonte principal: {link}"
+
+    async with channel.typing():
+        resposta, erro = await _chamar_ia(
+            [{"role": "system", "content": PESQUISA_SYSTEM}, {"role": "user", "content": pedido}],
+            extra={"tools": [{"type": "browser_search"}], "tool_choice": "required", "max_tokens": 3072},
+            timeout=100,
+        )
+    if erro:
+        return await channel.send(erro, allowed_mentions=NO_MENTIONS)
+
+    embed = discord.Embed(title=f"🔎 {consulta[:240]}", description=resposta[:4000], color=0x5865F2)
+    if link:
+        embed.add_field(name="Link analisado", value=link[:1000], inline=False)
+    embed.set_footer(text="Resultado de pesquisa na internet — confira as fontes")
+    await channel.send(embed=embed, allowed_mentions=NO_MENTIONS)
+
+    # a IA "lembra" o que foi pesquisado, pra perguntas de acompanhamento
+    sessao = ctx.get("sessao")
+    if sessao is not None:
+        sessao.historico.append({"role": "assistant",
+                                 "content": f"[Resultado da pesquisa \"{consulta}\"]\n{resposta[:1500]}"})
+
+
 TOOLS = {
     "gerar-imagem": _tool_gerar_imagem,
     "criar-codigo": _tool_criar_codigo,
     "enquete": _tool_enquete,
+    "gerar-qrcode": _tool_gerar_qrcode,
+    "gerar-barcode": _tool_gerar_barcode,
+    "pesquisar": _tool_pesquisar,
 }
 
 TOOLS_INFO = [
@@ -335,6 +568,13 @@ TOOLS_INFO = [
      "Manda o código da resposta como arquivo anexado. Ex: “faz um script python e me manda em arquivo”."),
     ("📊 Enquete", "{enquete <Pergunta | Opção 1 | Opção 2>}",
      "Cria uma enquete no canal (2 a 10 opções). Ex: “cria uma enquete de pizza x hambúrguer”."),
+    ("📱 Gerar QR Code", "{gerar-qrcode <https://site.com>}",
+     "QR Code de qualquer link ou texto (Pix copia e cola, Wi-Fi…). Ex: “faz um qrcode do meu pix: 0002…”."),
+    ("🏷️ Gerar código de barras", "{gerar-barcode <123456789>}",
+     "Código de barras (Code 128). Com 44 dígitos vira código de boleto (ITF). Máx. 80 caracteres, só ASCII."),
+    ("🔎 Pesquisar na internet", "{pesquisar <texto>[link]}",
+     "Pesquisa na web e responde com fontes. O `[link]` é opcional: se enviado, a página é usada como fonte principal. "
+     "Ex: “pesquisa a cotação do dólar hoje”."),
 ]
 
 
@@ -618,9 +858,10 @@ class IAChat(commands.Cog):
         sessao.historico.append({"role": "user", "content": texto})
         sessao.historico.append({"role": "assistant", "content": resposta})
 
-        await self._entregar(canal, resposta)
+        await self._entregar(canal, resposta, sessao, texto)
 
-    async def _entregar(self, canal: discord.TextChannel, resposta: str):
+    async def _entregar(self, canal: discord.TextChannel, resposta: str,
+                        sessao: Sessao | None = None, texto_usuario: str = ""):
         # 1) blocos de código e suas posições (tags dentro de código são ignoradas)
         blocos_regex = list(CODE_BLOCK_REGEX.finditer(resposta))
         spans = [(m.start(), m.end()) for m in blocos_regex]
@@ -630,13 +871,23 @@ class IAChat(commands.Cog):
         # (tag entre crases, ex: `{gerar-imagem <x>}`, é só um exemplo no texto — não executa)
         chamadas = [m for m in TOOL_REGEX.finditer(resposta)
                     if not dentro(m.start()) and resposta[max(0, m.start() - 1):m.start()] != "`"]
-        chamadas = [m for m in chamadas if m.group(1).lower() in TOOLS][:MAX_TOOLS_POR_RESPOSTA]
+        chamadas = [m for m in chamadas if m.group(1).lower() in TOOLS]
+        vistas_pesquisa = False
+        filtradas = []
+        for m in chamadas:                       # no máx. 1 pesquisa por resposta (custa caro)
+            if m.group(1).lower() == "pesquisar":
+                if vistas_pesquisa:
+                    continue
+                vistas_pesquisa = True
+            filtradas.append(m)
+        todas_as_tags = chamadas                 # todas somem do texto, mesmo as acima do limite
+        chamadas = filtradas[:MAX_TOOLS_POR_RESPOSTA]
 
         # 3) k-ésimo {criar-codigo} ↔ k-ésimo bloco; os blocos usados saem do texto visível
         qtd_codigo = sum(1 for m in chamadas if m.group(1).lower() == "criar-codigo")
         usados = blocos_regex[:qtd_codigo]
 
-        remover = [(m.start(), m.end()) for m in chamadas] + [(m.start(), m.end()) for m in usados]
+        remover = [(m.start(), m.end()) for m in todas_as_tags] + [(m.start(), m.end()) for m in usados]
         visivel, cursor = [], 0
         for a, b in sorted(remover):
             visivel.append(resposta[cursor:a])
@@ -650,8 +901,11 @@ class IAChat(commands.Cog):
         ctx = {
             "blocos_codigo": [(m.group(1), m.group(2)) for m in blocos_regex],
             "indice_codigo": 0,
+            "sessao": sessao,
+            "texto_usuario": texto_usuario,
         }
         for m in chamadas:
+            ctx["extra"] = m.group(3)
             try:
                 await TOOLS[m.group(1).lower()](canal, m.group(2).strip(), ctx)
             except discord.HTTPException as e:
