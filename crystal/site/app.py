@@ -787,6 +787,91 @@ def api_youtube_delete(guild_id):
 
 
 
+# ─── PREMIUM (aba "Premium" da dashboard) ────────────────────────────────────
+# A aba (dashboard_guild.html) chama estas 3 rotas; elas só injetam o
+# access_token / user_id da sessão e repassam pro serviço `api`, que já tem
+# a lógica (/internal/user/<id>/premium e /internal/guild/<id>/premium/...).
+
+
+@app.route(
+    "/api/dashboard/premium/me",
+    methods=["GET"]
+)
+@require_auth
+def api_premium_me():
+
+    user_id = int(
+        session["user"]["id"]
+    )
+
+    r = api_get(
+        f"/internal/user/{user_id}/premium"
+    )
+
+    return jsonify(
+        r.json()
+    ), r.status_code
+
+
+
+@app.route(
+    "/api/dashboard/<int:guild_id>/premium/activate",
+    methods=["POST"]
+)
+@require_auth
+@require_guild_admin
+def api_premium_activate(guild_id):
+
+    r = api_post(
+
+        f"/internal/guild/{guild_id}/premium/activate",
+
+        {
+            "access_token": session.get(
+                "access_token",
+                ""
+            ),
+            "user_id": session["user"]["id"],
+            "_user_name": session["user"]["username"],
+        }
+
+    )
+
+    return jsonify(
+        r.json()
+    ), r.status_code
+
+
+
+@app.route(
+    "/api/dashboard/<int:guild_id>/premium/deactivate",
+    methods=["POST"]
+)
+@require_auth
+@require_guild_admin
+def api_premium_deactivate(guild_id):
+
+    r = api_post(
+
+        f"/internal/guild/{guild_id}/premium/deactivate",
+
+        {
+            "access_token": session.get(
+                "access_token",
+                ""
+            ),
+            "user_id": session["user"]["id"],
+            "_user_name": session["user"]["username"],
+        }
+
+    )
+
+    return jsonify(
+        r.json()
+    ), r.status_code
+
+
+
 # ─── CRYSTAL CODES (tokens + arquivos .cc por servidor) ────────────────────────
 # A execução de verdade dos scripts acontece no processo do bot; aqui a gente
 # só expõe CRUD de tokens/arquivos, tudo proxy pro serviço `api` (mesmo padrão
