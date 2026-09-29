@@ -641,6 +641,15 @@ class Servidor(commands.Cog, name="Servidor"):
         cargos: bool = True,
         profissional: bool = False,
     ):
+        # Recurso de IA de servidor → exige Premium de Servidor
+        if not await is_server_premium(ctx.guild.id):
+            return await ctx.reply(
+                "💎 A criação de servidor por **IA** é um recurso exclusivo do **Premium de Servidor**.\n"
+                "Um membro com Premium pessoal pode liberar este servidor com `/vip servidor ativar` "
+                "ou pela aba **Premium** da dashboard.",
+                ephemeral=True, mention_author=False,
+            )
+
         if not os.getenv("GROQ_API_KEY"):
             return await ctx.reply("❌ Nenhuma chave `GROQ_API_KEY` configurada.", mention_author=False)
 
