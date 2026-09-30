@@ -186,7 +186,7 @@ BANNERS_LOJA = [
      "descricao": "Fundo do Windowns XP, nostágilco."}
     {"nome": "Cerejeira", "arquivo": "cerejeira.jpg", "preco": BANNER_PRECO,
      "descricao": "Uma linda paisagem de uma cerejeira."}
-    {"nome": "Mahoraga", "arquivo": "windowns_xp.jpg", "preco": BANNER_PRECO,
+    {"nome": "Mahoraga", "arquivo": "mahoraga.jpg", "preco": BANNER_PRECO,
      "descricao": "Ele está se adaptando..."}
 
 ]
