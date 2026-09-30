@@ -16,11 +16,64 @@ from utils.db import (
     ia_mod_warns, ia_mod_traps, welcome_db, leave_db, xp_config,
     counting_collection, mensagens_auto, parcerias_col,
     logs_parcerias_col, server_backups_col, embeds_col, containers_col,
-    get_ship_rate, casamentos, cartinhas, cards_col,
+    get_ship_rate, casamentos, cartinhas, cards_col, db,
 )
 from utils.vip_decorator import desativar_servidores_premium_de
 
 OWNER_ID = 1415163300546875492
+
+# ── status.crystalbot.xyz ────────────────────────────────────────────────
+# Mesmas collections que o serviço `status` lê (crystal/status/app.py).
+status_services = db["status_services"]   # estado atual de cada serviço
+status_events = db["status_events"]       # incidentes 🟡/🔴 (changelog)
+
+# id = nome do serviço no sv (é o que se digita nos comandos)
+STATUS_SERVICOS = {
+    "crystal-bot":  "Crystal Cluster #crystal",
+    "crystal-bot2": "Crystal Cluster #arcane",
+    "crystal-site": "Site",
+    "crystal-api":  "Api",
+    "crystal-docs": "Documentação",
+}
+# Atalhos aceitos além do nome exato do sv
+STATUS_ALIASES = {
+    "crystal": "crystal-bot",
+    "arcane": "crystal-bot2",
+    "site": "crystal-site",
+    "api": "crystal-api",
+    "docs": "crystal-docs",
+    "documentacao": "crystal-docs",
+    "documentação": "crystal-docs",
+}
+STATUS_EMOJI = {"ok": "🟢", "warn": "🟡", "down": "🔴", "maint": "🔵"}
+STATUS_TEXTO = {
+    "ok": "funcionando normalmente",
+    "warn": "com falha(s) detectada(s)",
+    "down": "fora do ar",
+    "maint": "em atualização",
+}
+
+
+def _resolver_servico(texto: str):
+    """'crystal-bot2' / 'arcane' / 'API' → id do serviço (ou None)."""
+    t = (texto or "").strip().lower()
+    if t in STATUS_SERVICOS:
+        return t
+    return STATUS_ALIASES.get(t)
+
+
+def _fmt_duracao(seg: float) -> str:
+    seg = int(seg)
+    if seg < 60:
+        return "menos de 1 min"
+    m = seg // 60
+    if m < 60:
+        return f"{m} min"
+    h, m = divmod(m, 60)
+    if h < 24:
+        return f"{h} h" + (f" {m} min" if m else "")
+    d, h = divmod(h, 24)
+    return f"{d} d" + (f" {h} h" if h else "")
 
 
 class AdminCommands(commands.Cog):
@@ -62,7 +115,8 @@ class AdminCommands(commands.Cog):
             "`*cmdadmin titulo <user_id> <nome>` — Dar título\n"
             "`*cmdadmin addkey <user_id> <dias>` — Dar Premium\n"
             "`*cmdadmin removerkey <user_id>` — Remover Premium\n"
-            "`*cmdadmin serverlist` — Lista de servidores\n",
+            "`*cmdadmin serverlist` — Lista de servidores\n"
+            "`*cmdadmin update` — Status dos serviços (status.crystalbot.xyz)\n",
             mention_author=False
         )
 
@@ -556,6 +610,155 @@ class AdminCommands(commands.Cog):
                 except:
                     pass
                 break
+
+    # =========================
+    # UPDATE (status.crystalbot.xyz)
+    # =========================
+    async def _status_definir(self, ctx: commands.Context, sid: str, status: str, motivo: str | None):
+        """Troca o estado manual de um serviço e mantém o histórico de incidentes."""
+        agora = time.time()
+        atual = await status_services.find_one({"_id": sid}) or {}
+        anterior = atual.get("status", "ok")
+
+        # Qualquer troca manual encerra os incidentes que estavam abertos…
+        await status_events.update_many(
+            {"service": sid, "ended_at": None},
+            {"$set": {"ended_at": agora}},
+        )
+        # …e 🟡/🔴 abrem um incidente novo.
+        if status in ("warn", "down"):
+            await status_events.insert_one({
+                "service": sid, "status": status,
+                "kind": "crash" if status == "warn" else "kill",
+                "reason": motivo, "started_at": agora, "ended_at": None,
+                "by": ctx.author.id,
+            })
+
+        await status_services.update_one(
+            {"_id": sid},
+            {
+                "$set": {
+                    "status": status, "reason": motivo, "source": "manual",
+                    "since": agora, "by": ctx.author.id,
+                },
+                "$unset": {"prev": "", "prev_reason": "", "prev_since": ""},
+            },
+            upsert=True,
+        )
+        return anterior
+
+    async def _status_resolver_ou_avisar(self, ctx: commands.Context, servico: str):
+        sid = _resolver_servico(servico)
+        if not sid:
+            lista = "\n".join(f"• `{k}` — {v}" for k, v in STATUS_SERVICOS.items())
+            await ctx.reply(f"❌ Serviço `{servico}` não existe. Os disponíveis são:\n{lista}", mention_author=False)
+        return sid
+
+    @cmdadmin.group(name="update", invoke_without_command=True)
+    async def cmdadmin_update(self, ctx: commands.Context):
+        servicos = ", ".join(f"`{k}`" for k in STATUS_SERVICOS)
+        await ctx.reply(
+            "**Status dos serviços** — https://status.crystalbot.xyz\n"
+            "`*cmdadmin update att <serviço>` — 🔵 Em atualização (a queda não vira 🔴)\n"
+            "`*cmdadmin update crash <serviço> <descrição>` — 🟡 Falha detectada\n"
+            "`*cmdadmin update kill <serviço> <descrição>` — 🔴 Fora do ar\n"
+            "`*cmdadmin update solved <serviço>` — 🟢 Voltou ao normal\n"
+            "`*cmdadmin update changelog [serviço]` — Últimos incidentes (🟡 e 🔴)\n\n"
+            f"Serviços: {servicos}",
+            mention_author=False
+        )
+
+    @cmdadmin_update.command(name="att")
+    async def cmdadmin_update_att(self, ctx: commands.Context, servico: str):
+        sid = await self._status_resolver_ou_avisar(ctx, servico)
+        if not sid:
+            return
+        anterior = await self._status_definir(ctx, sid, "maint", None)
+        await ctx.reply(
+            f"{STATUS_EMOJI['maint']} **{STATUS_SERVICOS[sid]}** (`{sid}`) agora está **{STATUS_TEXTO['maint']}**.\n"
+            f"-# Quedas nesse serviço não viram 🔴 até você usar `*cmdadmin update solved {sid}`.",
+            mention_author=False
+        )
+
+    @cmdadmin_update.command(name="crash")
+    async def cmdadmin_update_crash(self, ctx: commands.Context, servico: str, *, descricao: str):
+        sid = await self._status_resolver_ou_avisar(ctx, servico)
+        if not sid:
+            return
+        descricao = descricao.strip()[:500]
+        await self._status_definir(ctx, sid, "warn", descricao)
+        await ctx.reply(
+            f"{STATUS_EMOJI['warn']} **{STATUS_SERVICOS[sid]}** (`{sid}`) agora está **{STATUS_TEXTO['warn']}**.\n"
+            f"> {descricao}",
+            mention_author=False
+        )
+
+    @cmdadmin_update.command(name="kill")
+    async def cmdadmin_update_kill(self, ctx: commands.Context, servico: str, *, descricao: str):
+        sid = await self._status_resolver_ou_avisar(ctx, servico)
+        if not sid:
+            return
+        descricao = descricao.strip()[:500]
+        await self._status_definir(ctx, sid, "down", descricao)
+        await ctx.reply(
+            f"{STATUS_EMOJI['down']} **{STATUS_SERVICOS[sid]}** (`{sid}`) agora está **{STATUS_TEXTO['down']}**.\n"
+            f"> {descricao}",
+            mention_author=False
+        )
+
+    @cmdadmin_update.command(name="solved")
+    async def cmdadmin_update_solved(self, ctx: commands.Context, servico: str):
+        sid = await self._status_resolver_ou_avisar(ctx, servico)
+        if not sid:
+            return
+        atual = await status_services.find_one({"_id": sid}) or {}
+        if atual.get("status", "ok") == "ok":
+            return await ctx.reply(
+                f"{STATUS_EMOJI['ok']} **{STATUS_SERVICOS[sid]}** já está **{STATUS_TEXTO['ok']}**.",
+                mention_author=False
+            )
+        await self._status_definir(ctx, sid, "ok", None)
+        await ctx.reply(
+            f"{STATUS_EMOJI['ok']} **{STATUS_SERVICOS[sid]}** (`{sid}`) voltou a ficar **{STATUS_TEXTO['ok']}**.",
+            mention_author=False
+        )
+
+    @cmdadmin_update.command(name="changelog")
+    async def cmdadmin_update_changelog(self, ctx: commands.Context, servico: str = None):
+        filtro = {}
+        if servico:
+            sid = await self._status_resolver_ou_avisar(ctx, servico)
+            if not sid:
+                return
+            filtro["service"] = sid
+
+        eventos = [e async for e in status_events.find(filtro).sort("started_at", -1).limit(10)]
+        if not eventos:
+            return await ctx.reply("✅ Nenhum incidente registrado até agora.", mention_author=False)
+
+        linhas = []
+        for e in eventos:
+            nome = STATUS_SERVICOS.get(e["service"], e["service"])
+            inicio = int(e["started_at"])
+            if e.get("ended_at"):
+                fim = f"resolvido em {_fmt_duracao(e['ended_at'] - e['started_at'])}"
+            else:
+                fim = "**ainda em aberto**"
+            motivo = (e.get("reason") or "Sem descrição.")[:200]
+            origem = "detecção automática" if e.get("kind") == "auto-down" else f"<@{e['by']}>" if e.get("by") else "—"
+            linhas.append(
+                f"{STATUS_EMOJI.get(e['status'], '⚪')} **{nome}** — <t:{inicio}:f> (<t:{inicio}:R>)\n"
+                f"-# {fim} · {origem}\n"
+                f"> {motivo}"
+            )
+
+        embed = discord.Embed(
+            title="📜 Últimos incidentes",
+            description="\n\n".join(linhas)[:4000],
+            color=discord.Color.orange()
+        )
+        embed.set_footer(text=f"{len(eventos)} mais recentes · 🟡 falha · 🔴 fora do ar")
+        await ctx.reply(embed=embed, mention_author=False)
 
     @cmdadmin.command(name="sync")
     @commands.is_owner()
