@@ -16,6 +16,24 @@ try:
 except ImportError:
     chat_exporter = None
 
+async def _novo_numero_ticket(guild_id: int) -> int:
+    """Número sequencial do ticket dentro do servidor (usado em {ticket.numero}
+    na Crystal Codes). Tickets nunca são apagados do banco, só marcados como
+    fechados, então a contagem só cresce."""
+    return await tickets_db.count_documents({"guild_id": guild_id}) + 1
+
+
+def _avisar_crystal_codes(bot, evento: str, guild, doc: dict, usuario=None):
+    """Avisa o motor da Crystal Codes (cogs/crystal_codes_engine.py) que algo
+    aconteceu num ticket. É um dispatch comum do discord.py: se o motor não
+    estiver carregado, ninguém escuta e nada acontece. Nunca levanta erro —
+    um problema aqui não pode atrapalhar o ticket em si."""
+    try:
+        bot.dispatch(f"crystal_{evento}", guild, doc, usuario)
+    except Exception as e:
+        print(f"⚠️ Tickets: não consegui avisar a Crystal Codes ({evento}): {e}")
+
+
 # Limite de painéis de ticket por servidor (servidor sem Premium x com Premium)
 MAX_PAINEIS_FREE = 3
 MAX_PAINEIS_PREMIUM = 7
@@ -183,10 +201,12 @@ async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem moti
         overwrites=overwrites, topic=f"Ticket de {author} ({author.id})",
     )
     ts = int(time.time())
-    await tickets_db.insert_one({
+    ticket_doc = {
         "guild_id": guild.id, "channel_id": canal.id, "user_id": author.id,
+        "numero": await _novo_numero_ticket(guild.id),
         "motivo": motivo, "status": "aberto", "opened_at": ts, "claimed_by": None,
-    })
+    }
+    await tickets_db.insert_one(ticket_doc)
     embed = discord.Embed(
         title="🎫 Ticket Criado",
         description=f"Olá {author.mention}! Nossa equipe irá te atender.\n\n**Motivo:** {motivo}",
@@ -198,6 +218,9 @@ async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem moti
     embed.set_footer(text="Crystal Tickets")
     await canal.send(content=author.mention, embed=embed, view=CloseTicketView())
     await interaction.followup.send(f"✅ Ticket criado: {canal.mention}", ephemeral=True)
+    # Crystal Codes: evento `ticket_aberto` (depois da mensagem de boas-vindas,
+    # pra mensagem do script cair depois dela no canal do ticket)
+    _avisar_crystal_codes(interaction.client, "ticket_aberto", guild, ticket_doc, author)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -558,6 +581,10 @@ class CloseTicketView(CrystalView):
         embed = discord.Embed(description=f"✅ {interaction.user.mention} assumiu este ticket.", color=discord.Color.blurple())
         await interaction.channel.send(embed=embed)
         await interaction.followup.send("✅ Você assumiu este ticket!", ephemeral=True)
+        _avisar_crystal_codes(
+            interaction.client, "ticket_reivindicado", interaction.guild,
+            {**ticket, "claimed_by": interaction.user.id}, interaction.user,
+        )
 
     @discord.ui.button(label="➕ Add Membro", style=discord.ButtonStyle.grey, custom_id="crystal_ticket_add", row=0)
     async def add_membro(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -611,6 +638,13 @@ class ConfirmCloseView(CrystalView):
             {"channel_id": channel.id},
             {"$set": {"status": "fechado", "closed_at": int(time.time()), "closed_by": interaction.user.id}},
         )
+        if ticket:
+            # Crystal Codes: evento `ticket_fechado` (o canal ainda existe
+            # aqui — só é apagado ~5s depois, no fim desta função)
+            _avisar_crystal_codes(
+                interaction.client, "ticket_fechado", interaction.guild,
+                {**ticket, "status": "fechado", "closed_by": interaction.user.id}, interaction.user,
+            )
         cfg = await ticket_config.find_one({"guild_id": interaction.guild_id})
         if cfg and cfg.get("log_channel"):
             log_ch = interaction.guild.get_channel(cfg["log_channel"])
@@ -891,10 +925,12 @@ class Tickets(commands.Cog):
             overwrites=overwrites, topic=f"Ticket de {author} ({author.id})",
         )
         ts = int(time.time())
-        await tickets_db.insert_one({
+        ticket_doc = {
             "guild_id": guild.id, "channel_id": canal.id, "user_id": author.id,
+            "numero": await _novo_numero_ticket(guild.id),
             "motivo": motivo, "status": "aberto", "opened_at": ts, "claimed_by": None,
-        })
+        }
+        await tickets_db.insert_one(ticket_doc)
         embed = discord.Embed(
             title="🎫 Ticket Criado",
             description=f"Olá {author.mention}! Nossa equipe irá te atender.\n\n**Motivo:**\n{motivo}",
@@ -906,6 +942,7 @@ class Tickets(commands.Cog):
         embed.set_footer(text="Crystal Tickets")
         await canal.send(content=author.mention, embed=embed, view=CloseTicketView())
         await ctx.reply(f"✅ Ticket criado: {canal.mention}", ephemeral=True)
+        _avisar_crystal_codes(self.bot, "ticket_aberto", guild, ticket_doc, author)
 
     @ticket.command(name="fechar", description="「 Ticket 」Fecha o ticket atual", aliases=["close", "finalizar"])
     @not_banned()
@@ -940,6 +977,10 @@ class Tickets(commands.Cog):
         await tickets_db.update_one({"channel_id": ctx.channel.id}, {"$set": {"claimed_by": ctx.author.id}})
         embed = discord.Embed(description=f"✅ {ctx.author.mention} assumiu este ticket.", color=discord.Color.blurple())
         await ctx.reply(embed=embed, mention_author=False)
+        _avisar_crystal_codes(
+            self.bot, "ticket_reivindicado", ctx.guild,
+            {**ticket, "claimed_by": ctx.author.id}, ctx.author,
+        )
 
     @ticket.command(name="adicionar", description="「 Ticket 」Adiciona um membro ao ticket atual", aliases=["add", "addmembro"])
     @not_banned()
