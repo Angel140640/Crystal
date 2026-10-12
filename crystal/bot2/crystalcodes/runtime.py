@@ -44,6 +44,12 @@ class CargoObj:
             return str(r.id)
         raise CrystalCodesRuntimeError(f"cargo não tem o campo '{campo}'")
 
+    def __eq__(self, other):
+        return isinstance(other, CargoObj) and self.role.id == other.role.id
+
+    def __hash__(self):
+        return hash(('CargoObj', self.role.id))
+
     def __str__(self):
         return self.role.name
 
@@ -61,6 +67,12 @@ class CanalObj:
         if campo == "id":
             return str(c.id)
         raise CrystalCodesRuntimeError(f"canal não tem o campo '{campo}'")
+
+    def __eq__(self, other):
+        return isinstance(other, CanalObj) and self.channel.id == other.channel.id
+
+    def __hash__(self):
+        return hash(('CanalObj', self.channel.id))
 
     def __str__(self):
         return getattr(self.channel, "mention", str(self.channel))
@@ -87,6 +99,12 @@ class MembroObj:
             return [CargoObj(r) for r in roles if not r.is_default()]
         raise CrystalCodesRuntimeError(f"membro não tem o campo '{campo}'")
 
+    def __eq__(self, other):
+        return isinstance(other, MembroObj) and self.member.id == other.member.id
+
+    def __hash__(self):
+        return hash(('MembroObj', self.member.id))
+
     def __str__(self):
         return getattr(self.member, "display_name", self.member.name)
 
@@ -109,30 +127,110 @@ class ServidorObj:
             return str(g.id)
         raise CrystalCodesRuntimeError(f"servidor não tem o campo '{campo}'")
 
+    def __eq__(self, other):
+        return isinstance(other, ServidorObj) and self.guild.id == other.guild.id
+
+    def __hash__(self):
+        return hash(('ServidorObj', self.guild.id))
+
     def __str__(self):
         return self.guild.name
 
 
+class MensagemObj:
+    """Mensagem do Discord (evento `mensagem_enviada`, `mensagem_apagada`...).
+    Guarda a mensagem real, então `apagar_mensagem(mensagem)` e
+    `fixar_mensagem(mensagem)` conseguem agir nela."""
+
+    def __init__(self, message: discord.Message):
+        self.message = message
+
+    def get(self, campo: str):
+        m = self.message
+        if campo == "texto":
+            return m.content or ""
+        if campo == "autor":
+            return MembroObj(m.author) if m.author else None
+        if campo == "canal":
+            return CanalObj(m.channel)
+        if campo == "id":
+            return str(m.id)
+        if campo == "link":
+            return m.jump_url
+        raise CrystalCodesRuntimeError(f"mensagem não tem o campo '{campo}'")
+
+    def __eq__(self, other):
+        return isinstance(other, MensagemObj) and self.message.id == other.message.id
+
+    def __hash__(self):
+        return hash(("MensagemObj", self.message.id))
+
+    def __str__(self):
+        return self.message.content or ""
+
+
 class TicketObj:
-    def __init__(self, doc: dict, guild: discord.Guild):
+    """
+    O `ticket` que chega nos eventos `ticket_aberto`, `ticket_reivindicado` e
+    `ticket_fechado` (e nos itens de `tickets_abertos()`).
+
+    Campos:
+      ticket.numero   número sequencial do ticket no servidor
+      ticket.assunto  assunto/motivo escolhido na abertura (ticket.motivo é igual)
+      ticket.aberto   verdadeiro enquanto o ticket não foi fechado
+      ticket.autor    membro que abriu
+      ticket.canal    canal do ticket (use em enviar(canal: ticket.canal, ...)
+                      ou {ticket.canal.mencao} dentro de um texto)
+      ticket.staff    membro da staff que assumiu (nulo se ninguém assumiu)
+      ticket.id       id do canal do ticket
+    """
+
+    def __init__(self, doc: dict, guild: discord.Guild, autor=None, staff=None):
         self._doc = doc
         self._guild = guild
+        # membros já resolvidos pelo engine (get_member pode vir vazio se o
+        # membro não estiver no cache — o engine tenta fetch_member antes)
+        self._autor = autor
+        self._staff = staff
+
+    @property
+    def channel(self):
+        """Canal do Discord (discord.TextChannel) ou None se já foi apagado."""
+        if not self._guild:
+            return None
+        return self._guild.get_channel(self._doc.get("channel_id"))
 
     def get(self, campo: str):
         d = self._doc
         if campo == "numero":
             return float(d.get("numero", 0))
-        if campo == "assunto":
+        if campo in ("assunto", "motivo"):
             return d.get("assunto") or d.get("motivo") or ""
         if campo == "aberto":
             return d.get("status", "aberto") == "aberto"
         if campo == "autor":
+            if self._autor is not None:
+                return MembroObj(self._autor)
             member = self._guild.get_member(d.get("user_id")) if self._guild else None
             return MembroObj(member) if member else None
+        if campo == "staff":
+            if self._staff is not None:
+                return MembroObj(self._staff)
+            claimed = d.get("claimed_by")
+            member = self._guild.get_member(claimed) if (self._guild and claimed) else None
+            return MembroObj(member) if member else None
         if campo == "canal":
-            channel = self._guild.get_channel(d.get("channel_id")) if self._guild else None
+            channel = self.channel
             return CanalObj(channel) if channel else None
+        if campo == "id":
+            return str(d.get("channel_id", ""))
         raise CrystalCodesRuntimeError(f"ticket não tem o campo '{campo}'")
+
+    def __eq__(self, other):
+        return isinstance(other, TicketObj) and self._doc.get("channel_id") == other._doc.get("channel_id")
+
+    def __hash__(self):
+        return hash(("TicketObj", self._doc.get("channel_id")))
 
     def __str__(self):
         return f"ticket #{self._doc.get('numero', '?')}"
