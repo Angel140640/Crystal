@@ -1,4 +1,3 @@
-
 """
 Crystal Codes — Interpreter
 Percorre a AST (montada pelo parser) e executa de fato, chamando as
@@ -24,6 +23,7 @@ from .builtins import BUILTINS
 # (MAX_ITERACOES_LOOP) abaixo.
 MAX_CHAMADAS_POR_EXECUCAO = 200      # funções nativas chamadas num único evento/comando
 MAX_ITERACOES_LOOP = 500             # por laço (repetir/para cada/enquanto)
+MAX_PROFUNDIDADE_LAPIDAR = 50        # lapidar chamando lapidar chamando lapidar...
 
 # ── `agendar(em:, executar:)` ────────────────────────────────────────────────
 _TEMPO_UNIDADES_CC = {
@@ -149,6 +149,7 @@ class Interpreter:
         self._pending_logs: list[str] = []
         self._budget_calls = 0
         self._budget_started = time.monotonic()
+        self._lapidar_depth = 0
         # async def responder(texto: str) -> None — setado pelo engine quando é
         # execução de `comando` (funciona tanto pra prefixo quanto pra qualquer
         # outro tipo de "canal de resposta" que o engine queira usar).
@@ -184,17 +185,29 @@ class Interpreter:
         kwargs = {k: await self.eval_expr(v, env) for k, v in kwargs_nodes.items()}
         return args, kwargs
 
-    async def call_lapidar(self, nome: str, args: list, line: int):
+    async def call_lapidar(self, nome: str, args: list, line: int, kwargs: dict | None = None):
         if nome not in self.lapidacoes:
             raise CrystalCodesRuntimeError(f"função desconhecida: '{nome}'", line)
+        if self._lapidar_depth >= MAX_PROFUNDIDADE_LAPIDAR:
+            raise CrystalCodesRuntimeError(
+                f"'{nome}' foi chamada recursivamente demais (limite de {MAX_PROFUNDIDADE_LAPIDAR} níveis)", line,
+            )
+        await self.checar_orcamento(line)
         decl: ast.LapidarDecl = self.lapidacoes[nome]
+        kwargs = kwargs or {}
         local_env = Environment(parent=self.global_env)
         for i, pname in enumerate(decl.parametros):
-            local_env.define(pname, args[i] if i < len(args) else None)
+            if i < len(args):
+                local_env.define(pname, args[i])
+            else:
+                local_env.define(pname, kwargs.get(pname))
+        self._lapidar_depth += 1
         try:
             await self.exec_block(decl.corpo, local_env)
         except ReturnSignal as r:
             return r.value
+        finally:
+            self._lapidar_depth -= 1
         return None
 
     async def eval_call(self, nome: str, args_nodes: list, kwargs_nodes: dict, env: Environment, line: int):
@@ -202,12 +215,16 @@ class Interpreter:
         if nome in BUILTINS:
             try:
                 return await BUILTINS[nome](self, env, args, kwargs, line)
-            except CrystalCodesRuntimeError:
+            except CrystalCodesRuntimeError as e:
+                # erros levantados dentro de helpers (ex.: canal não encontrado)
+                # não sabem a linha — completa aqui, senão aparecia "linha 0".
+                if not e.line:
+                    e.line = line
                 raise
             except Exception as e:  # qualquer erro do discord.py etc vira erro "amigável"
                 raise CrystalCodesRuntimeError(f"erro ao executar {nome}(): {e}", line)
         if nome in self.lapidacoes:
-            return await self.call_lapidar(nome, args, line)
+            return await self.call_lapidar(nome, args, line, kwargs)
         raise CrystalCodesRuntimeError(f"função desconhecida: '{nome}'", line)
 
     async def _eval_agendar(self, node: "ast.Call", env: Environment):
@@ -384,6 +401,8 @@ class Interpreter:
 
         if isinstance(node, ast.RepeatStmt):
             n = await self.eval_expr(node.quantidade, env)
+            if isinstance(n, bool) or not isinstance(n, (int, float)):
+                raise CrystalCodesRuntimeError("'repetir' precisa de um número de vezes", node.line)
             n = int(min(max(n, 0), MAX_ITERACOES_LOOP))
             for _ in range(n):
                 await self.checar_orcamento(node.line)
@@ -418,8 +437,8 @@ class Interpreter:
             raise ReturnSignal(value)
 
         if isinstance(node, ast.LapidarCall):
-            args, _kwargs = await self._eval_args(node.args, node.kwargs, env)
-            await self.call_lapidar(node.nome, args, node.line)
+            args, kwargs = await self._eval_args(node.args, node.kwargs, env)
+            await self.call_lapidar(node.nome, args, node.line, kwargs)
             return
 
         if isinstance(node, ast.ExprStmt):
