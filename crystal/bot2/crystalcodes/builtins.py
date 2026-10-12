@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import random
 import re
+import unicodedata
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -22,40 +23,116 @@ import discord
 
 from .runtime import (
     CrystalCodesRuntimeError, MembroObj, CanalObj, CargoObj, ServidorObj,
-    TicketObj, cc_str,
+    TicketObj, MensagemObj, CtxObj, cc_str,
 )
 
 _LINK_RE = re.compile(r"https?://\S+")
+_ID_RE = re.compile(r"<[#@&!]*(\d+)>|(\d+)")
+LIMITE_MENSAGEM = 2000  # limite de caracteres de uma mensagem do Discord
+
+
+def _norm(texto) -> str:
+    """Normaliza pra comparar nomes: sem acento, sem maiúscula, sem '#'."""
+    t = unicodedata.normalize("NFKD", str(texto)).casefold().strip().lstrip("#").strip()
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
+def _extrair_id(valor):
+    """Aceita 123, 123.0, "123", "<#123>", "<@&123>", "<@123>" -> int (ou None)."""
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, float):
+        return int(valor) if valor.is_integer() else None
+    if isinstance(valor, str):
+        m = _ID_RE.fullmatch(valor.strip())
+        if m:
+            return int(m.group(1) or m.group(2))
+    return None
 
 
 def _resolve_channel(interp, canal_valor):
+    """Aceita: canal (ex.: ticket.canal, ctx.canal), ticket, mensagem, id,
+    menção ("<#123>") ou nome ("#geral" / "geral" — ignora acento e maiúscula)."""
     guild: discord.Guild = interp.guild
+    canal = None
+
     if isinstance(canal_valor, CanalObj):
-        return canal_valor.channel
-    if isinstance(canal_valor, str):
-        nome = canal_valor.lstrip("#").strip()
-        for ch in guild.text_channels:
-            if ch.name == nome or str(ch.id) == nome:
-                return ch
-    raise CrystalCodesRuntimeError(f"canal '{canal_valor}' não encontrado")
+        canal = canal_valor.channel
+    elif isinstance(canal_valor, TicketObj):
+        canal = canal_valor.channel
+        if canal is None:
+            raise CrystalCodesRuntimeError("o canal desse ticket não existe mais (já foi apagado?)")
+    elif isinstance(canal_valor, CtxObj):
+        canal = canal_valor.canal.channel
+    elif isinstance(canal_valor, MensagemObj):
+        canal = canal_valor.message.channel
+    elif canal_valor is None:
+        raise CrystalCodesRuntimeError(
+            "canal não informado (o valor é nulo — ex.: ticket.canal de um ticket que já foi apagado)"
+        )
+    elif isinstance(canal_valor, (str, int, float)) and not isinstance(canal_valor, bool):
+        candidatos = list(guild.channels) + list(guild.threads)
+        id_ = _extrair_id(canal_valor)
+        if id_ is not None:
+            canal = guild.get_channel_or_thread(id_)
+        if canal is None and isinstance(canal_valor, str):
+            nome = canal_valor.strip().lstrip("#").strip()
+            canal = next((c for c in candidatos if c.name == nome), None)
+            if canal is None:
+                alvo = _norm(nome)
+                canal = next((c for c in candidatos if _norm(c.name) == alvo), None)
+        if canal is None:
+            raise CrystalCodesRuntimeError(f"canal '{cc_str(canal_valor)}' não encontrado")
+    else:
+        raise CrystalCodesRuntimeError(f"não consegui usar um valor do tipo {type(canal_valor).__name__} como canal")
+
+    if not hasattr(canal, "send"):
+        raise CrystalCodesRuntimeError(f"o canal '{getattr(canal, 'name', canal)}' não aceita mensagens de texto")
+    return canal
 
 
 def _resolve_member(interp, membro_valor) -> discord.Member:
     if isinstance(membro_valor, MembroObj):
         return membro_valor.member
-    raise CrystalCodesRuntimeError("era esperado um membro nesse parâmetro")
+    id_ = _extrair_id(membro_valor)
+    if id_ is not None:
+        membro = interp.guild.get_member(id_)
+        if membro is not None:
+            return membro
+        raise CrystalCodesRuntimeError(f"membro '{cc_str(membro_valor)}' não encontrado no servidor")
+    raise CrystalCodesRuntimeError("era esperado um membro nesse parâmetro (valor nulo ou de outro tipo)")
 
 
 def _resolve_role(interp, cargo_valor) -> discord.Role:
     guild: discord.Guild = interp.guild
     if isinstance(cargo_valor, CargoObj):
         return cargo_valor.role
-    if isinstance(cargo_valor, str):
-        nome = cargo_valor.strip()
-        for r in guild.roles:
-            if r.name == nome or str(r.id) == nome:
-                return r
-    raise CrystalCodesRuntimeError(f"cargo '{cargo_valor}' não encontrado")
+    if isinstance(cargo_valor, (str, int, float)) and not isinstance(cargo_valor, bool):
+        id_ = _extrair_id(cargo_valor)
+        if id_ is not None:
+            role = guild.get_role(id_)
+            if role is not None:
+                return role
+        if isinstance(cargo_valor, str):
+            nome = cargo_valor.strip()
+            for r in guild.roles:
+                if r.name == nome:
+                    return r
+            alvo = _norm(nome)
+            for r in guild.roles:
+                if _norm(r.name) == alvo:
+                    return r
+    raise CrystalCodesRuntimeError(f"cargo '{cc_str(cargo_valor)}' não encontrado")
+
+
+def _resolve_ticket(valor) -> TicketObj:
+    if isinstance(valor, TicketObj):
+        return valor
+    raise CrystalCodesRuntimeError(
+        "era esperado um ticket nesse parâmetro (use o `ticket` do evento ticket_aberto, por exemplo)"
+    )
 
 
 def _kw(kwargs, args, name, index=None, default=None):
@@ -66,23 +143,65 @@ def _kw(kwargs, args, name, index=None, default=None):
     return default
 
 
+async def _enviar_texto(interp, canal, texto, line):
+    texto = cc_str(texto)
+    if not texto.strip():
+        raise CrystalCodesRuntimeError("o texto da mensagem está vazio", line)
+    await interp.checar_orcamento(line)
+    try:
+        await canal.send(texto[:LIMITE_MENSAGEM])
+    except discord.Forbidden:
+        raise CrystalCodesRuntimeError(
+            f"o bot não tem permissão para enviar mensagens em #{getattr(canal, 'name', canal)}", line,
+        )
+
+
+async def _enviar_embed(interp, canal, embed, line):
+    if not isinstance(embed, discord.Embed):
+        raise CrystalCodesRuntimeError("'embed' precisa vir de criar_embed(...)", line)
+    await interp.checar_orcamento(line)
+    try:
+        await canal.send(embed=embed)
+    except discord.Forbidden:
+        raise CrystalCodesRuntimeError(
+            f"o bot não tem permissão para enviar mensagens em #{getattr(canal, 'name', canal)}", line,
+        )
+
+
 # ── mensagens ─────────────────────────────────────────────────────────────────
 
 async def _f_enviar(interp, env, args, kwargs, line):
     canal = _resolve_channel(interp, _kw(kwargs, args, "canal", 0))
     texto = _kw(kwargs, args, "texto", 1, "")
-    await interp.checar_orcamento(line)
-    await canal.send(cc_str(texto))
+    await _enviar_texto(interp, canal, texto, line)
     return None
 
 
 async def _f_enviar_embed(interp, env, args, kwargs, line):
     canal = _resolve_channel(interp, _kw(kwargs, args, "canal", 0))
     embed = _kw(kwargs, args, "embed", 1)
-    if not isinstance(embed, discord.Embed):
-        raise CrystalCodesRuntimeError("'embed' precisa vir de criar_embed(...)", line)
-    await interp.checar_orcamento(line)
-    await canal.send(embed=embed)
+    await _enviar_embed(interp, canal, embed, line)
+    return None
+
+
+# ── funções de ambiente do ticket ────────────────────────────────────────────
+# Dentro de `quando ticket_aberto(ticket) { ... }` (e ticket_reivindicado /
+# ticket_fechado) o `ticket` traz o canal do ticket em `ticket.canal`. Estas
+# funções são o atalho pra mandar mensagem direto nesse canal.
+
+async def _f_enviar_ticket(interp, env, args, kwargs, line):
+    """enviar_ticket(ticket, texto: "...") — manda texto no canal do ticket."""
+    ticket = _resolve_ticket(args[0] if args else _kw(kwargs, args, "ticket"))
+    texto = _kw(kwargs, args, "texto", 1, "")
+    await _enviar_texto(interp, _resolve_channel(interp, ticket), texto, line)
+    return None
+
+
+async def _f_enviar_embed_ticket(interp, env, args, kwargs, line):
+    """enviar_embed_ticket(ticket, embed: criar_embed(...)) — embed no canal do ticket."""
+    ticket = _resolve_ticket(args[0] if args else _kw(kwargs, args, "ticket"))
+    embed = _kw(kwargs, args, "embed", 1)
+    await _enviar_embed(interp, _resolve_channel(interp, ticket), embed, line)
     return None
 
 
@@ -104,15 +223,33 @@ async def _f_responder(interp, env, args, kwargs, line):
     return None
 
 
+def _resolve_mensagem(valor, line) -> discord.Message:
+    if isinstance(valor, MensagemObj):
+        return valor.message
+    raise CrystalCodesRuntimeError(
+        "era esperada uma mensagem nesse parâmetro (use o `mensagem` de um evento como mensagem_enviada)", line,
+    )
+
+
 async def _f_apagar_mensagem(interp, env, args, kwargs, line):
-    # A versão atual do motor só recebe o texto/anexo da mensagem que
-    # disparou o evento, não o objeto de mensagem "apagável" do Discord.
-    interp.avisar_nao_implementado("apagar_mensagem", line)
+    mensagem = _resolve_mensagem(args[0] if args else _kw(kwargs, args, "mensagem"), line)
+    await interp.checar_orcamento(line)
+    try:
+        await mensagem.delete()
+    except discord.NotFound:
+        pass  # já foi apagada por outra pessoa/bot
+    except discord.Forbidden:
+        raise CrystalCodesRuntimeError("o bot não tem permissão para apagar essa mensagem", line)
     return None
 
 
 async def _f_fixar_mensagem(interp, env, args, kwargs, line):
-    interp.avisar_nao_implementado("fixar_mensagem", line)
+    mensagem = _resolve_mensagem(args[0] if args else _kw(kwargs, args, "mensagem"), line)
+    await interp.checar_orcamento(line)
+    try:
+        await mensagem.pin(reason="Crystal Codes")
+    except discord.Forbidden:
+        raise CrystalCodesRuntimeError("o bot não tem permissão para fixar mensagens nesse canal", line)
     return None
 
 
@@ -220,7 +357,7 @@ async def _f_banir(interp, env, args, kwargs, line):
     motivo = cc_str(kwargs.get("motivo") or "Crystal Codes")
     dias = int(kwargs.get("apagar_mensagens_dias") or 0)
     await interp.checar_orcamento(line)
-    await interp.guild.ban(membro, reason=motivo, delete_message_days=min(max(dias, 0), 7))
+    await interp.guild.ban(membro, reason=motivo, delete_message_seconds=min(max(dias, 0), 7) * 86400)
     return None
 
 
@@ -288,7 +425,20 @@ async def _f_fechar_ticket(interp, env, args, kwargs, line):
 
 
 async def _f_adicionar_ao_ticket(interp, env, args, kwargs, line):
-    interp.avisar_nao_implementado("adicionar_ao_ticket", line)
+    """adicionar_ao_ticket(ticket, membro) — dá acesso ao canal do ticket."""
+    ticket = _resolve_ticket(args[0] if args else _kw(kwargs, args, "ticket"))
+    membro = _resolve_member(interp, args[1] if len(args) > 1 else _kw(kwargs, args, "membro"))
+    canal = ticket.channel
+    if canal is None:
+        raise CrystalCodesRuntimeError("o canal desse ticket não existe mais", line)
+    await interp.checar_orcamento(line)
+    try:
+        await canal.set_permissions(
+            membro, view_channel=True, send_messages=True, read_message_history=True,
+            reason="Crystal Codes",
+        )
+    except discord.Forbidden:
+        raise CrystalCodesRuntimeError("o bot não tem permissão para editar o canal desse ticket", line)
     return None
 
 
@@ -333,9 +483,10 @@ async def _f_quem_reagiu(interp, env, args, kwargs, line):
     mensagem_id_valor = args[1] if len(args) > 1 else _kw(kwargs, args, "mensagem_id")
     emoji_filtro = args[2] if len(args) > 2 else _kw(kwargs, args, "emoji", default=None)
 
-    try:
-        mensagem_id = int(float(mensagem_id_valor))
-    except (TypeError, ValueError):
+    # NÃO passa por float: IDs do Discord têm 18-19 dígitos e float só guarda ~15,
+    # então int(float("1428...")) apontava pra OUTRA mensagem.
+    mensagem_id = _extrair_id(mensagem_id_valor)
+    if mensagem_id is None:
         raise CrystalCodesRuntimeError("'mensagem_id' precisa ser um id válido", line)
 
     await interp.checar_orcamento(line)
@@ -385,9 +536,8 @@ async def _f_nivel_xp(interp, env, args, kwargs, line):
     membro = _resolve_member(interp, args[0] if args else _kw(kwargs, args, "membro"))
     doc = await interp.xp_users.find_one({"guild_id": interp.guild.id, "user_id": membro.id})
     total_xp = (doc or {}).get("total_xp", 0)
-    # Aproximação simples e independente da curva usada pelo cog de XP principal.
-    nivel = int((max(total_xp, 0) / 100) ** 0.5)
-    return float(nivel)
+    # Mesma conta do cog de XP (cogs/xp.py -> calculate_level): 1000 XP por nível.
+    return float(max(int(total_xp), 0) // 1000)
 
 
 async def _f_dar_moedas(interp, env, args, kwargs, line):
@@ -483,6 +633,8 @@ async def _f_registrar_log(interp, env, args, kwargs, line):
 BUILTINS = {
     "enviar": _f_enviar,
     "enviar_embed": _f_enviar_embed,
+    "enviar_ticket": _f_enviar_ticket,
+    "enviar_embed_ticket": _f_enviar_embed_ticket,
     "enviar_dm": _f_enviar_dm,
     "responder": _f_responder,
     "apagar_mensagem": _f_apagar_mensagem,
