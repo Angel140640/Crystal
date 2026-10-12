@@ -49,7 +49,9 @@ from utils.db import (
 )
 from crystalcodes import compile_program, Interpreter, Environment, CrystalCodesRuntimeError
 from crystalcodes.compiler import GuildProgram, meta_literal
-from crystalcodes.runtime import MembroObj, CanalObj, CargoObj, ServidorObj, CtxObj
+from crystalcodes.runtime import (
+    MembroObj, CanalObj, CargoObj, ServidorObj, CtxObj, MensagemObj, TicketObj,
+)
 
 ENABLED_CACHE_TTL = 30  # segundos
 DEFAULT_PREFIX = "*"    # precisa bater com DEFAULT_PREFIX em app.py
@@ -134,6 +136,9 @@ class CrystalCodesEngine(commands.Cog):
         canal_id = cfg.get("log_channel") if cfg else None
         canal = guild.get_channel(canal_id) if canal_id else None
         if not canal:
+            # Sem canal de logs configurado o erro de script simplesmente sumia.
+            # Pelo menos deixa no console do bot pra dar pra depurar.
+            print(f"[Crystal Codes] {guild.name} ({guild.id}) — {titulo}: {texto}")
             return
         embed = discord.Embed(title=titulo, description=texto[:4000], color=discord.Color.purple())
         try:
@@ -287,6 +292,12 @@ class CrystalCodesEngine(commands.Cog):
             obrigatorio = True if obrigatorio is None else bool(obrigatorio)
 
             cru = partes[i] if i < len(partes) else None
+            if (cru is not None and tipo_raw == "texto"
+                    and i == len(comando_decl.parametros) - 1 and len(partes) > i + 1):
+                # último parâmetro de texto: leva o resto da linha (ex.: o
+                # `motivo` de "*avisar @fulano spam no chat" é "spam no chat",
+                # não só "spam").
+                cru = " ".join(partes[i:])
             if cru is None:
                 if obrigatorio:
                     prefixo = await self._get_prefix(ctx.guild.id)
@@ -386,10 +397,11 @@ class CrystalCodesEngine(commands.Cog):
             await self._flush_logs(guild, interp)
 
     # ── listeners do discord.py — cobrem o subconjunto de eventos com
-    #    integração pronta nesta versão do motor. Os demais eventos
-    #    documentados (tickets, xp_ganho, sorteios, boosts, threads...)
-    #    ainda dependem de um gancho equivalente dentro dos cogs que já
-    #    cuidam desses sistemas — ver /docs/crystal-codes/eventos. ──────────
+    #    integração pronta nesta versão do motor. Tickets já têm gancho
+    #    (ver bloco "tickets" abaixo). Os demais eventos documentados
+    #    (xp_ganho, sorteios, boosts, threads...) ainda dependem de um gancho
+    #    equivalente dentro dos cogs que cuidam desses sistemas — ver
+    #    /docs/crystal-codes/eventos. ──────────
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
@@ -401,7 +413,13 @@ class CrystalCodesEngine(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User):
-        await self._dispatch(guild, "membro_banido", [MembroObj(user), ""])
+        motivo = ""
+        try:
+            entrada = await guild.fetch_ban(user)
+            motivo = entrada.reason or ""
+        except discord.HTTPException:
+            pass  # sem permissão de ver banimentos / já foi revertido
+        await self._dispatch(guild, "membro_banido", [MembroObj(user), motivo])
 
     @commands.Cog.listener()
     async def on_member_unban(self, guild: discord.Guild, user: discord.User):
@@ -412,9 +430,7 @@ class CrystalCodesEngine(commands.Cog):
         if message.author.bot or not message.guild:
             return
 
-        await self._dispatch(message.guild, "mensagem_enviada", [
-            {"texto": message.content, "autor": MembroObj(message.author), "canal": CanalObj(message.channel)},
-        ])
+        await self._dispatch(message.guild, "mensagem_enviada", [MensagemObj(message)])
 
         # ── comandos de prefixo (comando "..." { } dentro de um `modulo`) ──
         if not await self._is_enabled(message.guild.id):
@@ -450,18 +466,67 @@ class CrystalCodesEngine(commands.Cog):
     async def on_message_delete(self, message: discord.Message):
         if not message.guild or (message.author and message.author.bot):
             return
-        await self._dispatch(message.guild, "mensagem_apagada", [
-            {"texto": message.content, "autor": MembroObj(message.author) if message.author else None},
-        ])
+        await self._dispatch(message.guild, "mensagem_apagada", [MensagemObj(message)])
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         guild = self.bot.get_guild(payload.guild_id) if payload.guild_id else None
         if guild is None or payload.member is None or payload.member.bot:
             return
-        await self._dispatch(guild, "reacao_adicionada", [
-            {"emoji": str(payload.emoji)}, MembroObj(payload.member),
-        ])
+        reacao = {"emoji": str(payload.emoji), "mensagem_id": str(payload.message_id)}
+        canal = guild.get_channel_or_thread(payload.channel_id)
+        if canal is not None:
+            reacao["canal"] = CanalObj(canal)
+        await self._dispatch(guild, "reacao_adicionada", [reacao, MembroObj(payload.member)])
+
+    # ── tickets ─────────────────────────────────────────────────────────────
+    # cogs/ticket.py faz `bot.dispatch("crystal_ticket_aberto", guild, doc, usuario)`
+    # (e _reivindicado / _fechado) — aqui a gente traduz o documento do Mongo
+    # num `ticket` da linguagem e dispara o `quando ticket_*` dos Módulos.
+
+    async def _resolver_membro(self, guild: discord.Guild, user_id):
+        if not user_id:
+            return None
+        membro = guild.get_member(user_id)
+        if membro is not None:
+            return membro
+        try:
+            return await guild.fetch_member(user_id)
+        except discord.HTTPException:
+            return None
+
+    async def _dispatch_ticket(self, guild: discord.Guild | None, evento: str, doc: dict, usuario):
+        if guild is None or not doc:
+            return
+        if not await self._is_enabled(guild.id):
+            return
+        program = self._programs.get(guild.id)
+        if program is None or evento not in program.events_index:
+            return  # nenhum Módulo escuta esse evento — nem gasta fetch
+
+        autor = await self._resolver_membro(guild, doc.get("user_id"))
+        if evento == "ticket_reivindicado":
+            ticket = TicketObj(doc, guild, autor=autor, staff=usuario)
+            valores = [ticket, MembroObj(usuario)] if usuario else [ticket, None]
+        elif evento == "ticket_fechado":
+            ticket = TicketObj(doc, guild, autor=autor)
+            valores = [ticket, MembroObj(usuario)] if usuario else [ticket, None]
+        else:  # ticket_aberto
+            ticket = TicketObj(doc, guild, autor=autor)
+            valores = [ticket]
+        await self._dispatch(guild, evento, valores)
+
+    @commands.Cog.listener()
+    async def on_crystal_ticket_aberto(self, guild, doc, usuario=None):
+        await self._dispatch_ticket(guild, "ticket_aberto", doc, usuario)
+
+    @commands.Cog.listener()
+    async def on_crystal_ticket_reivindicado(self, guild, doc, usuario=None):
+        await self._dispatch_ticket(guild, "ticket_reivindicado", doc, usuario)
+
+    @commands.Cog.listener()
+    async def on_crystal_ticket_fechado(self, guild, doc, usuario=None):
+        await self._dispatch_ticket(guild, "ticket_fechado", doc, usuario)
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel):
