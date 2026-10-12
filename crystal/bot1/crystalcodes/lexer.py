@@ -99,7 +99,14 @@ def tokenize(source: str) -> list[Token]:
             start = i
             while i < n and (source[i].isdigit() or source[i] == "."):
                 i += 1
-            tokens.append(Token("NUMBER", float(source[start:i]), line))
+            texto_num = source[start:i]
+            try:
+                # Inteiro sem ponto fica como int de verdade: IDs do Discord
+                # (18-19 dígitos) perderiam precisão se virassem float.
+                valor_num = float(texto_num) if "." in texto_num else int(texto_num)
+            except ValueError:
+                raise CrystalCodesSyntaxError(f"número inválido: {texto_num!r}", line)
+            tokens.append(Token("NUMBER", valor_num, line))
             continue
 
         # identificador / palavra-chave
