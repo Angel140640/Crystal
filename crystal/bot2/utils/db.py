@@ -108,3 +108,9 @@ reputacao = db["reputacao"]
 
 # Notificações de vídeos novos do YouTube (/youtube configurar|ativar|desativar|excluir)
 youtube_config = db["youtube_config"]
+
+temp_roles = db["temp_roles"]
+salas = db["salas"]
+salas_config = db["salas_config"]
+aniversarios = db["aniversarios"]
+aniversarios_config = db["aniversarios_config"]
