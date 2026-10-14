@@ -1,5 +1,5 @@
 """
-temps.py - Cargos temporários + Salas privadas  (MongoDB)
+temps.py - Cargos temporários + Salas privadas + Calls temporárias (TempVoice)  (MongoDB)
 
 Requer: discord.py >= 2.3, motor  |  Intent "members" ligada (Server Members Intent)
 Permissões do bot: Gerenciar Cargos, Gerenciar Canais, Ver Canais, Enviar Mensagens, Conectar
@@ -9,6 +9,9 @@ Collections usadas (utils/db.py):
   temp_roles    cargos temporários ativos
   salas         uma sala privada por documento
   salas_config  config por servidor (_id = guild_id, ativo = bool)
+  tempvoice_config  config do TempVoice (_id = guild_id: ativo, trigger_id, nome, limite)
+  tempvoice         uma call temporária por documento (channel_id, owner_id, allowed[], blocked[])
+Intents: voice_states (já vem no Intents.default()).
 """
 import re
 import time
@@ -324,6 +327,289 @@ class PainelSala(discord.ui.View):
         await interaction.response.send_message(embed=embed_moderadores(self.room), ephemeral=True)
 
 
+# ─────────────────────────── tempvoice (calls temporárias) ───────────────────────────
+
+TV_NOME_PADRAO = "Call de {user}"
+TV_LIMITE_PADRAO = 1
+TV_OWNER = dict(view_channel=True, connect=True, speak=True, stream=True, use_voice_activation=True)
+TV_ALLOW = dict(view_channel=True, connect=True, speak=True)
+TV_IDADE_MIN = 45  # segundos antes de a limpeza apagar uma call vazia recém-criada
+
+
+def nome_da_call(template: Optional[str], user: discord.abc.User) -> str:
+    quem = limpar_nome(user.display_name)
+    nome = re.sub(r"\{user\}", lambda _m: quem, template or TV_NOME_PADRAO, flags=re.I)
+    return limpar_nome(nome)[:100] or "Call"
+
+
+def txt_limite(n) -> str:
+    return "Sem limite" if not n else f"{n} pessoa" + ("" if n == 1 else "s")
+
+
+def embed_tv_config(guild: discord.Guild, cfg: Optional[dict]) -> discord.Embed:
+    cfg = cfg or {}
+    gatilho = guild.get_channel(cfg.get("trigger_id") or 0)
+    e = discord.Embed(title="⚙️ TempVoice", color=COR)
+    e.add_field(name="Status", value="🟢 Ativado" if cfg.get("ativo") else "🔴 Desativado")
+    e.add_field(name="Canal gatilho", value=gatilho.mention if gatilho else "_não definido_")
+    e.add_field(name="Nome da call", value=f"`{cfg.get('nome') or TV_NOME_PADRAO}`", inline=False)
+    e.add_field(name="Limite padrão", value=txt_limite(cfg.get("limite", TV_LIMITE_PADRAO)))
+    e.set_footer(text="Use {user} no nome para o username de quem criou a call")
+    return e
+
+
+def embed_call(doc: dict, canal: Optional[discord.VoiceChannel]) -> discord.Embed:
+    e = discord.Embed(title="🎙 Opções da call", color=COR)
+    e.add_field(name="Call", value=canal.mention if canal else "—")
+    e.add_field(name="Dono", value=f"<@{doc['owner_id']}>")
+    e.add_field(name="Limite", value=txt_limite(canal.user_limit if canal else 0))
+    status = getattr(canal, "status", None)
+    if status:
+        e.add_field(name="Status", value=status, inline=False)
+    e.add_field(name="Permitidos", value=str(len(doc.get("allowed", []))))
+    e.add_field(name="Bloqueados", value=str(len(doc.get("blocked", []))))
+    return e
+
+
+class PainelTempVoice(discord.ui.View):
+    """Painel do /tempvoice configurar."""
+
+    def __init__(self, cog: "Temps", autor_id: int, guild: discord.Guild):
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.autor_id = autor_id
+        self.guild = guild
+        self.cfg: dict = {}
+
+    async def carregar(self):
+        self.cfg = await self.cog.col_tv_cfg.find_one({"_id": self.guild.id}) or {}
+        ativo = bool(self.cfg.get("ativo"))
+        self.alternar.label = "Desativar" if ativo else "Ativar"
+        self.alternar.style = discord.ButtonStyle.danger if ativo else discord.ButtonStyle.success
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.autor_id or not interaction.user.guild_permissions.manage_guild:
+            await interaction.response.send_message("❌ Esse painel não é seu.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.select(cls=discord.ui.ChannelSelect, channel_types=[discord.ChannelType.voice],
+                       placeholder="Canal que cria a call quando alguém entra", row=0)
+    async def escolher(self, interaction: discord.Interaction, select: discord.ui.ChannelSelect):
+        escolhido = select.values[0]
+        await self.cog.col_tv_cfg.update_one(
+            {"_id": self.guild.id}, {"$set": {"trigger_id": escolhido.id}}, upsert=True)
+        await self.carregar()
+        await interaction.response.edit_message(embed=embed_tv_config(self.guild, self.cfg), view=self)
+        real = self.guild.get_channel(escolhido.id)
+        if real is not None:
+            p = (real.category or real).permissions_for(self.guild.me)
+            falta = [n for n, ok in (("Gerenciar Canais", p.manage_channels), ("Mover Membros", p.move_members),
+                                     ("Gerenciar Cargos", p.manage_roles)) if not ok]
+            if falta:
+                await interaction.followup.send(
+                    f"⚠️ Eu preciso de **{', '.join(falta)}** nessa categoria para criar as calls.", ephemeral=True)
+
+    @discord.ui.button(label="Nome da call", emoji="✏️", style=discord.ButtonStyle.primary, row=1)
+    async def nome(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(ModalConfigTV(self, "nome"))
+
+    @discord.ui.button(label="Limite padrão", emoji="👥", style=discord.ButtonStyle.primary, row=1)
+    async def limite(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(ModalConfigTV(self, "limite"))
+
+    @discord.ui.button(label="Ativar", style=discord.ButtonStyle.success, row=1)
+    async def alternar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        novo = not self.cfg.get("ativo")
+        await self.cog.col_tv_cfg.update_one({"_id": self.guild.id}, {"$set": {"ativo": novo}}, upsert=True)
+        await self.carregar()
+        await interaction.response.edit_message(embed=embed_tv_config(self.guild, self.cfg), view=self)
+
+
+class ModalConfigTV(discord.ui.Modal):
+    def __init__(self, painel: PainelTempVoice, campo: str):
+        super().__init__(title="Nome da call" if campo == "nome" else "Limite padrão")
+        self.painel = painel
+        self.campo = campo
+        if campo == "nome":
+            self.inp = discord.ui.TextInput(label="Nome ({user} = username)", max_length=100,
+                                            default=painel.cfg.get("nome") or TV_NOME_PADRAO)
+        else:
+            self.inp = discord.ui.TextInput(label="Limite (0 = sem limite, máx. 99)", max_length=2,
+                                            default=str(painel.cfg.get("limite", TV_LIMITE_PADRAO)))
+        self.add_item(self.inp)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        p = self.painel
+        if self.campo == "nome":
+            valor = limpar_nome(self.inp.value)
+            if not valor:
+                return await erro(interaction, "O nome não pode ficar vazio.")
+        else:
+            try:
+                valor = int(self.inp.value.strip())
+            except ValueError:
+                valor = -1
+            if not 0 <= valor <= 99:
+                return await erro(interaction, "O limite precisa ser um número de 0 a 99.")
+        await interaction.response.defer()
+        await p.cog.col_tv_cfg.update_one({"_id": p.guild.id}, {"$set": {self.campo: valor}}, upsert=True)
+        await p.carregar()
+        await interaction.edit_original_response(embed=embed_tv_config(p.guild, p.cfg), view=p)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        await erro(interaction, "Não consegui salvar.")
+
+
+class EscolherUsuarios(discord.ui.View):
+    """Seletor de usuários usado pelas opções adicionar/remover/transferir."""
+
+    def __init__(self, autor_id: int, acao, placeholder: str, maximo: int = 1):
+        super().__init__(timeout=120)
+        self.autor_id = autor_id
+        self.acao = acao
+        self.sel = discord.ui.UserSelect(placeholder=placeholder, min_values=1, max_values=maximo)
+        self.sel.callback = self._cb
+        self.add_item(self.sel)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.autor_id:
+            await interaction.response.send_message("Esse seletor não é seu.", ephemeral=True)
+            return False
+        return True
+
+    async def _cb(self, interaction: discord.Interaction):
+        await self.acao(interaction, list(self.sel.values))
+
+
+class ModalEditarCall(discord.ui.Modal):
+    def __init__(self, cog: "Temps", canal: discord.VoiceChannel):
+        super().__init__(title="Editar call")
+        self.cog = cog
+        self.canal_id = canal.id
+        self.nome = discord.ui.TextInput(label="Nome da call", default=canal.name, max_length=100)
+        self.status = discord.ui.TextInput(label="Status da call (deixe vazio para limpar)", required=False,
+                                           max_length=500, style=discord.TextStyle.paragraph,
+                                           default=getattr(canal, "status", None) or "")
+        self.add_item(self.nome)
+        self.add_item(self.status)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        doc, canal = await self.cog._tv_contexto(interaction, self.canal_id)
+        if doc is None:
+            return
+        await interaction.response.defer(ephemeral=True)
+        falhas = []
+        nome = limpar_nome(self.nome.value)[:100]
+        if nome and nome != canal.name:
+            try:
+                await canal.edit(name=nome, reason=f"Call editada por {interaction.user}")
+            except discord.HTTPException as e:
+                falhas.append(f"Nome: {e.text or e} (o Discord limita a 2 renomeações a cada 10 min)")
+        novo_status = self.status.value.strip()
+        if novo_status != (getattr(canal, "status", None) or ""):
+            try:
+                await canal.edit(status=novo_status or None, reason=f"Status editado por {interaction.user}")
+            except TypeError:
+                falhas.append("Status: precisa do discord.py 2.5 ou mais novo.")
+            except discord.HTTPException as e:
+                falhas.append(f"Status: {e.text or e}")
+        if falhas:
+            await interaction.followup.send("⚠️ " + "\n".join(falhas), ephemeral=True)
+        else:
+            await interaction.followup.send("✅ Call atualizada.", ephemeral=True)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        await erro(interaction, "Não consegui editar a call.")
+
+
+class ModalLimiteCall(discord.ui.Modal):
+    def __init__(self, cog: "Temps", canal: discord.VoiceChannel):
+        super().__init__(title="Limite de pessoas")
+        self.cog = cog
+        self.canal_id = canal.id
+        self.inp = discord.ui.TextInput(label="Limite (0 = sem limite, máx. 99)", max_length=2,
+                                        default=str(canal.user_limit))
+        self.add_item(self.inp)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        doc, canal = await self.cog._tv_contexto(interaction, self.canal_id)
+        if doc is None:
+            return
+        try:
+            n = int(self.inp.value.strip())
+        except ValueError:
+            n = -1
+        if not 0 <= n <= 99:
+            return await erro(interaction, "O limite precisa ser um número de 0 a 99.")
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await canal.edit(user_limit=n, reason=f"Limite definido por {interaction.user}")
+        except discord.HTTPException as e:
+            return await interaction.followup.send(f"❌ Não consegui mudar o limite: {e.text or e}", ephemeral=True)
+        await interaction.followup.send(f"✅ Limite da call: **{txt_limite(n)}**.", ephemeral=True)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        await erro(interaction, "Não consegui definir o limite.")
+
+
+class PainelCall(discord.ui.View):
+    """Painel do /tempvoice opções (as permissões são checadas a cada clique)."""
+
+    def __init__(self, cog: "Temps", channel_id: int):
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.channel_id = channel_id
+
+    def _seletor(self, interaction, acao, placeholder, maximo):
+        return EscolherUsuarios(interaction.user.id, acao, placeholder, maximo)
+
+    @discord.ui.button(label="Adicionar membro", emoji="➕", style=discord.ButtonStyle.success, row=0)
+    async def adicionar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        doc, _ = await self.cog._tv_contexto(interaction, self.channel_id)
+        if doc is None:
+            return
+        v = self._seletor(interaction, lambda i, u: self.cog.tv_adicionar(i, self.channel_id, u),
+                          "Quem pode entrar na call?", 10)
+        await interaction.response.send_message("Escolha quem vai poder entrar:", view=v, ephemeral=True)
+
+    @discord.ui.button(label="Remover membro", emoji="➖", style=discord.ButtonStyle.danger, row=0)
+    async def remover(self, interaction: discord.Interaction, button: discord.ui.Button):
+        doc, _ = await self.cog._tv_contexto(interaction, self.channel_id)
+        if doc is None:
+            return
+        v = self._seletor(interaction, lambda i, u: self.cog.tv_remover(i, self.channel_id, u),
+                          "Quem não pode mais entrar?", 10)
+        await interaction.response.send_message("Escolha quem será barrado:", view=v, ephemeral=True)
+
+    @discord.ui.button(label="Transferir", emoji="🔁", style=discord.ButtonStyle.primary, row=0)
+    async def transferir(self, interaction: discord.Interaction, button: discord.ui.Button):
+        doc, _ = await self.cog._tv_contexto(interaction, self.channel_id)
+        if doc is None:
+            return
+        v = self._seletor(interaction, lambda i, u: self.cog.tv_transferir(i, self.channel_id, u),
+                          "Novo dono da call", 1)
+        await interaction.response.send_message("Escolha o novo dono:", view=v, ephemeral=True)
+
+    @discord.ui.button(label="Reivindicar posse", emoji="👑", style=discord.ButtonStyle.secondary, row=1)
+    async def reivindicar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.cog.tv_reivindicar(interaction, self.channel_id)
+
+    @discord.ui.button(label="Editar call", emoji="✏️", style=discord.ButtonStyle.secondary, row=1)
+    async def editar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        doc, canal = await self.cog._tv_contexto(interaction, self.channel_id)
+        if doc is None:
+            return
+        await interaction.response.send_modal(ModalEditarCall(self.cog, canal))
+
+    @discord.ui.button(label="Definir limite", emoji="👥", style=discord.ButtonStyle.secondary, row=1)
+    async def limite(self, interaction: discord.Interaction, button: discord.ui.Button):
+        doc, canal = await self.cog._tv_contexto(interaction, self.channel_id)
+        if doc is None:
+            return
+        await interaction.response.send_modal(ModalLimiteCall(self.cog, canal))
+
+
 # ─────────────────────────── cog ───────────────────────────
 
 class Temps(commands.Cog):
@@ -332,8 +618,16 @@ class Temps(commands.Cog):
         self.col_roles = get_col("temp_roles")
         self.col_salas = get_col("salas")
         self.col_cfg = get_col("salas_config")
+        self.col_tv_cfg = get_col("tempvoice_config")
+        self.col_tv = get_col("tempvoice")
 
     async def cog_load(self):
+        try:
+            await self.col_tv.create_index("channel_id", unique=True)
+            await self.col_tv.create_index([("guild_id", 1), ("owner_id", 1)], unique=True)
+        except Exception as e:
+            print(f"[temps] não consegui criar os índices do tempvoice: {e!r}")
+        self.limpar_calls.start()
         try:
             await self.col_roles.create_index([("guild_id", 1), ("user_id", 1), ("role_id", 1)], unique=True)
             await self.col_roles.create_index("expires_at")
@@ -347,6 +641,7 @@ class Temps(commands.Cog):
 
     async def cog_unload(self):
         self.expirar.cancel()
+        self.limpar_calls.cancel()
 
     # ───────────── cargos temporários ─────────────
 
