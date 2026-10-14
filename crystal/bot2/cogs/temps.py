@@ -363,9 +363,8 @@ def embed_call(doc: dict, canal: Optional[discord.VoiceChannel]) -> discord.Embe
     e.add_field(name="Call", value=canal.mention if canal else "—")
     e.add_field(name="Dono", value=f"<@{doc['owner_id']}>")
     e.add_field(name="Limite", value=txt_limite(canal.user_limit if canal else 0))
-    status = getattr(canal, "status", None)
-    if status:
-        e.add_field(name="Status", value=status, inline=False)
+    if doc.get("status"):
+        e.add_field(name="Status", value=doc["status"], inline=False)
     e.add_field(name="Permitidos", value=str(len(doc.get("allowed", []))))
     e.add_field(name="Bloqueados", value=str(len(doc.get("blocked", []))))
     return e
@@ -482,15 +481,27 @@ class EscolherUsuarios(discord.ui.View):
         await self.acao(interaction, list(self.sel.values))
 
 
+async def definir_status_call(bot: commands.Bot, canal: discord.VoiceChannel, status: Optional[str], motivo: str):
+    """Status da call (o texto que aparece embaixo do nome). O discord.py não expõe isso no canal,
+    então chamamos o endpoint direto; funciona em versões novas e antigas."""
+    http = bot.http
+    if hasattr(http, "edit_voice_channel_status"):
+        await http.edit_voice_channel_status(status, channel_id=canal.id, reason=motivo)
+    else:
+        rota = discord.http.Route("PUT", "/channels/{channel_id}/voice-status", channel_id=canal.id)
+        await http.request(rota, json={"status": status}, reason=motivo)
+
+
 class ModalEditarCall(discord.ui.Modal):
-    def __init__(self, cog: "Temps", canal: discord.VoiceChannel):
+    def __init__(self, cog: "Temps", canal: discord.VoiceChannel, doc: dict):
         super().__init__(title="Editar call")
         self.cog = cog
         self.canal_id = canal.id
+        self.status_atual = doc.get("status") or ""
         self.nome = discord.ui.TextInput(label="Nome da call", default=canal.name, max_length=100)
         self.status = discord.ui.TextInput(label="Status da call (deixe vazio para limpar)", required=False,
                                            max_length=500, style=discord.TextStyle.paragraph,
-                                           default=getattr(canal, "status", None) or "")
+                                           default=self.status_atual)
         self.add_item(self.nome)
         self.add_item(self.status)
 
@@ -507,13 +518,14 @@ class ModalEditarCall(discord.ui.Modal):
             except discord.HTTPException as e:
                 falhas.append(f"Nome: {e.text or e} (o Discord limita a 2 renomeações a cada 10 min)")
         novo_status = self.status.value.strip()
-        if novo_status != (getattr(canal, "status", None) or ""):
+        if novo_status != (doc.get("status") or ""):
             try:
-                await canal.edit(status=novo_status or None, reason=f"Status editado por {interaction.user}")
-            except TypeError:
-                falhas.append("Status: precisa do discord.py 2.5 ou mais novo.")
+                await definir_status_call(self.cog.bot, canal, novo_status or None,
+                                          f"Status editado por {interaction.user}")
+                await self.cog.col_tv.update_one({"channel_id": self.canal_id},
+                                                 {"$set": {"status": novo_status or None}})
             except discord.HTTPException as e:
-                falhas.append(f"Status: {e.text or e}")
+                falhas.append(f"Status: {e.text or e} (o bot precisa da permissão **Definir Status do Canal de Voz**)")
         if falhas:
             await interaction.followup.send("⚠️ " + "\n".join(falhas), ephemeral=True)
         else:
@@ -600,7 +612,7 @@ class PainelCall(discord.ui.View):
         doc, canal = await self.cog._tv_contexto(interaction, self.channel_id)
         if doc is None:
             return
-        await interaction.response.send_modal(ModalEditarCall(self.cog, canal))
+        await interaction.response.send_modal(ModalEditarCall(self.cog, canal, doc))
 
     @discord.ui.button(label="Definir limite", emoji="👥", style=discord.ButtonStyle.secondary, row=1)
     async def limite(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1073,8 +1085,350 @@ class Temps(commands.Cog):
 
     # ----- limpeza automática -----
 
+    # ───────────── tempvoice (calls temporárias) ─────────────
+
+    tempvoice = app_commands.Group(name="tempvoice", description="Calls de voz temporárias", guild_only=True)
+
+    async def _tv_contexto(self, interaction: discord.Interaction, channel_id: int, so_dono: bool = True):
+        """Confere se a call ainda existe e (opcional) se quem clicou é o dono."""
+        doc = await self.col_tv.find_one({"channel_id": channel_id})
+        canal = interaction.guild.get_channel(channel_id) if interaction.guild else None
+        if doc is None or canal is None:
+            await erro(interaction, "Essa call não existe mais.")
+            return None, None
+        if so_dono and doc["owner_id"] != interaction.user.id:
+            await erro(interaction, "Apenas o **dono** da call pode fazer isso. "
+                                    "Se o dono saiu, entre na call e use **Reivindicar posse**.")
+            return None, None
+        return doc, canal
+
+    async def _call_do_usuario(self, interaction: discord.Interaction):
+        voz = getattr(interaction.user, "voice", None)
+        if voz and voz.channel:
+            doc = await self.col_tv.find_one({"channel_id": voz.channel.id})
+            if doc:
+                return doc
+        return await self.col_tv.find_one({"guild_id": interaction.guild_id, "owner_id": interaction.user.id})
+
+    async def _apagar_call(self, guild: discord.Guild, doc: dict, motivo: str):
+        # apaga do banco primeiro: o evento de saída que vem depois não acha mais a call
+        await self.col_tv.delete_one({"_id": doc["_id"]})
+        canal = guild.get_channel(doc["channel_id"])
+        if canal:
+            try:
+                await canal.delete(reason=motivo)
+            except discord.HTTPException:
+                pass
+
+    async def _criar_call(self, guild: discord.Guild, membro: discord.Member, cfg: dict):
+        """Cria a call do membro. Retorna (canal, ja_existia, mensagem_de_erro)."""
+        existente = await self.col_tv.find_one({"guild_id": guild.id, "owner_id": membro.id})
+        if existente:
+            canal = guild.get_channel(existente["channel_id"])
+            if canal:
+                return canal, True, None
+            await self.col_tv.delete_one({"_id": existente["_id"]})
+
+        gatilho = guild.get_channel(cfg.get("trigger_id") or 0)
+        categoria = gatilho.category if gatilho else None
+        ow = dict(categoria.overwrites) if categoria else {}  # herda quem pode ver a categoria
+        ow[guild.me] = discord.PermissionOverwrite(
+            view_channel=True, connect=True, speak=True, manage_channels=True, manage_roles=True, move_members=True)
+        ow[membro] = discord.PermissionOverwrite(**TV_OWNER)
+        try:
+            canal = await guild.create_voice_channel(
+                nome_da_call(cfg.get("nome"), membro), category=categoria, overwrites=ow,
+                user_limit=cfg.get("limite", TV_LIMITE_PADRAO), reason=f"Call temporária de {membro}")
+        except discord.Forbidden:
+            return None, False, "Não tenho permissão de **Gerenciar Canais/Cargos** para criar a call."
+        except discord.HTTPException as e:
+            return None, False, f"Falha ao criar a call: {e.text or e}"
+        try:
+            await self.col_tv.insert_one({
+                "guild_id": guild.id, "channel_id": canal.id, "owner_id": membro.id,
+                "allowed": [], "blocked": [], "created_at": time.time(),
+            })
+        except DuplicateKeyError:  # duas criações ao mesmo tempo
+            try:
+                await canal.delete()
+            except discord.HTTPException:
+                pass
+            outro = await self.col_tv.find_one({"guild_id": guild.id, "owner_id": membro.id})
+            existente_canal = guild.get_channel(outro["channel_id"]) if outro else None
+            if existente_canal:
+                return existente_canal, True, None
+            return None, False, "Não consegui registrar a call. Tente de novo."
+        return canal, False, None
+
+    # ----- comandos -----
+
+    @tempvoice.command(name="configurar", description="Abre o painel de configuração do TempVoice")
+    async def tv_configurar(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.manage_guild:
+            return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
+        view = PainelTempVoice(self, interaction.user.id, interaction.guild)
+        await view.carregar()
+        await interaction.response.send_message(embed=embed_tv_config(interaction.guild, view.cfg),
+                                                view=view, ephemeral=True)
+
+    @tempvoice.command(name="ativar", description="Ativa o TempVoice neste servidor")
+    async def tv_ativar(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.manage_guild:
+            return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
+        await self.col_tv_cfg.update_one({"_id": interaction.guild_id}, {"$set": {"ativo": True}}, upsert=True)
+        cfg = await self.col_tv_cfg.find_one({"_id": interaction.guild_id})
+        aviso = "" if cfg.get("trigger_id") else "\n⚠️ Ainda falta escolher o canal gatilho em `/tempvoice configurar`."
+        await interaction.response.send_message("✅ TempVoice **ativado**." + aviso)
+
+    @tempvoice.command(name="desativar", description="Desativa o TempVoice neste servidor")
+    async def tv_desativar(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.manage_guild:
+            return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
+        await self.col_tv_cfg.update_one({"_id": interaction.guild_id}, {"$set": {"ativo": False}}, upsert=True)
+        await interaction.response.send_message(
+            "🔒 TempVoice **desativado**. Ninguém cria novas calls; as que já existem somem quando esvaziarem.")
+
+    @tempvoice.command(name="criar", description="Cria uma call temporária manualmente")
+    async def tv_criar(self, interaction: discord.Interaction):
+        cfg = await self.col_tv_cfg.find_one({"_id": interaction.guild_id}) or {}
+        if not cfg.get("ativo"):
+            return await erro(interaction, "O TempVoice está desativado neste servidor. Um admin pode ativar com `/tempvoice ativar`.")
+        await interaction.response.defer(ephemeral=True)
+        canal, existia, err = await self._criar_call(interaction.guild, interaction.user, cfg)
+        if err:
+            return await interaction.followup.send(f"❌ {err}", ephemeral=True)
+        movido = False
+        voz = interaction.user.voice
+        if voz and voz.channel and voz.channel.id != canal.id:
+            try:
+                await interaction.user.move_to(canal)
+                movido = True
+            except discord.HTTPException:
+                pass
+        if existia:
+            msg = f"Você já tem uma call: {canal.mention}"
+        else:
+            msg = f"✅ Call criada: {canal.mention}"
+        if not movido and not (voz and voz.channel and voz.channel.id == canal.id):
+            msg += "\nEntre nela em até 45 segundos, senão ela é apagada por estar vazia."
+        await interaction.followup.send(msg, ephemeral=True)
+
+    @tempvoice.command(name="excluir", description="Exclui sua call temporária")
+    async def tv_excluir(self, interaction: discord.Interaction):
+        doc = await self._call_do_usuario(interaction)
+        if doc is None:
+            return await erro(interaction, "Você não está em uma call temporária nem tem uma.")
+        if doc["owner_id"] != interaction.user.id:
+            return await erro(interaction, "Apenas o **dono** da call pode excluí-la.")
+        v = Confirmar(interaction.user.id)
+        await interaction.response.send_message(
+            "⚠️ Tem certeza? A call será apagada e quem estiver nela será desconectado.", view=v, ephemeral=True)
+        await v.wait()
+        if not v.resultado:
+            return await interaction.edit_original_response(content="Cancelado.", view=None)
+        await interaction.edit_original_response(content="🗑 Call excluída.", view=None)
+        atual = await self.col_tv.find_one({"_id": doc["_id"]})
+        if atual:
+            await self._apagar_call(interaction.guild, atual, f"Call excluída por {interaction.user}")
+
+    @tempvoice.command(name="opções", description="Abre o painel de opções da call")
+    async def tv_opcoes(self, interaction: discord.Interaction):
+        doc = await self._call_do_usuario(interaction)
+        if doc is None:
+            return await erro(interaction, "Você não está em uma call temporária nem tem uma.")
+        canal = interaction.guild.get_channel(doc["channel_id"])
+        await interaction.response.send_message(
+            embed=embed_call(doc, canal), view=PainelCall(self, doc["channel_id"]), ephemeral=True)
+
+    # ----- ações do painel -----
+
+    async def tv_adicionar(self, interaction: discord.Interaction, channel_id: int, usuarios: list):
+        doc, canal = await self._tv_contexto(interaction, channel_id)
+        if doc is None:
+            return
+        alvos = [u for u in usuarios if not u.bot and u.id != doc["owner_id"]]
+        if not alvos:
+            return await erro(interaction, "Escolha alguém que não seja o dono nem um bot.")
+        await interaction.response.defer()
+        feitos = []
+        for m in alvos:
+            try:
+                await canal.set_permissions(m, overwrite=discord.PermissionOverwrite(**TV_ALLOW),
+                                            reason=f"Permitido por {interaction.user}")
+                feitos.append(m)
+            except discord.HTTPException:
+                continue
+        if not feitos:
+            return await interaction.edit_original_response(
+                content="❌ Não consegui alterar as permissões da call.", view=None)
+        ids = [m.id for m in feitos]
+        await self.col_tv.update_one({"channel_id": channel_id}, {
+            "$addToSet": {"allowed": {"$each": ids}}, "$pull": {"blocked": {"$in": ids}}})
+        doc = await self.col_tv.find_one({"channel_id": channel_id})
+        nota = ""
+        precisa = 1 + len(doc["allowed"])
+        if canal.user_limit and canal.user_limit < precisa:
+            try:
+                await canal.edit(user_limit=min(precisa, 99), reason="Ajuste de limite para os membros permitidos")
+                nota = f"\nO limite subiu para **{min(precisa, 99)}** para caberem os membros permitidos."
+            except discord.HTTPException:
+                nota = "\n⚠️ O limite da call está baixo demais e eu não consegui aumentar. Use **Definir limite**."
+        await interaction.edit_original_response(
+            content=f"✅ {', '.join(m.mention for m in feitos)} agora pode(m) entrar na call.{nota}", view=None)
+
+    async def tv_remover(self, interaction: discord.Interaction, channel_id: int, usuarios: list):
+        doc, canal = await self._tv_contexto(interaction, channel_id)
+        if doc is None:
+            return
+        alvos = [u for u in usuarios if not u.bot and u.id != doc["owner_id"]]
+        if not alvos:
+            return await erro(interaction, "Escolha alguém que não seja o dono nem um bot.")
+        await interaction.response.defer()
+        feitos = []
+        for m in alvos:
+            try:
+                await canal.set_permissions(m, overwrite=discord.PermissionOverwrite(connect=False),
+                                            reason=f"Barrado por {interaction.user}")
+                feitos.append(m)
+            except discord.HTTPException:
+                continue
+            membro = interaction.guild.get_member(m.id)
+            if membro is not None and membro in canal.members:
+                try:
+                    await membro.move_to(None, reason=f"Removido da call por {interaction.user}")
+                except discord.HTTPException:
+                    pass
+        if not feitos:
+            return await interaction.edit_original_response(
+                content="❌ Não consegui alterar as permissões da call.", view=None)
+        ids = [m.id for m in feitos]
+        await self.col_tv.update_one({"channel_id": channel_id}, {
+            "$addToSet": {"blocked": {"$each": ids}}, "$pull": {"allowed": {"$in": ids}}})
+        await interaction.edit_original_response(
+            content=f"✅ {', '.join(m.mention for m in feitos)} não pode(m) mais entrar na call.", view=None)
+
+    async def _tv_passar_posse(self, guild: discord.Guild, doc: dict, canal, novo: discord.Member) -> Optional[str]:
+        """Troca o dono. Retorna uma mensagem de erro, ou None se deu certo."""
+        if await self.col_tv.find_one({"guild_id": guild.id, "owner_id": novo.id}):
+            return f"{novo.mention} já é dono de outra call."
+        antigo_id = doc["owner_id"]
+        try:
+            await self.col_tv.update_one({"channel_id": canal.id}, {
+                "$set": {"owner_id": novo.id}, "$pull": {"allowed": novo.id, "blocked": novo.id}})
+        except DuplicateKeyError:
+            return f"{novo.mention} já é dono de outra call."
+        await self.col_tv.update_one({"channel_id": canal.id}, {"$addToSet": {"allowed": antigo_id}})
+        try:
+            await canal.set_permissions(novo, overwrite=discord.PermissionOverwrite(**TV_OWNER),
+                                        reason="Nova posse da call")
+            await canal.set_permissions(discord.Object(id=antigo_id),
+                                        overwrite=discord.PermissionOverwrite(**TV_ALLOW),
+                                        reason="Antigo dono da call")
+        except discord.HTTPException:
+            return "A posse mudou, mas não consegui ajustar todas as permissões do canal."
+        return None
+
+    async def tv_transferir(self, interaction: discord.Interaction, channel_id: int, usuarios: list):
+        doc, canal = await self._tv_contexto(interaction, channel_id)
+        if doc is None:
+            return
+        alvo = usuarios[0]
+        if alvo.bot:
+            return await erro(interaction, "Bots não podem ser donos de call.")
+        if alvo.id == doc["owner_id"]:
+            return await erro(interaction, "Essa pessoa já é a dona da call.")
+        membro = interaction.guild.get_member(alvo.id)
+        if membro is None:
+            return await erro(interaction, "Essa pessoa não está no servidor.")
+        await interaction.response.defer()
+        err = await self._tv_passar_posse(interaction.guild, doc, canal, membro)
+        if err and not err.startswith("A posse mudou"):
+            return await interaction.edit_original_response(content=f"❌ {err}", view=None)
+        await interaction.edit_original_response(
+            content=f"👑 {membro.mention} é o novo dono da call." + (f"\n⚠️ {err}" if err else ""), view=None)
+
+    async def tv_reivindicar(self, interaction: discord.Interaction, channel_id: int):
+        doc, canal = await self._tv_contexto(interaction, channel_id, so_dono=False)
+        if doc is None:
+            return
+        user = interaction.user
+        if doc["owner_id"] == user.id:
+            return await erro(interaction, "Você já é o dono dessa call.")
+        voz = getattr(user, "voice", None)
+        if not (voz and voz.channel and voz.channel.id == channel_id):
+            return await erro(interaction, "Você precisa estar dentro da call para reivindicar a posse.")
+        if any(m.id == doc["owner_id"] for m in canal.members):
+            return await erro(interaction, "O dono ainda está na call. Peça para ele transferir a posse.")
+        await interaction.response.defer(ephemeral=True)
+        err = await self._tv_passar_posse(interaction.guild, doc, canal, user)
+        if err and not err.startswith("A posse mudou"):
+            return await interaction.followup.send(f"❌ {err}", ephemeral=True)
+        await interaction.followup.send("👑 Agora você é o dono da call." + (f"\n⚠️ {err}" if err else ""),
+                                        ephemeral=True)
+
+    # ----- gatilho de voz e limpeza -----
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState,
+                                    after: discord.VoiceState):
+        if member.bot or before.channel == after.channel:
+            return
+        try:
+            # primeiro a saída (apaga call vazia), depois a entrada (cria a nova)
+            if before.channel is not None:
+                doc = await self.col_tv.find_one({"channel_id": before.channel.id})
+                if doc and not before.channel.members:
+                    await self._apagar_call(member.guild, doc, "Call temporária vazia")
+            if after.channel is not None:
+                cfg = await self.col_tv_cfg.find_one({"_id": member.guild.id})
+                if cfg and cfg.get("ativo") and cfg.get("trigger_id") == after.channel.id:
+                    canal, _, err = await self._criar_call(member.guild, member, cfg)
+                    if err:
+                        print(f"[temps] tempvoice: {err}")
+                    elif canal is not None:
+                        try:
+                            await member.move_to(canal, reason="Call temporária")
+                        except discord.HTTPException:
+                            novo = await self.col_tv.find_one({"channel_id": canal.id})
+                            if novo and not canal.members:
+                                await self._apagar_call(member.guild, novo, "Dono saiu antes de entrar na call")
+        except Exception as e:
+            print(f"[temps] erro no tempvoice: {e!r}")
+
+    @tasks.loop(seconds=30)
+    async def limpar_calls(self):
+        """Apaga calls vazias que escaparam (bot reiniciou, criada por /tempvoice criar e ninguém entrou...)."""
+        gids = [g.id for g in self.bot.guilds]
+        if not gids:
+            return
+        try:
+            docs = await self.col_tv.find({"guild_id": {"$in": gids}}).to_list(1000)
+        except Exception as e:
+            print(f"[temps] erro ao consultar calls: {e!r}")
+            return
+        for doc in docs:
+            try:
+                guild = self.bot.get_guild(doc["guild_id"])
+                canal = guild.get_channel(doc["channel_id"]) if guild else None
+                if canal is None:
+                    await self.col_tv.delete_one({"_id": doc["_id"]})
+                elif not canal.members and time.time() - doc.get("created_at", 0) > TV_IDADE_MIN:
+                    await self._apagar_call(guild, doc, "Call temporária vazia")
+            except Exception as e:
+                print(f"[temps] erro ao limpar call: {e!r}")
+
+    @limpar_calls.before_loop
+    async def _antes_limpar_calls(self):
+        await self.bot.wait_until_ready()
+
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        try:
+            await self.col_tv.delete_one({"channel_id": channel.id})
+            await self.col_tv_cfg.update_one(
+                {"_id": channel.guild.id, "trigger_id": channel.id}, {"$unset": {"trigger_id": ""}})
+        except Exception as e:
+            print(f"[temps] erro na limpeza do tempvoice: {e!r}")
         try:
             room = await self.col_salas.find_one({"guild_id": channel.guild.id, "$or": [
                 {"category_id": channel.id}, {"text_id": channel.id}, {"voice_id": channel.id}]})
