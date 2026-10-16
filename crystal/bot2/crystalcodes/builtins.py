@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import random
 import re
+import time
 import unicodedata
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -34,7 +35,9 @@ LIMITE_MENSAGEM = 2000  # limite de caracteres de uma mensagem do Discord
 def _norm(texto) -> str:
     """Normaliza pra comparar nomes: sem acento, sem maiúscula, sem '#'."""
     t = unicodedata.normalize("NFKD", str(texto)).casefold().strip().lstrip("#").strip()
-    return "".join(c for c in t if not unicodedata.combining(c))
+    # tira acentos e também os seletores de emoji (U+FE0E/U+FE0F): "🛡️" e "🛡"
+    # são o mesmo emoji pro olho humano, mas bytes diferentes pro Discord.
+    return "".join(c for c in t if not unicodedata.combining(c) and c not in ("\ufe0e", "\ufe0f"))
 
 
 def _extrair_id(valor):
@@ -149,11 +152,12 @@ async def _enviar_texto(interp, canal, texto, line):
         raise CrystalCodesRuntimeError("o texto da mensagem está vazio", line)
     await interp.checar_orcamento(line)
     try:
-        await canal.send(texto[:LIMITE_MENSAGEM])
+        enviada = await canal.send(texto[:LIMITE_MENSAGEM])
     except discord.Forbidden:
         raise CrystalCodesRuntimeError(
             f"o bot não tem permissão para enviar mensagens em #{getattr(canal, 'name', canal)}", line,
         )
+    return MensagemObj(enviada)
 
 
 async def _enviar_embed(interp, canal, embed, line):
@@ -161,11 +165,12 @@ async def _enviar_embed(interp, canal, embed, line):
         raise CrystalCodesRuntimeError("'embed' precisa vir de criar_embed(...)", line)
     await interp.checar_orcamento(line)
     try:
-        await canal.send(embed=embed)
+        enviada = await canal.send(embed=embed)
     except discord.Forbidden:
         raise CrystalCodesRuntimeError(
             f"o bot não tem permissão para enviar mensagens em #{getattr(canal, 'name', canal)}", line,
         )
+    return MensagemObj(enviada)
 
 
 # ── mensagens ─────────────────────────────────────────────────────────────────
@@ -173,15 +178,13 @@ async def _enviar_embed(interp, canal, embed, line):
 async def _f_enviar(interp, env, args, kwargs, line):
     canal = _resolve_channel(interp, _kw(kwargs, args, "canal", 0))
     texto = _kw(kwargs, args, "texto", 1, "")
-    await _enviar_texto(interp, canal, texto, line)
-    return None
+    return await _enviar_texto(interp, canal, texto, line)
 
 
 async def _f_enviar_embed(interp, env, args, kwargs, line):
     canal = _resolve_channel(interp, _kw(kwargs, args, "canal", 0))
     embed = _kw(kwargs, args, "embed", 1)
-    await _enviar_embed(interp, canal, embed, line)
-    return None
+    return await _enviar_embed(interp, canal, embed, line)
 
 
 # ── funções de ambiente do ticket ────────────────────────────────────────────
@@ -193,16 +196,14 @@ async def _f_enviar_ticket(interp, env, args, kwargs, line):
     """enviar_ticket(ticket, texto: "...") — manda texto no canal do ticket."""
     ticket = _resolve_ticket(args[0] if args else _kw(kwargs, args, "ticket"))
     texto = _kw(kwargs, args, "texto", 1, "")
-    await _enviar_texto(interp, _resolve_channel(interp, ticket), texto, line)
-    return None
+    return await _enviar_texto(interp, _resolve_channel(interp, ticket), texto, line)
 
 
 async def _f_enviar_embed_ticket(interp, env, args, kwargs, line):
     """enviar_embed_ticket(ticket, embed: criar_embed(...)) — embed no canal do ticket."""
     ticket = _resolve_ticket(args[0] if args else _kw(kwargs, args, "ticket"))
     embed = _kw(kwargs, args, "embed", 1)
-    await _enviar_embed(interp, _resolve_channel(interp, ticket), embed, line)
-    return None
+    return await _enviar_embed(interp, _resolve_channel(interp, ticket), embed, line)
 
 
 async def _f_enviar_dm(interp, env, args, kwargs, line):
@@ -250,6 +251,22 @@ async def _f_fixar_mensagem(interp, env, args, kwargs, line):
         await mensagem.pin(reason="Crystal Codes")
     except discord.Forbidden:
         raise CrystalCodesRuntimeError("o bot não tem permissão para fixar mensagens nesse canal", line)
+    return None
+
+
+async def _f_reagir(interp, env, args, kwargs, line):
+    """reagir(mensagem, "🎁") — o bot reage na mensagem (ex.: a que `enviar` devolveu)."""
+    mensagem = _resolve_mensagem(args[0] if args else _kw(kwargs, args, "mensagem"), line)
+    emoji = args[1] if len(args) > 1 else _kw(kwargs, args, "emoji")
+    if emoji is None or not cc_str(emoji).strip():
+        raise CrystalCodesRuntimeError("reagir precisa de um emoji, ex.: reagir(mensagem, \"🎁\")", line)
+    await interp.checar_orcamento(line)
+    try:
+        await mensagem.add_reaction(cc_str(emoji).strip())
+    except discord.NotFound:
+        raise CrystalCodesRuntimeError("a mensagem não existe mais (ou o emoji é inválido)", line)
+    except discord.Forbidden:
+        raise CrystalCodesRuntimeError("o bot não tem permissão para reagir nessa mensagem", line)
     return None
 
 
@@ -610,6 +627,14 @@ async def _f_agora(interp, env, args, kwargs, line):
     return now.strftime("%d/%m/%Y %H:%M")
 
 
+async def _f_agora_segundos(interp, env, args, kwargs, line):
+    """agora_segundos() -> segundos desde 1970 (UTC), como número inteiro.
+    Serve pra comparar/somar tempo (ex.: guardar numa `var global` "só pode
+    de novo depois de X") — e sobrevive a reinício do bot, ao contrário de
+    esperar()/agendar()."""
+    return int(time.time())
+
+
 # `agendar(em:, executar:)` NÃO passa mais por aqui — precisa acessar o nó da
 # AST de `executar:` sem avaliar na hora (senão a lapidação rodaria
 # imediatamente em vez de ser adiada), então é tratado num caso especial
@@ -637,6 +662,7 @@ BUILTINS = {
     "enviar_embed_ticket": _f_enviar_embed_ticket,
     "enviar_dm": _f_enviar_dm,
     "responder": _f_responder,
+    "reagir": _f_reagir,
     "apagar_mensagem": _f_apagar_mensagem,
     "fixar_mensagem": _f_fixar_mensagem,
     "contem_link": _f_contem_link,
@@ -679,6 +705,7 @@ BUILTINS = {
 
     "esperar": _f_esperar,
     "agora": _f_agora,
+    "agora_segundos": _f_agora_segundos,
     "agendar": _f_agendar,
 
     "registrar_log": _f_registrar_log,
