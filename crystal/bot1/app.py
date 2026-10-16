@@ -31,16 +31,17 @@ intents.message_content = True
 
 COGS_VISIVEIS = {
     "Economia":                 ("💎", "Economia"),
+    "CrystalCoin":              ("🪙", "CrystalCoin"),
     "Bingo":                    ("🎱", "Bingo"),
     "Moderação":                ("🛡️", "Moderação"),
     "Perfil":                   ("👤", "Perfil"),
-    "Prefixo":                  ("⚙️", "Configurações"),
+    "Prefixo":                  ("⚙️", "Configurações", "Servidor"),
     "Tickets":                  ("🎫", "Tickets"),
     "Utilidades":               ("🔧", "Utilidades"),
     "Vip":                      ("💎", "Premium"),
     "XP":                       ("⭐", "Sistema de XP"),
     "Entrada":                  ("👋", "Boas-vindas"),
-    "Diversão":                 ("🎭", "Diversão"),
+    "Diversão":                 ("🎭", "Diversão", "Diversao"),
     "Casamento":                ("💍", "Casamento"),
     "Gerenciamento de Cargos":  ("🎭", "Cargos"),
     "MensagensAuto":            ("📨", "Msgs Automáticas"),
@@ -52,6 +53,13 @@ COGS_VISIVEIS = {
     "Memes":                    ("😂", "Memes", "Memes2"),
     "Counting":                 ("🔢", "Contador"),
     "TopGGRewards":             ("⬆️", "Top.gg"),
+    "Sorteios":                 ("🎉", "Sorteios"),
+    "Starboard":                ("🌟", "Starboard"),
+    "Birthday":                 ("🎂", "Aniversários"),
+    "Create":                   ("🎨", "Criação"),
+    "IAChat":                   ("🧠", "IA Chat"),
+    "Temps":                    ("⏳", "Temporários"),
+    "YoutubeNotify":            ("📺", "YouTube"),
 }
 
 
