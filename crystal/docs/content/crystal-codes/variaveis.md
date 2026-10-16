@@ -79,8 +79,35 @@ enviar(canal: "#geral", texto: "{membro.mencao} entrou! Agora somos {servidor.me
 | Placeholder | Valor |
 |---|---|
 | `{ticket.numero}` | número sequencial do ticket |
-| `{ticket.autor}` | menção de quem abriu o ticket |
-| `{ticket.assunto}` | assunto informado na abertura |
+| `{ticket.autor}` | nome de quem abriu o ticket (use `{ticket.autor.mencao}` pra mencionar) |
+| `{ticket.assunto}` | assunto/motivo informado na abertura (`{ticket.motivo}` é a mesma coisa) |
+| `{ticket.canal}` | o canal do ticket — também serve em `enviar(canal: ticket.canal, ...)`; `{ticket.canal.mencao}` vira um link clicável |
+| `{ticket.staff}` | membro da staff que assumiu o ticket (`nulo` se ninguém assumiu) |
+| `{ticket.aberto}` | `verdadeiro` enquanto o ticket não foi fechado |
+| `{ticket.id}` | ID do canal do ticket |
+
+### Mensagem
+
+Vem nos eventos `mensagem_enviada`, `mensagem_apagada` e é o que `enviar`
+devolve.
+
+| Placeholder | Valor |
+|---|---|
+| `{mensagem.texto}` | conteúdo da mensagem |
+| `{mensagem.autor}` | membro que enviou (use `{mensagem.autor.mencao}`) |
+| `{mensagem.canal}` | canal onde foi enviada |
+| `{mensagem.id}` | ID da mensagem |
+| `{mensagem.link}` | link direto pra mensagem |
+
+### Reação
+
+No evento `reacao_adicionada(reacao, membro)`:
+
+| Placeholder | Valor |
+|---|---|
+| `{reacao.emoji}` | o emoji usado |
+| `{reacao.mensagem_id}` | ID da mensagem reagida (texto) |
+| `{reacao.canal}` | canal da mensagem |
 
 ## Comparando com `nulo`
 
