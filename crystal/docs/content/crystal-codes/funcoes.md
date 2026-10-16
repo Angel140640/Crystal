@@ -13,10 +13,11 @@ Funções nativas são chamadas direto pelo nome, com parâmetros nomeados
 
 | Função | Descrição |
 |---|---|
-| `enviar(canal:, texto:)` | Envia uma mensagem de texto no canal informado (nome ou menção). |
-| `enviar_embed(canal:, embed:)` | Envia um embed — veja [`criar_embed`](#embeds). |
+| `enviar(canal:, texto:)` → mensagem | Envia uma mensagem de texto no canal informado e devolve a mensagem enviada (pra usar em `reagir`, `apagar_mensagem`...). O `canal` pode ser um canal (`ticket.canal`, `ctx.canal`), o próprio `ticket`, um ID, uma menção (`"<#123>"`) ou um nome (`"#geral"` — acento e maiúscula não importam). |
+| `enviar_embed(canal:, embed:)` → mensagem | Envia um embed — veja [`criar_embed`](#embeds) — e devolve a mensagem enviada. |
 | `enviar_dm(membro, texto:)` | Envia uma mensagem privada para o membro. |
 | `responder(ctx, texto:)` | Responde no contexto de um comando (evento `comando_usado` ou bloco `executar`). |
+| `reagir(mensagem, emoji)` | O bot reage na mensagem com o emoji (ex.: `reagir(msg, "🎁")`). |
 | `apagar_mensagem(mensagem)` | Apaga a mensagem informada. |
 | `fixar_mensagem(mensagem)` | Fixa a mensagem no canal. |
 | `contem_link(texto)` → booleano | Verifica se um texto contém URL. |
@@ -68,6 +69,8 @@ enviar_embed(canal: "#geral", embed: embed)
 | `abrir_ticket(membro, motivo:)` | Cria um ticket manualmente. |
 | `fechar_ticket(ticket, motivo:)` | Encerra um ticket. |
 | `adicionar_ao_ticket(ticket, membro)` | Dá acesso a mais alguém no ticket. |
+| `enviar_ticket(ticket, texto:)` | Manda uma mensagem de texto no canal do ticket (atalho de `enviar(canal: ticket.canal, ...)`). |
+| `enviar_embed_ticket(ticket, embed:)` | Manda um embed no canal do ticket. |
 | `tickets_abertos()` → lista | Retorna a lista de tickets abertos no servidor (objetos `ticket`). |
 | `nomes_canais_tickets_abertos()` → lista | Retorna só os nomes dos canais de cada ticket aberto no servidor. |
 
@@ -115,6 +118,7 @@ comando "quem-topou" {
 |---|---|
 | `esperar(segundos)` | Pausa a execução do Módulo por N segundos (respeitando o limite de tempo total do evento). |
 | `agora()` → texto | Data e hora atual, no fuso do servidor. |
+| `agora_segundos()` → número | Segundos desde 1970 (UTC). Use pra somar/comparar tempo, ex.: guardar numa `var global` "só pode de novo depois de X". Ao contrário de `esperar`/`agendar`, sobrevive a reinício do bot. |
 | `agendar(em:, executar:)` | Agenda uma lapidação (`lapidar`) pra rodar depois de um tempo, mesmo após o evento atual terminar. |
 
 ```cc
