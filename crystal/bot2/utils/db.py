@@ -118,3 +118,8 @@ aniversarios = db["aniversarios"]
 aniversarios_config = db["aniversarios_config"]
 starboard_config = db["starboard_config"]
 starboard_posts = db["starboard_posts"]
+
+# CrystalCoin (/crystalcoin) — cripto simulada cotada em Rubis
+crystalcoin_mercado    = db["crystalcoin_mercado"]      # 1 doc: estado do mercado (_id "crystalcoin")
+crystalcoin_historico  = db["crystalcoin_historico"]    # preço a cada tick (TTL de 90 dias)
+crystalcoin_transacoes = db["crystalcoin_transacoes"]   # compras, vendas e envios (auditoria)
