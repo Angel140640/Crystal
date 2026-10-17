@@ -123,3 +123,11 @@ starboard_posts = db["starboard_posts"]
 crystalcoin_mercado    = db["crystalcoin_mercado"]      # 1 doc: estado do mercado (_id "crystalcoin")
 crystalcoin_historico  = db["crystalcoin_historico"]    # preço a cada tick (TTL de 90 dias)
 crystalcoin_transacoes = db["crystalcoin_transacoes"]   # compras, vendas e envios (auditoria)
+
+# Bolsa de Valores (simulada)
+bolsa_empresas    = db["bolsa_empresas"]
+bolsa_estado      = db["bolsa_estado"]
+bolsa_historico   = db["bolsa_historico"]
+bolsa_transacoes  = db["bolsa_transacoes"]
+bolsa_noticias    = db["bolsa_noticias"]
+bolsa_dividendos  = db["bolsa_dividendos"]
