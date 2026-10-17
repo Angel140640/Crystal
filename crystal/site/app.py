@@ -62,13 +62,43 @@ PUBLIC_URL = os.getenv(
 # ─── API HELPERS ─────────────────────────────────────────────────────────────
 
 
+def _viewer_id():
+    """ID de quem está logado (None se não houver sessão / fora de request)."""
+    try:
+        user = session.get("user")
+    except RuntimeError:
+        return None
+    return str(user["id"]) if user and user.get("id") else None
+
+
 def _api_headers():
     headers = {}
 
     if INTERNAL_API_KEY:
         headers["X-Internal-Key"] = INTERNAL_API_KEY
 
+    # a API usa isso pra barrar usuário/servidor banido (ver _gate_banidos)
+    viewer = _viewer_id()
+    if viewer:
+        headers["X-Viewer-Id"] = viewer
+
     return headers
+
+
+def _ban_message(r):
+    """Se a API recusou por ban, devolve (mensagem, 403); senão None."""
+    if r.status_code != 403:
+        return None
+    try:
+        erro = r.json().get("error")
+    except ValueError:
+        return None
+    if erro == "banned_user":
+        session.clear()
+        return ("🚫 Você está banido de usar a Crystal.", 403)
+    if erro == "banned_server":
+        return ("🚫 Este servidor está banido de usar a Crystal.", 403)
+    return None
 
 
 
@@ -139,6 +169,12 @@ def require_guild_admin(func):
                 ""
             )
         )
+
+
+        banido = _ban_message(r)
+
+        if banido:
+            return banido
 
 
         if r.status_code != 200:
@@ -397,6 +433,13 @@ def callback():
 
 
 
+    banido = _ban_message(r)
+
+    if banido:
+
+        return banido
+
+
     if r.status_code != 200 or not r.json().get("ok"):
 
         return (
@@ -464,6 +507,13 @@ def dashboard():
     )
 
 
+    banido = _ban_message(r)
+
+    if banido:
+
+        return banido
+
+
     guilds = []
 
 
@@ -508,6 +558,13 @@ def dashboard_guild(guild_id):
 
     )
 
+
+
+    banido = _ban_message(gi)
+
+    if banido:
+
+        return banido
 
 
     if gi.status_code != 200 or not gi.json().get("ok"):
@@ -1074,6 +1131,13 @@ def daily_page():
         f"/internal/daily/{user_id}"
 
     )
+
+
+    banido = _ban_message(r)
+
+    if banido:
+
+        return banido
 
 
     if r.status_code == 200:
