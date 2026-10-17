@@ -10,6 +10,7 @@ import discord
 from discord.ext import commands, tasks
 
 from utils.db import custom_commands, prefixes
+from utils.ban_decorator import _is_user_banned, _is_server_banned
 
 DEFAULT_PREFIX = "*"  # precisa bater com DEFAULT_PREFIX em app.py
 
@@ -168,6 +169,10 @@ class CustomCommands(commands.Cog):
         # bot (ex.: alguém criando um comando chamado "ban" pela dashboard).
         ctx = await self.bot.get_context(message)
         if ctx.valid:
+            return
+
+        # usuário/servidor banido não executa comandos dinâmicos (mesma regra do @not_banned)
+        if await _is_user_banned(message.author.id) or await _is_server_banned(message.guild.id):
             return
 
         try:
