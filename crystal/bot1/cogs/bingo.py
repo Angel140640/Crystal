@@ -174,6 +174,7 @@ class Bingo(commands.Cog):
         self.bot = bot
 
     @commands.hybrid_group(name="bingo", description="Comandos do Bingo 🎱")
+    @not_banned()
     async def bingo_cmd(self, ctx: commands.Context):
         if ctx.invoked_subcommand is None:
             await ctx.send("Use `/bingo entrar` para participar ou `/bingo iniciar` para começar uma partida!", ephemeral=True)
