@@ -433,6 +433,7 @@ class Utilidades(commands.Cog):
         cidade="Nome da cidade que deseja consultar"
 )
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @not_banned()
     async def cidade(
         self,
         ctx: commands.Context,
