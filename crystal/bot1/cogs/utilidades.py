@@ -47,7 +47,6 @@ CATEGORIAS_META = {
     "MensagensAuto":             ("📨", "Msgs Automáticas"),
     "Cassino":                   ("🎰", "Cassino"),
     "Parcerias":                 ("🤝", "Parcerias"),
-    "AdminCommands":             ("👑", "Administração"),
     "IAModeracao":               ("🤖", "IA Moderação"),
     "Eventos":                   ("📅", "Eventos"),
     "Memes":                     ("😂", "Memes"),
@@ -433,6 +432,7 @@ class Utilidades(commands.Cog):
         cidade="Nome da cidade que deseja consultar"
 )
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @not_banned()
     async def cidade(
         self,
         ctx: commands.Context,
