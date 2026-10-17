@@ -22,6 +22,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 from pymongo.errors import DuplicateKeyError
+from utils.ban_decorator import not_banned
 
 COR = discord.Color(0xE11D2E)
 
@@ -712,6 +713,7 @@ class Temps(commands.Cog):
     @app_commands.describe(usuario="Quem vai receber o cargo", cargo="Cargo a ser dado",
                            tempo="Ex: 30m, 2h, 1d12h, 1 hora e 30 minutos, 1:30:00")
     @app_commands.rename(usuario="usuário")
+    @not_banned()
     async def temprole_dar(self, interaction: discord.Interaction, usuario: discord.Member,
                            cargo: discord.Role, tempo: str):
         guild = interaction.guild
@@ -758,6 +760,7 @@ class Temps(commands.Cog):
     @temprole.command(name="remover", description="Remove os cargos temporários de um usuário antes do tempo")
     @app_commands.describe(usuario="Usuário que perde o(s) cargo(s) temporário(s)")
     @app_commands.rename(usuario="usuário")
+    @not_banned()
     async def temprole_remover(self, interaction: discord.Interaction, usuario: discord.Member):
         if not interaction.user.guild_permissions.manage_roles:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Cargos**.")
@@ -863,6 +866,7 @@ class Temps(commands.Cog):
     # ----- ativar / desativar -----
 
     @sala.command(name="ativar", description="Ativa as salas privadas neste servidor")
+    @not_banned()
     async def sala_ativar(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
@@ -870,6 +874,7 @@ class Temps(commands.Cog):
         await interaction.response.send_message("✅ Salas **ativadas**. Os membros já podem usar `/sala criar`.")
 
     @sala.command(name="desativar", description="Desativa as salas privadas neste servidor")
+    @not_banned()
     async def sala_desativar(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
@@ -880,6 +885,7 @@ class Temps(commands.Cog):
     # ----- criar / excluir / configurar -----
 
     @sala.command(name="criar", description="Cria sua sala privada personalizada")
+    @not_banned()
     async def sala_criar(self, interaction: discord.Interaction):
         guild = interaction.guild
         user = interaction.user
@@ -948,6 +954,7 @@ class Temps(commands.Cog):
         await interaction.followup.send(f"✅ Sala criada: {txt.mention} • {voz.mention}", ephemeral=True)
 
     @sala.command(name="excluir", description="Exclui a sala")
+    @not_banned()
     async def sala_excluir(self, interaction: discord.Interaction):
         room, msg = await self._resolver(interaction, 3, admin_ok=True)
         if room is None:
@@ -963,6 +970,7 @@ class Temps(commands.Cog):
         await self._apagar_sala(interaction.guild, room, f"Sala excluída por {interaction.user}")
 
     @sala.command(name="configurar", description="Abre o painel de configuração da sala")
+    @not_banned()
     async def sala_configurar(self, interaction: discord.Interaction):
         room, msg = await self._resolver(interaction, 2)
         if room is None:
@@ -974,6 +982,7 @@ class Temps(commands.Cog):
 
     @membro.command(name="adicionar", description="Adiciona um membro ou cargo à sala")
     @app_commands.describe(alvo="@membro ou @cargo")
+    @not_banned()
     async def membro_adicionar(self, interaction: discord.Interaction, alvo: Union[discord.Member, discord.Role]):
         room, msg = await self._resolver(interaction, 2)
         if room is None:
@@ -1000,6 +1009,7 @@ class Temps(commands.Cog):
 
     @membro.command(name="remover", description="Remove um membro ou cargo da sala")
     @app_commands.describe(alvo="@membro ou @cargo")
+    @not_banned()
     async def membro_remover(self, interaction: discord.Interaction, alvo: Union[discord.Member, discord.Role]):
         room, msg = await self._resolver(interaction, 2)
         if room is None:
@@ -1027,6 +1037,7 @@ class Temps(commands.Cog):
         await interaction.followup.send(f"✅ {alvo.mention} foi removido da sala.")
 
     @membro.command(name="listar", description="Lista os membros da sala")
+    @not_banned()
     async def membro_listar(self, interaction: discord.Interaction):
         room, msg = await self._resolver(interaction, 1)
         if room is None:
@@ -1040,6 +1051,7 @@ class Temps(commands.Cog):
     @moderador.command(name="adicionar", description="Adiciona um moderador à sala")
     @app_commands.describe(alvo="@menção do novo moderador")
     @app_commands.rename(alvo="menção")
+    @not_banned()
     async def moderador_adicionar(self, interaction: discord.Interaction, alvo: discord.Member):
         room, msg = await self._resolver(interaction, 3)
         if room is None:
@@ -1061,6 +1073,7 @@ class Temps(commands.Cog):
     @moderador.command(name="remover", description="Remove um moderador da sala")
     @app_commands.describe(alvo="@menção do moderador")
     @app_commands.rename(alvo="menção")
+    @not_banned()
     async def moderador_remover(self, interaction: discord.Interaction, alvo: discord.Member):
         room, msg = await self._resolver(interaction, 3)
         if room is None:
@@ -1077,6 +1090,7 @@ class Temps(commands.Cog):
             f"✅ {alvo.mention} não é mais moderador (continua como membro; use `/sala membro remover` para tirar o acesso).")
 
     @moderador.command(name="lista", description="Lista os moderadores da sala (dono no topo)")
+    @not_banned()
     async def moderador_lista(self, interaction: discord.Interaction):
         room, msg = await self._resolver(interaction, 1)
         if room is None:
@@ -1163,6 +1177,7 @@ class Temps(commands.Cog):
     # ----- comandos -----
 
     @tempvoice.command(name="configurar", description="Abre o painel de configuração do TempVoice")
+    @not_banned()
     async def tv_configurar(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
@@ -1172,6 +1187,7 @@ class Temps(commands.Cog):
                                                 view=view, ephemeral=True)
 
     @tempvoice.command(name="ativar", description="Ativa o TempVoice neste servidor")
+    @not_banned()
     async def tv_ativar(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
@@ -1181,6 +1197,7 @@ class Temps(commands.Cog):
         await interaction.response.send_message("✅ TempVoice **ativado**." + aviso)
 
     @tempvoice.command(name="desativar", description="Desativa o TempVoice neste servidor")
+    @not_banned()
     async def tv_desativar(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
@@ -1189,6 +1206,7 @@ class Temps(commands.Cog):
             "🔒 TempVoice **desativado**. Ninguém cria novas calls; as que já existem somem quando esvaziarem.")
 
     @tempvoice.command(name="criar", description="Cria uma call temporária manualmente")
+    @not_banned()
     async def tv_criar(self, interaction: discord.Interaction):
         cfg = await self.col_tv_cfg.find_one({"_id": interaction.guild_id}) or {}
         if not cfg.get("ativo"):
@@ -1214,6 +1232,7 @@ class Temps(commands.Cog):
         await interaction.followup.send(msg, ephemeral=True)
 
     @tempvoice.command(name="excluir", description="Exclui sua call temporária")
+    @not_banned()
     async def tv_excluir(self, interaction: discord.Interaction):
         doc = await self._call_do_usuario(interaction)
         if doc is None:
@@ -1232,6 +1251,7 @@ class Temps(commands.Cog):
             await self._apagar_call(interaction.guild, atual, f"Call excluída por {interaction.user}")
 
     @tempvoice.command(name="opções", description="Abre o painel de opções da call")
+    @not_banned()
     async def tv_opcoes(self, interaction: discord.Interaction):
         doc = await self._call_do_usuario(interaction)
         if doc is None:
