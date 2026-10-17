@@ -1,3 +1,4 @@
+
 import discord
 from discord.ext import commands, tasks
 from discord import app_commands
@@ -291,6 +292,7 @@ class MensagensAuto(commands.Cog, LoopMensagensMixin):
         invoke_without_command=True
     )
     @commands.has_permissions(manage_channels=True)
+    @not_banned()
     async def autom(self, ctx: commands.Context):
         embed = discord.Embed(
             title="📨 Mensagens Automáticas",
