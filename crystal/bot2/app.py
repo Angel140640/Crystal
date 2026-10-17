@@ -32,6 +32,7 @@ intents.message_content = True
 COGS_VISIVEIS = {
     "Economia":                 ("💎", "Economia"),
     "CrystalCoin":              ("🪙", "CrystalCoin"),
+    "Bolsa":                    ("📊", "Bolsa de Valores"),
     "Bingo":                    ("🎱", "Bingo"),
     "Moderação":                ("🛡️", "Moderação"),
     "Perfil":                   ("👤", "Perfil"),
@@ -78,8 +79,7 @@ bot = commands.AutoShardedBot(
     help_command=None,
     shard_count=4,
     shard_ids=[2, 3]
-)
-
+               
 bot.shard_stats = create_shard_stats(bot)
 
 def _cmd_flags(cmd) -> tuple[bool, bool]:
