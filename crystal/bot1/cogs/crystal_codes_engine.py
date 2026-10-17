@@ -47,6 +47,7 @@ from utils.db import (
     config_servidores, crystal_codes_files, crystal_codes_globals,
     mod_config, xp_users, economy, tickets_db, prefixes,
 )
+from utils.ban_decorator import _is_user_banned, _is_server_banned
 from crystalcodes import compile_program, Interpreter, Environment, CrystalCodesRuntimeError
 from crystalcodes.compiler import GuildProgram, meta_literal
 from crystalcodes.runtime import (
@@ -457,6 +458,10 @@ class CrystalCodesEngine(commands.Cog):
         # (ex.: alguém criando um comando "ban" pela dashboard).
         ctx = await self.bot.get_context(message)
         if ctx.valid:
+            return
+
+        # usuário/servidor banido não executa comandos dinâmicos (mesma regra do @not_banned)
+        if await _is_user_banned(message.author.id) or await _is_server_banned(message.guild.id):
             return
 
         modulo, comando_decl = alvo
