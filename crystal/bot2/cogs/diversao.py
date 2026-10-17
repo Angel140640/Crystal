@@ -21,6 +21,7 @@ import random
 import discord
 from discord import app_commands
 from discord.ext import commands
+from utils.ban_decorator import not_banned
 
 
 # ============================================================
@@ -220,6 +221,7 @@ class Diversao(commands.Cog):
     # ---------------- JOGO DA VELHA ----------------
     @jogar.command(name="jogo-da-velha", description="Desafie alguém para o jogo da velha!")
     @app_commands.describe(oponente="Quem vai jogar contra você")
+    @not_banned()
     async def jogo_da_velha(self, interaction: discord.Interaction, oponente: discord.Member):
         if oponente.bot:
             await interaction.response.send_message("Não dá pra jogar contra um bot ainda 🤖", ephemeral=True)
@@ -242,6 +244,7 @@ class Diversao(commands.Cog):
 
     # ---------------- STOP ----------------
     @jogar.command(name="stop", description="Jogue Stop/Adedonha sozinho contra o tempo!")
+    @not_banned()
     async def stop(self, interaction: discord.Interaction):
         letra = random.choice("ABCDEFGHIJLMNOPQRST")
         view = StopButtonView(letra, CATEGORIAS_STOP, interaction.user)
@@ -258,6 +261,7 @@ class Diversao(commands.Cog):
 
     # ---------------- FORCA ----------------
     @jogar.command(name="forca", description="Jogue forca contra o bot!")
+    @not_banned()
     async def forca(self, interaction: discord.Interaction):
         palavra = random.choice(PALAVRAS_FORCA)
         letras_certas: set[str] = set()
@@ -311,6 +315,7 @@ class Diversao(commands.Cog):
     # ---------------- ADIVINHAÇÃO ----------------
     @jogar.command(name="adivinhacao", description="Tente adivinhar o número secreto!")
     @app_commands.describe(maximo="Número máximo do intervalo (padrão 100)")
+    @not_banned()
     async def adivinhacao(self, interaction: discord.Interaction, maximo: app_commands.Range[int, 5, 1000] = 100):
         numero = random.randint(1, maximo)
         tentativas = 0
@@ -355,6 +360,7 @@ class Diversao(commands.Cog):
     # ---------------- DADO ----------------
     @jogar.command(name="dado", description="Role dados no estilo RPG (ex: 2d6)")
     @app_commands.describe(quantidade="Quantos dados rolar", lados="Quantos lados cada dado tem")
+    @not_banned()
     async def dado(
         self,
         interaction: discord.Interaction,
