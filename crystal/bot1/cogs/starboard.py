@@ -8,6 +8,7 @@ from discord.ext import commands
 
 # Collections MongoDB (Motor) vindas do utils/db.py central
 from utils.db import starboard_config, starboard_posts
+from utils.ban_decorator import not_banned
 
 MIN_REACOES = 5
 EMOJI_PADRAO = "⭐"
@@ -81,6 +82,7 @@ class Starboard(commands.Cog):
         invoke_without_command=True,
     )
     @commands.guild_only()
+    @not_banned()
     async def starboard(self, ctx: commands.Context):
         await ctx.send(
             "Use `/starboard configurar`, `/starboard ativar` ou `/starboard desativar`.",
@@ -94,6 +96,7 @@ class Starboard(commands.Cog):
     )
     @commands.has_permissions(manage_guild=True)
     @commands.guild_only()
+    @not_banned()
     async def configurar(
         self,
         ctx: commands.Context,
@@ -133,6 +136,7 @@ class Starboard(commands.Cog):
     @starboard.command(name="ativar", description="Ativa o starboard")
     @commands.has_permissions(manage_guild=True)
     @commands.guild_only()
+    @not_banned()
     async def ativar(self, ctx: commands.Context):
         if not await self.get_config(ctx.guild.id):
             return await ctx.send(
@@ -146,6 +150,7 @@ class Starboard(commands.Cog):
     @starboard.command(name="desativar", description="Desativa o starboard")
     @commands.has_permissions(manage_guild=True)
     @commands.guild_only()
+    @not_banned()
     async def desativar(self, ctx: commands.Context):
         if not await self.get_config(ctx.guild.id):
             return await ctx.send("❌ O starboard não está configurado.", ephemeral=True)
