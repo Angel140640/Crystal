@@ -68,6 +68,45 @@ def require_internal_key(f):
         return f(*args, **kwargs)
     return decorated
 
+# ─── BAN (usuário/servidor banido não usa a dashboard) ────────────────────────
+# Equivalente ao @not_banned() do bot (utils/ban_decorator.py), só que aqui na
+# API — que é quem fala com o Mongo e a única camada que o site não consegue
+# burlar. O `site` manda o ID de quem está logado no header X-Viewer-Id.
+
+_BAN_GATED_PREFIXES = (
+    "/internal/guilds",
+    "/internal/guild/",
+    "/internal/daily",
+    "/internal/user/",
+    "/internal/keys",
+)
+
+
+def _ban_reason(user_id=None, guild_id=None):
+    """'banned_user' / 'banned_server' se estiver banido; None caso contrário."""
+    try:
+        if user_id is not None and banned_users.find_one({"user_id": int(user_id)}):
+            return "banned_user"
+        if guild_id is not None and banned_servers.find_one({"server_id": int(guild_id)}):
+            return "banned_server"
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+@app.before_request
+def _gate_banidos():
+    if not request.path.startswith(_BAN_GATED_PREFIXES):
+        return None
+    motivo = _ban_reason(
+        user_id=request.headers.get("X-Viewer-Id"),
+        guild_id=(request.view_args or {}).get("guild_id"),
+    )
+    if motivo:
+        return jsonify({"ok": False, "error": motivo}), 403
+    return None
+
+
 def _get_bot_status():
     status_docs = list(
         bot_status.find({
@@ -179,6 +218,8 @@ def oauth_exchange():
         return jsonify({"ok": False, "error": "Falha ao buscar dados do usuário."}), 400
 
     user_data = user_r.json()
+    if _ban_reason(user_id=user_data.get("id")) == "banned_user":
+        return jsonify({"ok": False, "error": "banned_user"}), 403
     return jsonify({
         "ok": True,
         "access_token": access_token,
