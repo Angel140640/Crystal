@@ -76,7 +76,7 @@ class NumberButton(discord.ui.Button):
         if number is None:
             super().__init__(label="★", style=discord.ButtonStyle.success, disabled=True, row=grid_row)
         elif marked:
-            super().__init__(label=f"✓ {number}", style=discord.ButtonStyle.success, disabled=True, row=grid_row)
+            super().__init__(label=f"{number}", style=discord.ButtonStyle.success, disabled=True, row=grid_row)
         else:
             super().__init__(label=str(number), style=discord.ButtonStyle.secondary, disabled=False, row=grid_row)
 
@@ -109,7 +109,7 @@ class NumberButton(discord.ui.Button):
         )
 
         self.style = discord.ButtonStyle.success
-        self.label = f"✓"
+        self.label = f"{number}"
         self.disabled = True
 
         card_doc = await cards_col.find_one({"channel_id": view.channel_id, "player_id": view.player_id})
@@ -174,6 +174,7 @@ class Bingo(commands.Cog):
         self.bot = bot
 
     @commands.hybrid_group(name="bingo", description="Comandos do Bingo 🎱")
+    @not_banned()
     async def bingo_cmd(self, ctx: commands.Context):
         if ctx.invoked_subcommand is None:
             await ctx.send("Use `/bingo entrar` para participar ou `/bingo iniciar` para começar uma partida!", ephemeral=True)
