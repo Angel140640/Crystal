@@ -81,6 +81,7 @@ class RolesCog(commands.Cog, name="Gerenciamento de Cargos"):
         invoke_without_command=True
     )
     @commands.has_permissions(administrator=True)
+    @not_banned()
     async def autorole(self, ctx: commands.Context):
         embed = discord.Embed(
             title="🤖 AutoRole",
@@ -118,6 +119,7 @@ class RolesCog(commands.Cog, name="Gerenciamento de Cargos"):
         invoke_without_command=True
     )
     @commands.has_permissions(administrator=True)
+    @not_banned()
     async def reactionrole(self, ctx: commands.Context):
         embed = discord.Embed(
             title="💬 Reaction Role",
@@ -189,6 +191,7 @@ class RolesCog(commands.Cog, name="Gerenciamento de Cargos"):
         invoke_without_command=True
     )
     @commands.has_permissions(manage_roles=True)
+    @not_banned()
     async def cargo(self, ctx: commands.Context):
         embed = discord.Embed(
             title="🎭 Comandos de Cargo",
