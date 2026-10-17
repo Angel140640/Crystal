@@ -30,6 +30,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from utils.sorteios_db import SorteiosDB
+from utils.ban_decorator import not_banned
 
 CARGO_MENTION_RE = re.compile(r"<@&(\d+)>")
 USER_MENTION_RE = re.compile(r"<@!?(\d+)>")
@@ -754,6 +755,7 @@ class Sorteios(commands.Cog):
     # ---------------- comandos ----------------
 
     @sorteio.command(name="configurar", description="Abre o painel para criar um novo sorteio")
+    @not_banned()
     async def configurar(self, interaction: discord.Interaction):
         giveaway_id = await self.db.create_draft(interaction.guild_id, interaction.user.id)
         draft = await self.db.get(giveaway_id)
@@ -766,6 +768,7 @@ class Sorteios(commands.Cog):
 
     @sorteio.command(name="editar", description="Edita um sorteio existente (não reseta o tempo)")
     @app_commands.describe(identificador="Nome ou ID do sorteio")
+    @not_banned()
     async def editar(self, interaction: discord.Interaction, identificador: str):
         draft = await self.db.find_by_name_or_id(interaction.guild_id, identificador)
         if not draft:
@@ -779,6 +782,7 @@ class Sorteios(commands.Cog):
 
     @sorteio.command(name="finalizar", description="Finaliza um sorteio antes do tempo definido")
     @app_commands.describe(identificador="Nome ou ID do sorteio")
+    @not_banned()
     async def finalizar(self, interaction: discord.Interaction, identificador: str):
         draft = await self.db.find_by_name_or_id(interaction.guild_id, identificador)
         if not draft or draft["status"] != "ativo":
@@ -794,6 +798,7 @@ class Sorteios(commands.Cog):
         identificador="Nome ou ID do sorteio",
         quantidade_ou_usuarios="Número de vencedores a rerrolar, ou menções/IDs de usuários específicos",
     )
+    @not_banned()
     async def ressortear(
         self, interaction: discord.Interaction, identificador: str,
         quantidade_ou_usuarios: Optional[str] = None,
@@ -848,6 +853,7 @@ class Sorteios(commands.Cog):
         await interaction.response.send_message(f"Ressorteio concluído: {venc_txt}", ephemeral=True)
 
     @sorteio.command(name="listar", description="Lista os sorteios ativos do servidor")
+    @not_banned()
     async def listar(self, interaction: discord.Interaction):
         ativos = await self.db.list_active(interaction.guild_id)
         if not ativos:
@@ -866,6 +872,7 @@ class Sorteios(commands.Cog):
 
     @sorteio.command(name="participantes", description="Mostra os participantes de um sorteio")
     @app_commands.describe(identificador="Nome ou ID do sorteio")
+    @not_banned()
     async def participantes(self, interaction: discord.Interaction, identificador: str):
         draft = await self.db.find_by_name_or_id(interaction.guild_id, identificador)
         if not draft:
