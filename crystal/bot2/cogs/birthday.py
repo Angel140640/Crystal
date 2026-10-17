@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, available_timezones
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
+from utils.ban_decorator import not_banned
 
 COR = discord.Color(0xE11D2E)
 
@@ -166,6 +167,7 @@ class Birthday(commands.Cog):
     )
     @app_commands.rename(mes="mês", mencao="menção")
     @app_commands.choices(mes=[app_commands.Choice(name=n, value=i + 1) for i, n in enumerate(MESES)])
+    @not_banned()
     async def cadastrar(self, interaction: discord.Interaction, dia: app_commands.Range[int, 1, 31],
                         mes: app_commands.Choice[int], fuso: str, mencao: bool = True):
         try:
@@ -201,6 +203,7 @@ class Birthday(commands.Cog):
                 for tz in self.buscar_fusos(atual)]
 
     @aniv.command(name="remover", description="Remove o seu aniversário")
+    @not_banned()
     async def remover(self, interaction: discord.Interaction):
         res = await self.col_users.delete_one({"_id": interaction.user.id})
         if not res.deleted_count:
@@ -209,6 +212,7 @@ class Birthday(commands.Cog):
 
     @aniv.command(name="canal", description="Define o canal das mensagens de feliz aniversário")
     @app_commands.describe(canal="Canal onde os parabéns serão enviados")
+    @not_banned()
     async def canal(self, interaction: discord.Interaction, canal: discord.TextChannel):
         if not interaction.user.guild_permissions.manage_guild:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Servidor**.")
