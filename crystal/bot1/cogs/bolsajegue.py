@@ -41,7 +41,7 @@ CANAL_NOME = "🦇╺╸bate-papo"           # canal onde o drop sai (acento/mai
 CANAL_ID = None                         # opcional: ID do canal (se preencher, vale mais que o nome)
 PREMIO = 500                            # rubis pro vencedor
 EMOJI = "<:membro:1493070231072014537>"                            # reação pra participar
-DURACAO = 10                       # segundos que o drop fica aberto
+DURACAO = 30                       # segundos que o drop fica aberto
 INTERVALO = 60 * 60                     # segundos entre o FIM de um drop e o próximo
 HORA_INICIO = 10                        # drops a partir das 10h (Brasília)
 HORA_FIM = 22                           # nenhum drop fica aberto depois das 22h (Brasília)
@@ -161,8 +161,8 @@ class Drops(commands.Cog):
             title=f"BOLSA JEGUE CAIU!! | <:presente:1487437682454827018>",
             description=(
                 f"Reaja com {EMOJI} pra participar!\n\n"
-                f"🎲 <t:{ends_at}:R> eu sorteio **1 vencedor** de quem reagir com {EMOJI}"
-                f"e ele leva **{PREMIO} rubis**."
+                f"🎲 em <t:{ends_at}:R> eu sorteio **1 pessoa**, e quem reagir com {EMOJI}"
+                f"e for sorteado, leva **{PREMIO} rubis**."
             ),
             color=COR,
         )
