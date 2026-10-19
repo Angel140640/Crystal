@@ -131,3 +131,7 @@ bolsa_historico   = db["bolsa_historico"]
 bolsa_transacoes  = db["bolsa_transacoes"]
 bolsa_noticias    = db["bolsa_noticias"]
 bolsa_dividendos  = db["bolsa_dividendos"]
+
+# Empresas
+empresas_logs = db["empresas_logs"]
+empresas = db["empresas"]
