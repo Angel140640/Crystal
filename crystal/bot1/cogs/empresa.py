@@ -1,6 +1,9 @@
 """
 cogs/empresa.py — Sistema de Empresas profissional para o Crystal.
 
+As empresas são GLOBAIS: valem em qualquer servidor onde o bot esteja (um usuário
+tem no máximo 1 empresa, o nome é único no bot inteiro e o ranking é geral).
+
 Recursos
 --------
 - /empresa criar | painel | info | ranking | extrato
@@ -203,18 +206,17 @@ def cor_empresa(emp: dict) -> int:
     return emp.get("color", COR_PADRAO)
 
 
-def embed_info(emp: dict, guild: discord.Guild) -> discord.Embed:
+def embed_info(emp: dict) -> discord.Embed:
     emoji, _, _ = SETORES[emp["sector"]]
     nivel = emp["level"]
     _, max_membros, mult = NIVEIS[nivel]
     membros = emp["members"]
-    dono = guild.get_member(emp["owner_id"])
     e = discord.Embed(
         title=f"{emoji} {emp['name']}",
         description=emp.get("description") or "*Sem descrição definida.*",
         color=cor_empresa(emp),
     )
-    e.add_field(name="👑 Dono", value=dono.mention if dono else f"<@{emp['owner_id']}>", inline=True)
+    e.add_field(name="👑 Dono", value=f"<@{emp['owner_id']}>", inline=True)
     e.add_field(name="🏭 Setor", value=emp["sector"].capitalize(), inline=True)
     e.add_field(name="⭐ Nível", value=f"**{nivel}** ({barra(nivel, max(NIVEIS))})", inline=True)
     e.add_field(name="💰 Caixa", value=money(emp["balance"]), inline=True)
@@ -309,7 +311,7 @@ class ConviteView(discord.ui.View):
         emp = await self.cog.col.find_one({"_id": self.emp_id})
         if not emp:
             return await interaction.response.edit_message(content="Essa empresa não existe mais.", embed=None, view=None)
-        if await self.cog.empresa_do_membro(interaction.guild_id, self.alvo.id):
+        if await self.cog.empresa_do_membro(self.alvo.id):
             return await interaction.response.edit_message(
                 content="Você já faz parte de uma empresa. Saia dela primeiro.", embed=None, view=None
             )
@@ -348,17 +350,17 @@ class ValorModal(discord.ui.Modal):
             return await interaction.response.send_message("Valor inválido.", ephemeral=True)
         v = int(txt)
         if self.tipo == "dep":
-            msg = await self.cog.fazer_deposito(interaction.guild_id, interaction.user.id, self.emp_id, v)
+            msg = await self.cog.fazer_deposito(interaction.user.id, self.emp_id, v)
         else:
-            msg = await self.cog.fazer_saque(interaction.guild_id, interaction.user.id, self.emp_id, v)
+            msg = await self.cog.fazer_saque(interaction.user.id, self.emp_id, v)
         await interaction.response.send_message(msg, ephemeral=True)
         await self.painel.atualizar_mensagem()
 
 
 class PainelView(discord.ui.View):
-    def __init__(self, cog: "Empresa", emp_id, autor_id: int, guild: discord.Guild):
+    def __init__(self, cog: "Empresa", emp_id, autor_id: int):
         super().__init__(timeout=300)
-        self.cog, self.emp_id, self.autor_id, self.guild = cog, emp_id, autor_id, guild
+        self.cog, self.emp_id, self.autor_id = cog, emp_id, autor_id
         self.message: Optional[discord.Message] = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -388,7 +390,7 @@ class PainelView(discord.ui.View):
         emp = await self.cog.col.find_one({"_id": self.emp_id})
         if emp and self.message:
             try:
-                await self.message.edit(embed=embed_info(emp, self.guild), view=self)
+                await self.message.edit(embed=embed_info(emp), view=self)
             except discord.HTTPException:
                 pass
 
@@ -396,7 +398,7 @@ class PainelView(discord.ui.View):
     async def b_info(self, interaction: discord.Interaction, _):
         emp = await self._emp(interaction)
         if emp:
-            await interaction.response.edit_message(embed=embed_info(emp, self.guild), view=self)
+            await interaction.response.edit_message(embed=embed_info(emp), view=self)
 
     @discord.ui.button(label="Equipe", style=discord.ButtonStyle.secondary, emoji="👥", row=0)
     async def b_equipe(self, interaction: discord.Interaction, _):
@@ -421,19 +423,19 @@ class PainelView(discord.ui.View):
 
     @discord.ui.button(label="Trabalhar", style=discord.ButtonStyle.primary, emoji="🔨", row=2)
     async def b_trab(self, interaction: discord.Interaction, _):
-        msg_embed = await self.cog.fazer_trabalho(interaction.guild_id, interaction.user.id)
+        msg_embed = await self.cog.fazer_trabalho(interaction.user.id)
         await interaction.response.send_message(embed=msg_embed, ephemeral=True)
         await self.atualizar_mensagem()
 
     @discord.ui.button(label="Pagar folha", style=discord.ButtonStyle.secondary, emoji="💸", row=2)
     async def b_folha(self, interaction: discord.Interaction, _):
-        msg = await self.cog.fazer_folha_manual(interaction.guild_id, interaction.user.id)
+        msg = await self.cog.fazer_folha_manual(interaction.user.id)
         await interaction.response.send_message(msg, ephemeral=True)
         await self.atualizar_mensagem()
 
     @discord.ui.button(label="Melhorar", style=discord.ButtonStyle.success, emoji="⭐", row=2)
     async def b_up(self, interaction: discord.Interaction, _):
-        msg = await self.cog.fazer_upgrade(interaction.guild_id, interaction.user.id)
+        msg = await self.cog.fazer_upgrade(interaction.user.id)
         await interaction.response.send_message(msg, ephemeral=True)
         await self.atualizar_mensagem()
 
@@ -486,11 +488,11 @@ class Empresa(commands.Cog):
         return r.modified_count == 1
 
     # ── helpers de dados ────────────────────────────────────────────────────
-    async def empresa_do_membro(self, guild_id: int, uid: int) -> Optional[dict]:
-        return await self.col.find_one({"guild_id": guild_id, f"members.{uid}": {"$exists": True}})
+    async def empresa_do_membro(self, uid: int) -> Optional[dict]:
+        return await self.col.find_one({f"members.{uid}": {"$exists": True}})
 
-    async def empresa_por_nome(self, guild_id: int, nome: str) -> Optional[dict]:
-        return await self.col.find_one({"guild_id": guild_id, "name_lower": nome.lower().strip()})
+    async def empresa_por_nome(self, nome: str) -> Optional[dict]:
+        return await self.col.find_one({"name_lower": nome.lower().strip()})
 
     async def log(self, emp_id, texto: str):
         await self.logs_col.insert_one({"emp_id": emp_id, "ts": agora(), "text": texto})
@@ -504,7 +506,7 @@ class Empresa(commands.Cog):
         return m["role"] if m else None
 
     # ── operações compartilhadas (slash + botões) ───────────────────────────
-    async def fazer_deposito(self, guild_id: int, uid: int, emp_id, valor: int) -> str:
+    async def fazer_deposito(self, uid: int, emp_id, valor: int) -> str:
         emp = await self.col.find_one({"_id": emp_id})
         if not emp or self.cargo_de(emp, uid) is None:
             return "❌ Você não faz parte dessa empresa."
@@ -514,7 +516,7 @@ class Empresa(commands.Cog):
         await self.log(emp_id, f"📥 <@{uid}> depositou {fmt(valor)}")
         return f"✅ Você depositou {money(valor)} no caixa da **{emp['name']}**."
 
-    async def fazer_saque(self, guild_id: int, uid: int, emp_id, valor: int) -> str:
+    async def fazer_saque(self, uid: int, emp_id, valor: int) -> str:
         emp = await self.col.find_one({"_id": emp_id})
         if not emp or emp["owner_id"] != uid:
             return "❌ Só o dono pode sacar do caixa."
@@ -527,8 +529,8 @@ class Empresa(commands.Cog):
         await self.log(emp_id, f"📤 <@{uid}> sacou {fmt(valor)}")
         return f"✅ Você sacou {money(valor)} do caixa."
 
-    async def fazer_upgrade(self, guild_id: int, uid: int) -> str:
-        emp = await self.empresa_do_membro(guild_id, uid)
+    async def fazer_upgrade(self, uid: int) -> str:
+        emp = await self.empresa_do_membro(uid)
         if not emp or emp["owner_id"] != uid:
             return "❌ Só o dono pode melhorar a empresa."
         prox = emp["level"] + 1
@@ -545,8 +547,8 @@ class Empresa(commands.Cog):
         await self.log(emp["_id"], f"⭐ Empresa evoluiu para o nível **{prox}** (-{fmt(custo)})")
         return f"⭐ **{emp['name']}** subiu para o **nível {prox}**! Equipe até {maxm} • renda x{mult:.2f}."
 
-    async def fazer_trabalho(self, guild_id: int, uid: int) -> discord.Embed:
-        emp = await self.empresa_do_membro(guild_id, uid)
+    async def fazer_trabalho(self, uid: int) -> discord.Embed:
+        emp = await self.empresa_do_membro(uid)
         if not emp:
             return discord.Embed(description="❌ Você não trabalha em nenhuma empresa.", color=0xE74C3C)
         m = emp["members"][str(uid)]
@@ -606,8 +608,8 @@ class Empresa(commands.Cog):
         )
         return pagos, nao, total
 
-    async def fazer_folha_manual(self, guild_id: int, uid: int) -> str:
-        emp = await self.empresa_do_membro(guild_id, uid)
+    async def fazer_folha_manual(self, uid: int) -> str:
+        emp = await self.empresa_do_membro(uid)
         if not emp or CARGOS[self.cargo_de(emp, uid)] < CARGOS["gerente"]:
             return "❌ Só dono ou gerente podem pagar a folha."
         pagos, nao, total = await self.pagar_folha(emp)
@@ -640,7 +642,7 @@ class Empresa(commands.Cog):
 
     # ── autocomplete ────────────────────────────────────────────────────────
     async def ac_empresas(self, interaction: discord.Interaction, atual: str):
-        docs = await self.col.find({"guild_id": interaction.guild_id}, limit=100)
+        docs = await self.col.find({}, limit=100)
         atual = atual.lower()
         return [
             app_commands.Choice(name=d["name"], value=d["name"])
@@ -662,11 +664,11 @@ class Empresa(commands.Cog):
                 "❌ Nome inválido. Use de 3 a 24 caracteres (letras, números, espaço, `- . & '`).",
                 ephemeral=True,
             )
-        if await self.empresa_do_membro(interaction.guild_id, interaction.user.id):
+        if await self.empresa_do_membro(interaction.user.id):
             return await interaction.response.send_message(
-                "❌ Você já faz parte de uma empresa neste servidor.", ephemeral=True
+                "❌ Você já faz parte de uma empresa.", ephemeral=True
             )
-        if await self.empresa_por_nome(interaction.guild_id, nome):
+        if await self.empresa_por_nome(nome):
             return await interaction.response.send_message("❌ Já existe uma empresa com esse nome.", ephemeral=True)
 
         if not await self.rubis_remove(interaction.user.id, CUSTO_CRIAR):
@@ -675,7 +677,6 @@ class Empresa(commands.Cog):
             )
         agora_ts = agora()
         doc = {
-            "guild_id": interaction.guild_id,
             "name": nome,
             "name_lower": nome.lower(),
             "owner_id": interaction.user.id,
@@ -713,11 +714,11 @@ class Empresa(commands.Cog):
     @empresa.command(name="painel", description="Abre o painel da sua empresa")
     @not_banned()
     async def painel(self, interaction: discord.Interaction):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
-        view = PainelView(self, emp["_id"], interaction.user.id, interaction.guild)
-        await interaction.response.send_message(embed=embed_info(emp, interaction.guild), view=view)
+        view = PainelView(self, emp["_id"], interaction.user.id)
+        await interaction.response.send_message(embed=embed_info(emp), view=view)
         view.message = await interaction.original_response()
 
     @empresa.command(name="info", description="Mostra informações de uma empresa")
@@ -726,23 +727,23 @@ class Empresa(commands.Cog):
     @app_commands.autocomplete(empresa=ac_empresas)
     async def info(self, interaction: discord.Interaction, empresa: Optional[str] = None):
         if empresa:
-            emp = await self.empresa_por_nome(interaction.guild_id, empresa)
+            emp = await self.empresa_por_nome(empresa)
         else:
-            emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+            emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Empresa não encontrada.", ephemeral=True)
-        await interaction.response.send_message(embed=embed_info(emp, interaction.guild))
+        await interaction.response.send_message(embed=embed_info(emp))
 
     @empresa.command(name="extrato", description="Últimas transações da sua empresa")
     @not_banned()
     async def extrato(self, interaction: discord.Interaction):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
         logs = await self.ultimos_logs(emp["_id"], 15)
         await interaction.response.send_message(embed=embed_extrato(emp, logs), ephemeral=True)
 
-    @empresa.command(name="ranking", description="Ranking das maiores empresas do servidor")
+    @empresa.command(name="ranking", description="Ranking global das maiores empresas")
     @not_banned()
     @app_commands.describe(ordem="Critério do ranking")
     @app_commands.choices(ordem=[
@@ -752,7 +753,7 @@ class Empresa(commands.Cog):
     ])
     async def ranking(self, interaction: discord.Interaction, ordem: Optional[app_commands.Choice[str]] = None):
         campo = ordem.value if ordem else "total_revenue"
-        docs = await self.col.find({"guild_id": interaction.guild_id}, sort=[(campo, -1)], limit=10)
+        docs = await self.col.find({}, sort=[(campo, -1)], limit=10)
         if not docs:
             return await interaction.response.send_message("Nenhuma empresa criada ainda.", ephemeral=True)
         medalhas = ["🥇", "🥈", "🥉"]
@@ -762,7 +763,7 @@ class Empresa(commands.Cog):
             valor = d.get(campo, 0)
             txt = f"nível {valor}" if campo == "level" else f"{EMOJI_RUBI} {fmt(valor)}"
             linhas.append(f"{pos} {SETORES[d['sector']][0]} **{d['name']}** — {txt}")
-        e = discord.Embed(title="🏆 Ranking de Empresas", description="\n".join(linhas), color=COR_PADRAO)
+        e = discord.Embed(title="🏆 Ranking Global de Empresas", description="\n".join(linhas), color=COR_PADRAO)
         await interaction.response.send_message(embed=e)
 
     # ── caixa ───────────────────────────────────────────────────────────────
@@ -770,20 +771,20 @@ class Empresa(commands.Cog):
     @not_banned()
     @app_commands.describe(valor="Quantidade de rubis")
     async def depositar(self, interaction: discord.Interaction, valor: app_commands.Range[int, 1]):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
-        msg = await self.fazer_deposito(interaction.guild_id, interaction.user.id, emp["_id"], valor)
+        msg = await self.fazer_deposito(interaction.user.id, emp["_id"], valor)
         await interaction.response.send_message(msg)
 
     @empresa.command(name="sacar", description="Saca rubis do caixa (só o dono)")
     @not_banned()
     @app_commands.describe(valor="Quantidade de rubis")
     async def sacar(self, interaction: discord.Interaction, valor: app_commands.Range[int, 1]):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
-        msg = await self.fazer_saque(interaction.guild_id, interaction.user.id, emp["_id"], valor)
+        msg = await self.fazer_saque(interaction.user.id, emp["_id"], valor)
         await interaction.response.send_message(msg, ephemeral=True)
 
     # ── equipe ──────────────────────────────────────────────────────────────
@@ -798,7 +799,7 @@ class Empresa(commands.Cog):
         self, interaction: discord.Interaction, usuario: discord.Member,
         salario: app_commands.Range[int, 0, 1_000_000], cargo: Optional[app_commands.Choice[str]] = None,
     ):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or CARGOS[self.cargo_de(emp, interaction.user.id)] < CARGOS["gerente"]:
             return await interaction.response.send_message("❌ Só dono ou gerente podem contratar.", ephemeral=True)
         cargo_v = cargo.value if cargo else "funcionario"
@@ -810,7 +811,7 @@ class Empresa(commands.Cog):
             return await interaction.response.send_message(
                 "❌ Limite de funcionários atingido. Melhore a empresa com `/empresa melhorar`.", ephemeral=True
             )
-        if await self.empresa_do_membro(interaction.guild_id, usuario.id):
+        if await self.empresa_do_membro(usuario.id):
             return await interaction.response.send_message("❌ Essa pessoa já trabalha em uma empresa.", ephemeral=True)
 
         view = ConviteView(self, emp["_id"], usuario, cargo_v, salario)
@@ -827,7 +828,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="demitir", description="Demite um funcionário")
     @not_banned()
     async def demitir(self, interaction: discord.Interaction, usuario: discord.Member):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
         meu = self.cargo_de(emp, interaction.user.id)
@@ -843,7 +844,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="sair", description="Pede demissão da empresa")
     @not_banned()
     async def sair(self, interaction: discord.Interaction):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
         if emp["owner_id"] == interaction.user.id:
@@ -861,7 +862,7 @@ class Empresa(commands.Cog):
         app_commands.Choice(name="👷 Funcionário", value="funcionario"),
     ])
     async def cargo(self, interaction: discord.Interaction, usuario: discord.Member, cargo: app_commands.Choice[str]):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or emp["owner_id"] != interaction.user.id:
             return await interaction.response.send_message("❌ Só o dono pode alterar cargos.", ephemeral=True)
         if usuario.id == interaction.user.id or not self.cargo_de(emp, usuario.id):
@@ -876,7 +877,7 @@ class Empresa(commands.Cog):
         self, interaction: discord.Interaction, usuario: discord.Member,
         valor: app_commands.Range[int, 0, 1_000_000],
     ):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or CARGOS[self.cargo_de(emp, interaction.user.id)] < CARGOS["gerente"]:
             return await interaction.response.send_message("❌ Só dono ou gerente podem fazer isso.", ephemeral=True)
         alvo = self.cargo_de(emp, usuario.id)
@@ -892,19 +893,19 @@ class Empresa(commands.Cog):
     @empresa.command(name="trabalhar", description="Trabalhe e gere renda para a empresa")
     @not_banned()
     async def trabalhar(self, interaction: discord.Interaction):
-        e = await self.fazer_trabalho(interaction.guild_id, interaction.user.id)
+        e = await self.fazer_trabalho(interaction.user.id)
         await interaction.response.send_message(embed=e)
 
     @empresa.command(name="pagar", description="Paga a folha de pagamento agora")
     @not_banned()
     async def pagar(self, interaction: discord.Interaction):
-        msg = await self.fazer_folha_manual(interaction.guild_id, interaction.user.id)
+        msg = await self.fazer_folha_manual(interaction.user.id)
         await interaction.response.send_message(msg)
 
     @empresa.command(name="melhorar", description="Evolui a empresa para o próximo nível")
     @not_banned()
     async def melhorar(self, interaction: discord.Interaction):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
         prox = emp["level"] + 1
@@ -912,7 +913,7 @@ class Empresa(commands.Cog):
             custo, maxm, mult = NIVEIS[prox]
             if emp["owner_id"] == interaction.user.id:
                 async def go(i: discord.Interaction):
-                    msg = await self.fazer_upgrade(i.guild_id, i.user.id)
+                    msg = await self.fazer_upgrade(i.user.id)
                     await i.response.edit_message(content=msg, embed=None, view=None)
 
                 e = discord.Embed(
@@ -926,13 +927,13 @@ class Empresa(commands.Cog):
                 return await interaction.response.send_message(
                     embed=e, view=ConfirmarView(interaction.user.id, go), ephemeral=True
                 )
-        msg = await self.fazer_upgrade(interaction.guild_id, interaction.user.id)
+        msg = await self.fazer_upgrade(interaction.user.id)
         await interaction.response.send_message(msg, ephemeral=True)
 
     @empresa.command(name="pagamento_auto", description="Liga/desliga a folha automática diária")
     @not_banned()
     async def pagamento_auto(self, interaction: discord.Interaction):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or emp["owner_id"] != interaction.user.id:
             return await interaction.response.send_message("❌ Só o dono pode alterar isso.", ephemeral=True)
         novo = not emp.get("auto_payroll", True)
@@ -948,13 +949,13 @@ class Empresa(commands.Cog):
     @empresa.command(name="renomear", description="Renomeia a empresa (só o dono)")
     @not_banned()
     async def renomear(self, interaction: discord.Interaction, nome: str):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or emp["owner_id"] != interaction.user.id:
             return await interaction.response.send_message("❌ Só o dono pode renomear.", ephemeral=True)
         nome = nome.strip()
         if not NOME_REGEX.match(nome):
             return await interaction.response.send_message("❌ Nome inválido.", ephemeral=True)
-        existente = await self.empresa_por_nome(interaction.guild_id, nome)
+        existente = await self.empresa_por_nome(nome)
         if existente and existente["_id"] != emp["_id"]:
             return await interaction.response.send_message("❌ Já existe uma empresa com esse nome.", ephemeral=True)
         await self.col.update_one({"_id": emp["_id"]}, {"$set": {"name": nome, "name_lower": nome.lower()}})
@@ -964,7 +965,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="descricao", description="Define a descrição da empresa")
     @not_banned()
     async def descricao(self, interaction: discord.Interaction, texto: app_commands.Range[str, 1, 300]):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or emp["owner_id"] != interaction.user.id:
             return await interaction.response.send_message("❌ Só o dono pode alterar a descrição.", ephemeral=True)
         await self.col.update_one({"_id": emp["_id"]}, {"$set": {"description": texto}})
@@ -973,7 +974,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="cor", description="Define a cor do embed da empresa (hex, ex: #7C5CFF)")
     @not_banned()
     async def cor(self, interaction: discord.Interaction, hex: str):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or emp["owner_id"] != interaction.user.id:
             return await interaction.response.send_message("❌ Só o dono pode alterar a cor.", ephemeral=True)
         h = hex.strip().lstrip("#")
@@ -985,7 +986,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="transferir", description="Transfere a posse da empresa para um membro")
     @not_banned()
     async def transferir(self, interaction: discord.Interaction, usuario: discord.Member):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or emp["owner_id"] != interaction.user.id:
             return await interaction.response.send_message("❌ Só o dono pode transferir.", ephemeral=True)
         if usuario.id == interaction.user.id or not self.cargo_de(emp, usuario.id):
@@ -1014,7 +1015,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="fechar", description="Encerra a empresa (o caixa vai para o dono)")
     @not_banned()
     async def fechar(self, interaction: discord.Interaction):
-        emp = await self.empresa_do_membro(interaction.guild_id, interaction.user.id)
+        emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or emp["owner_id"] != interaction.user.id:
             return await interaction.response.send_message("❌ Só o dono pode fechar a empresa.", ephemeral=True)
 
