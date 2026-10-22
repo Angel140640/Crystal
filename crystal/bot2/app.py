@@ -79,6 +79,7 @@ bot = commands.AutoShardedBot(
     help_command=None,
     shard_count=4,
     shard_ids=[2, 3]
+)
                
 bot.shard_stats = create_shard_stats(bot)
 
