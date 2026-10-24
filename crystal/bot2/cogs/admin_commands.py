@@ -1,12 +1,15 @@
 import io
+import re
 import time
 import asyncio
 import textwrap
 import traceback
 from contextlib import redirect_stdout
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 from utils.db import (
     banned_users, banned_servers, economy, perfil, users, devs,
     known_users, logs, config_servidores, snippets, ticket_config,
@@ -19,6 +22,9 @@ from utils.db import (
     get_ship_rate, casamentos, cartinhas, cards_col, db,
 )
 from utils.vip_decorator import desativar_servidores_premium_de
+from utils.ban_decorator import get_user_ban, get_server_ban, purgar_bans_expirados
+from utils import evento as ev
+from utils.evento_painel import abrir_painel
 
 OWNER_ID = 1415163300546875492
 
@@ -76,9 +82,82 @@ def _fmt_duracao(seg: float) -> str:
     return f"{d} d" + (f" {h} h" if h else "")
 
 
+class UsuarioID(commands.Converter):
+    """Aceita menção (@usuário) ou ID numérico e devolve o ID (int) — funciona mesmo se o usuário não estiver no servidor."""
+
+    async def convert(self, ctx: commands.Context, argument: str) -> int:
+        m = re.fullmatch(r"<@!?(\d{15,25})>|(\d{15,25})", argument.strip())
+        if not m:
+            raise commands.BadArgument("Informe uma menção (@usuário) ou um ID numérico válido.")
+        return int(m.group(1) or m.group(2))
+
+
+_UNIDADES_SEG = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "mo": 30 * 86400, "y": 365 * 86400}
+_DURACAO_PARTE = re.compile(r"(\d+)(mo|s|m|h|d|w|y)", re.I)
+_DURACAO_TUDO = re.compile(r"^(?:\d+(?:mo|s|m|h|d|w|y))+$", re.I)
+_PERMANENTE = ("perm", "permanente", "permanent", "pm")
+BAN_MAX_SEG = 10 * 365 * 86400
+
+
+def _parse_duracao(txt: str):
+    """'7d' · '12h' · '1d12h' · '30m' · '2w' · '1mo' · '1y' → segundos (None se não for uma duração)."""
+    t = txt.strip().lower()
+    if not _DURACAO_TUDO.match(t):
+        return None
+    return sum(int(n) * _UNIDADES_SEG[u] for n, u in _DURACAO_PARTE.findall(t))
+
+
+def _separar_periodo_motivo(extras: str | None):
+    """
+    'ban user <id> [período] [motivo...]` — os dois são opcionais:
+        (nada)            → permanente, sem motivo
+        7d                → 7 dias
+        7d spam no chat   → 7 dias, motivo "spam no chat"
+        spam no chat      → permanente, motivo "spam no chat" (1ª palavra não é um período)
+        perm spam         → permanente (explícito), motivo "spam"
+    Retorna (segundos | None, motivo | None, erro | None).
+    """
+    extras = (extras or "").strip()
+    if not extras:
+        return None, None, None
+    primeiro, _, resto = extras.partition(" ")
+    resto = resto.strip() or None
+    if primeiro.lower() in _PERMANENTE:
+        return None, resto, None
+    seg = _parse_duracao(primeiro)
+    if seg is None:
+        return None, extras, None
+    if seg <= 0 or seg > BAN_MAX_SEG:
+        return None, None, "❌ Período inválido (use algo entre 1 segundo e 10 anos, ex.: `30m`, `12h`, `7d`, `2w`, `1mo`)."
+    return seg, resto, None
+
+
+def _txt_periodo(doc: dict) -> str:
+    if doc.get("expira_em"):
+        return f"expira <t:{int(doc['expira_em'])}:R> (<t:{int(doc['expira_em'])}:f>)"
+    return "**permanente**"
+
+
+TZ_BR = ZoneInfo("America/Sao_Paulo")
+
+
 class AdminCommands(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+
+    async def cog_load(self):
+        self.purgar_bans.start()
+
+    async def cog_unload(self):
+        self.purgar_bans.cancel()
+
+    @tasks.loop(minutes=1)
+    async def purgar_bans(self):
+        """Remove bans temporários vencidos (o site/API também lê as coleções de ban)."""
+        try:
+            await purgar_bans_expirados()
+        except Exception as e:
+            print(f"⚠️ Erro ao purgar bans expirados: {e}")
 
     async def cog_check(self, ctx: commands.Context):
         # O OWNER_ID sempre tem acesso, mesmo que não esteja cadastrado como dev no banco
@@ -99,11 +178,11 @@ class AdminCommands(commands.Cog):
     async def cmdadmin(self, ctx: commands.Context):
         await ctx.reply(
             "**Comandos disponíveis:**\n"
-            "`*cmdadmin ban user <user_id>` — Banir usuário do bot\n"
-            "`*cmdadmin ban server <server_id>` — Banir servidor de usar o bot\n"
+            "`*cmdadmin ban user <@user|id> [período] [motivo]` — Banir usuário do bot (sem período = permanente)\n"
+            "`*cmdadmin ban server <server_id> [período] [motivo]` — Banir servidor de usar o bot\n"
             "`*cmdadmin ban list user` — Lista de usuários banidos\n"
             "`*cmdadmin ban list server` — Lista de servidores banidos\n"
-            "`*cmdadmin unban user <user_id>` — Desbanir usuário do bot\n"
+            "`*cmdadmin unban user <@user|id>` — Desbanir usuário do bot\n"
             "`*cmdadmin unban server <server_id>` — Desbanir servidor do bot\n"
             "`*cmdadmin devs add <user_id>` — Adicionar desenvolvedor\n"
             "`*cmdadmin devs remov <user_id>` — Remover desenvolvedor\n"
@@ -116,7 +195,11 @@ class AdminCommands(commands.Cog):
             "`*cmdadmin addkey <user_id> <dias>` — Dar Premium\n"
             "`*cmdadmin removerkey <user_id>` — Remover Premium\n"
             "`*cmdadmin serverlist` — Lista de servidores\n"
-            "`*cmdadmin update` — Status dos serviços (status.crystalbot.xyz)\n",
+            "`*cmdadmin update` — Status dos serviços (status.crystalbot.xyz)\n"
+            "`*cmdadmin tools checkban <@user|id>` — Verifica se um usuário está banido\n"
+            "`*cmdadmin tools checkdaily <@user|id>` — Verifica se o usuário resgatou o daily hoje\n"
+            "`*cmdadmin evento configurar [global|servidor] [server_id]` — Painel de configuração do evento\n"
+            "`*cmdadmin evento carteira <@user|id> <adicionar|remover|sobrepor> <qtd>` — Carteira do evento\n",
             mention_author=False
         )
 
@@ -126,27 +209,66 @@ class AdminCommands(commands.Cog):
     @cmdadmin.group(name="ban", invoke_without_command=True)
     async def cmdadmin_ban(self, ctx: commands.Context):
         await ctx.reply(
-            "Uso: `*cmdadmin ban user <user_id>` ou `*cmdadmin ban server <server_id>`",
+            "Uso:\n"
+            "`*cmdadmin ban user <@user|id> [período] [motivo]`\n"
+            "`*cmdadmin ban server <server_id> [período] [motivo]`\n"
+            "Período: `30m`, `12h`, `7d`, `2w`, `1mo`, `1y` (ou `1d12h`) — sem período, o ban é **permanente**.\n"
+            "Exemplos: `*cmdadmin ban user @fulano 7d spam no chat` · `*cmdadmin ban user 123456789012345678 flood`",
             mention_author=False
         )
 
     @cmdadmin_ban.command(name="user")
-    async def cmdadmin_ban_user(self, ctx: commands.Context, user_id: int):
-        await banned_users.update_one(
-            {"user_id": user_id},
-            {"$set": {"user_id": user_id}},
-            upsert=True
-        )
-        await ctx.reply(f"🚫 Usuário `{user_id}` banido de usar o bot.", mention_author=False)
+    async def cmdadmin_ban_user(self, ctx: commands.Context, user_id: UsuarioID, *, periodo_e_motivo: str = None):
+        if user_id == OWNER_ID:
+            return await ctx.reply("❌ Não dá pra banir o dono do bot.", mention_author=False)
+
+        seg, motivo, erro = _separar_periodo_motivo(periodo_e_motivo)
+        if erro:
+            return await ctx.reply(erro, mention_author=False)
+
+        ja_banido = await get_user_ban(user_id) is not None
+        agora = time.time()
+        doc = {
+            "user_id": user_id,
+            "motivo": motivo,
+            "banido_em": agora,
+            "banido_por": ctx.author.id,
+            "expira_em": agora + seg if seg else None,
+        }
+        await banned_users.update_one({"user_id": user_id}, {"$set": doc}, upsert=True)
+
+        linhas = [
+            f"🚫 Usuário `{user_id}` (<@{user_id}>) {'teve o ban atualizado' if ja_banido else 'banido de usar o bot'}.",
+            f"**Período:** {_fmt_duracao(seg) + ' — ' if seg else ''}{_txt_periodo(doc)}",
+        ]
+        if motivo:
+            linhas.append(f"**Motivo:** {motivo}")
+        await ctx.reply("\n".join(linhas), mention_author=False, allowed_mentions=discord.AllowedMentions.none())
 
     @cmdadmin_ban.command(name="server")
-    async def cmdadmin_ban_server(self, ctx: commands.Context, server_id: int):
-        await banned_servers.update_one(
-            {"server_id": server_id},
-            {"$set": {"server_id": server_id}},
-            upsert=True
-        )
-        await ctx.reply(f"🚫 Servidor `{server_id}` banido de usar o bot.", mention_author=False)
+    async def cmdadmin_ban_server(self, ctx: commands.Context, server_id: int, *, periodo_e_motivo: str = None):
+        seg, motivo, erro = _separar_periodo_motivo(periodo_e_motivo)
+        if erro:
+            return await ctx.reply(erro, mention_author=False)
+
+        ja_banido = await get_server_ban(server_id) is not None
+        agora = time.time()
+        doc = {
+            "server_id": server_id,
+            "motivo": motivo,
+            "banido_em": agora,
+            "banido_por": ctx.author.id,
+            "expira_em": agora + seg if seg else None,
+        }
+        await banned_servers.update_one({"server_id": server_id}, {"$set": doc}, upsert=True)
+
+        linhas = [
+            f"🚫 Servidor `{server_id}` {'teve o ban atualizado' if ja_banido else 'banido de usar o bot'}.",
+            f"**Período:** {_fmt_duracao(seg) + ' — ' if seg else ''}{_txt_periodo(doc)}",
+        ]
+        if motivo:
+            linhas.append(f"**Motivo:** {motivo}")
+        await ctx.reply("\n".join(linhas), mention_author=False)
 
     # =========================
     # BAN LIST (subgrupo)
@@ -158,35 +280,50 @@ class AdminCommands(commands.Cog):
             mention_author=False
         )
 
+    async def _enviar_lista_bans(self, ctx: commands.Context, titulo: str, linhas: list, vazio: str):
+        if not linhas:
+            return await ctx.reply(vazio, mention_author=False)
+
+        # quebra em várias mensagens se passar do limite de 4096 caracteres do embed
+        blocos, atual, tam = [], [], 0
+        for ln in linhas:
+            if tam + len(ln) + 1 > 3800 and atual:
+                blocos.append(atual)
+                atual, tam = [], 0
+            atual.append(ln)
+            tam += len(ln) + 1
+        blocos.append(atual)
+
+        for i, bloco in enumerate(blocos, 1):
+            embed = discord.Embed(title=titulo, description="\n".join(bloco), color=discord.Color.red())
+            embed.set_footer(text=f"Total: {len(linhas)}" + (f" · parte {i}/{len(blocos)}" if len(blocos) > 1 else ""))
+            await ctx.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+
+    @staticmethod
+    def _linha_ban(ident: str, doc: dict, mencao: bool) -> str:
+        quando = f"expira <t:{int(doc['expira_em'])}:R>" if doc.get("expira_em") else "permanente"
+        linha = f"`{ident}`" + (f" (<@{ident}>)" if mencao else "") + f" — {quando}"
+        if doc.get("motivo"):
+            linha += f"\n> {doc['motivo'][:120]}"
+        return linha
+
     @cmdadmin_ban_list.command(name="user")
     async def cmdadmin_ban_list_user(self, ctx: commands.Context):
-        ids = [doc["user_id"] async for doc in banned_users.find({})]
-
-        if not ids:
-            return await ctx.reply("✅ Nenhum usuário banido no momento.", mention_author=False)
-
-        embed = discord.Embed(
-            title="🚫 Usuários banidos",
-            description="\n".join(f"`{uid}`" for uid in ids),
-            color=discord.Color.red()
-        )
-        embed.set_footer(text=f"Total: {len(ids)}")
-        await ctx.reply(embed=embed, mention_author=False)
+        await purgar_bans_expirados()
+        docs = [doc async for doc in banned_users.find({})]
+        await self._enviar_lista_bans(
+            ctx, "🚫 Usuários banidos",
+            [self._linha_ban(str(d["user_id"]), d, True) for d in docs],
+            "✅ Nenhum usuário banido no momento.")
 
     @cmdadmin_ban_list.command(name="server")
     async def cmdadmin_ban_list_server(self, ctx: commands.Context):
-        ids = [doc["server_id"] async for doc in banned_servers.find({})]
-
-        if not ids:
-            return await ctx.reply("✅ Nenhum servidor banido no momento.", mention_author=False)
-
-        embed = discord.Embed(
-            title="🚫 Servidores banidos",
-            description="\n".join(f"`{sid}`" for sid in ids),
-            color=discord.Color.red()
-        )
-        embed.set_footer(text=f"Total: {len(ids)}")
-        await ctx.reply(embed=embed, mention_author=False)
+        await purgar_bans_expirados()
+        docs = [doc async for doc in banned_servers.find({})]
+        await self._enviar_lista_bans(
+            ctx, "🚫 Servidores banidos",
+            [self._linha_ban(str(d["server_id"]), d, False) for d in docs],
+            "✅ Nenhum servidor banido no momento.")
 
     # =========================
     # UNBAN (grupo)
@@ -194,12 +331,12 @@ class AdminCommands(commands.Cog):
     @cmdadmin.group(name="unban", invoke_without_command=True)
     async def cmdadmin_unban(self, ctx: commands.Context):
         await ctx.reply(
-            "Uso: `*cmdadmin unban user <user_id>` ou `*cmdadmin unban server <server_id>`",
+            "Uso: `*cmdadmin unban user <@user|id>` ou `*cmdadmin unban server <server_id>`",
             mention_author=False
         )
 
     @cmdadmin_unban.command(name="user")
-    async def cmdadmin_unban_user(self, ctx: commands.Context, user_id: int):
+    async def cmdadmin_unban_user(self, ctx: commands.Context, user_id: UsuarioID):
         result = await banned_users.delete_one({"user_id": user_id})
         if result.deleted_count > 0:
             await ctx.reply(f"✅ Usuário `{user_id}` desbanido do bot.", mention_author=False)
@@ -213,6 +350,135 @@ class AdminCommands(commands.Cog):
             await ctx.reply(f"✅ Servidor `{server_id}` desbanido do bot.", mention_author=False)
         else:
             await ctx.reply("❌ Servidor não estava banido.", mention_author=False)
+
+    # =========================
+    # TOOLS (grupo)
+    # =========================
+    @cmdadmin.group(name="tools", invoke_without_command=True)
+    async def cmdadmin_tools(self, ctx: commands.Context):
+        await ctx.reply(
+            "Uso:\n"
+            "`*cmdadmin tools checkban <@user|id>` — verifica se o usuário está banido\n"
+            "`*cmdadmin tools checkdaily <@user|id>` — verifica se o usuário resgatou o daily hoje",
+            mention_author=False
+        )
+
+    async def _buscar_usuario(self, user_id: int):
+        user = self.bot.get_user(user_id)
+        if user is None:
+            try:
+                user = await self.bot.fetch_user(user_id)
+            except discord.HTTPException:
+                user = None
+        return user
+
+    @cmdadmin_tools.command(name="checkban")
+    async def cmdadmin_tools_checkban(self, ctx: commands.Context, user_id: UsuarioID):
+        user = await self._buscar_usuario(user_id)
+        nome = f"{user} " if user else ""
+        ban = await get_user_ban(user_id)   # já descarta ban temporário vencido
+
+        if ban is None:
+            embed = discord.Embed(
+                title="✅ Não está banido",
+                description=f"{nome}`{user_id}` (<@{user_id}>) pode usar o bot normalmente.",
+                color=discord.Color.green()
+            )
+        else:
+            embed = discord.Embed(
+                title="🚫 Usuário banido",
+                description=f"{nome}`{user_id}` (<@{user_id}>)",
+                color=discord.Color.red()
+            )
+            embed.add_field(name="Período", value=_txt_periodo(ban), inline=False)
+            embed.add_field(name="Motivo", value=(ban.get("motivo") or "*não informado*")[:1024], inline=False)
+            if ban.get("banido_em"):
+                embed.add_field(name="Banido em", value=f"<t:{int(ban['banido_em'])}:f> (<t:{int(ban['banido_em'])}:R>)", inline=True)
+            if ban.get("banido_por"):
+                embed.add_field(name="Banido por", value=f"<@{ban['banido_por']}>", inline=True)
+            else:
+                embed.set_footer(text="Ban antigo (sem registro de data/autor/motivo).")
+        if user:
+            embed.set_thumbnail(url=user.display_avatar.url)
+        await ctx.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+
+    @cmdadmin_tools.command(name="checkdaily")
+    async def cmdadmin_tools_checkdaily(self, ctx: commands.Context, user_id: UsuarioID):
+        # mesma regra do resgate do daily (api/app.py → /internal/daily/claim): vale "desde a meia-noite de Brasília"
+        user = await self._buscar_usuario(user_id)
+        nome = f"{user} " if user else ""
+        doc = await economy.find_one({"user_id": user_id})
+
+        agora = datetime.now(TZ_BR)
+        meia_noite = agora.replace(hour=0, minute=0, second=0, microsecond=0)
+        ultimo = int((doc or {}).get("last_daily", 0) or 0)
+        resgatou = bool(ultimo) and datetime.fromtimestamp(ultimo, TZ_BR) >= meia_noite
+
+        if resgatou:
+            proxima = int(meia_noite.timestamp()) + 86400
+            embed = discord.Embed(
+                title="✅ Já resgatou o daily hoje",
+                description=f"{nome}`{user_id}` (<@{user_id}>) resgatou às <t:{ultimo}:t>.\nPróximo daily: <t:{proxima}:R>.",
+                color=discord.Color.green()
+            )
+        else:
+            embed = discord.Embed(
+                title="❌ Ainda não resgatou o daily hoje",
+                description=f"{nome}`{user_id}` (<@{user_id}>) pode resgatar agora.",
+                color=discord.Color.orange()
+            )
+        embed.add_field(name="Último resgate", value=f"<t:{ultimo}:f> (<t:{ultimo}:R>)" if ultimo else "Nunca", inline=True)
+        embed.add_field(name="Streak", value=f"{(doc or {}).get('streak', 0)} dia(s)", inline=True)
+        if doc is None:
+            embed.set_footer(text="Esse usuário ainda não tem conta na economia do bot.")
+        await ctx.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+
+    # =========================
+    # EVENTO (grupo) — painel de configuração + carteira
+    # =========================
+    @cmdadmin.group(name="evento", invoke_without_command=True)
+    async def cmdadmin_evento(self, ctx: commands.Context):
+        await ctx.reply(
+            "Uso:\n"
+            "`*cmdadmin evento configurar [global|servidor] [server_id]` — abre o painel (só 1 evento por vez em cada tipo)\n"
+            "`*cmdadmin evento carteira <@user|id> <adicionar|remover|sobrepor> <quantidade>` — mexe nos rubis da carteira do evento",
+            mention_author=False
+        )
+
+    @cmdadmin_evento.command(name="configurar")
+    async def cmdadmin_evento_configurar(self, ctx: commands.Context, tipo: str = "global", servidor_id: int = None):
+        tipo = tipo.lower()
+        if tipo in ("global", "g"):
+            await abrir_painel(ctx, "global", None)
+        elif tipo in ("servidor", "server", "guild", "s"):
+            gid = servidor_id or (ctx.guild.id if ctx.guild else None)
+            if gid is None:
+                return await ctx.reply(
+                    "❌ Você está na DM — informe o ID do servidor: `*cmdadmin evento configurar servidor <server_id>`",
+                    mention_author=False)
+            await abrir_painel(ctx, "servidor", gid)
+        else:
+            await ctx.reply("❌ Tipo inválido. Use `global` ou `servidor`.", mention_author=False)
+
+    @cmdadmin_evento.command(name="carteira")
+    async def cmdadmin_evento_carteira(self, ctx: commands.Context, user_id: UsuarioID, modo: str, quantidade: str):
+        modo = {"adicionar": "adicionar", "add": "adicionar", "remover": "remover", "remove": "remover",
+                "rem": "remover", "sobrepor": "sobrepor", "set": "sobrepor"}.get(modo.lower())
+        if modo is None:
+            return await ctx.reply("❌ Use: adicionar | remover | sobrepor", mention_author=False)
+
+        atual = (await ev.obter_carteira(user_id)).get("rubis", 0)
+        qtd = ev.parse_quantia(quantidade, saldo=atual, minimo=0 if modo == "sobrepor" else 1)
+        if qtd is None:
+            return await ctx.reply(
+                "❌ Quantidade inválida. Exemplos: `500`, `1k`, `2.5k`, `1m`, `50%`, `tudo`.", mention_author=False)
+
+        novo = await ev.ajustar_carteira(user_id, modo, qtd)
+        await ctx.reply(
+            f"🎃 Carteira do evento de `{user_id}` atualizada ({modo} **{ev.fmt(qtd)}**).\n"
+            f"Saldo atual: **{ev.fmt(novo)}** 💎",
+            mention_author=False
+        )
 
     # =========================
     # DEVS (grupo)
