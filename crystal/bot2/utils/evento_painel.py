@@ -23,7 +23,7 @@ import discord
 from utils import evento as ev
 from utils.erros import registrar, mensagem_usuario
 
-COR_ATIVO = discord.Color.from_str("#ff7a1a")
+COR_ATIVO = discord.Color.from_str("#a78bfa")
 COR_INATIVO = discord.Color.from_str("#4b4b55")
 TEMPLATES_POR_PAGINA = 6
 MAX_TEMPLATES = 100
@@ -195,7 +195,7 @@ async def painel_principal(s: Sessao) -> PainelView:
             aviso = "\n-# ℹ️ Há um evento global ativo — neste servidor o evento do servidor tem prioridade enquanto estiver ativo."
 
     c = discord.ui.Container(accent_color=COR_ATIVO if ativo else COR_INATIVO)
-    c.add_item(discord.ui.TextDisplay(f"## 🎃 Configurar evento\n{s.escopo_txt}\n{status}{aviso}"))
+    c.add_item(discord.ui.TextDisplay(f"## 🎉 Configurar evento\n{s.escopo_txt}\n{status}{aviso}"))
     c.add_item(_sep())
     c.add_item(discord.ui.TextDisplay(
         f"**Nome:** {cfg.get('nome') or '*(sem nome)*'}\n"
@@ -317,7 +317,7 @@ class ModalNomeDescricao(ModalBase, title="Nome e descrição do evento"):
         super().__init__(timeout=600)
         self.s, self.view = s, view
         self.nome = discord.ui.TextInput(label="Nome do evento", max_length=100,
-                                         default=cfg.get("nome") or None, placeholder="ex.: Halloween 2026")
+                                         default=cfg.get("nome") or None, placeholder="ex.: Evento de Verão 2026")
         self.desc = discord.ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=1000,
                                          required=False, default=cfg.get("descricao") or None,
                                          placeholder="O que é o evento, como funciona, até quando vai...")
@@ -337,7 +337,7 @@ class ModalReacoes(ModalBase, title="Reações do evento"):
         self.campo = discord.ui.TextInput(
             label=f"Reações (até {ev.MAX_REACOES}) — uma por linha", style=discord.TextStyle.paragraph,
             max_length=2000, default=atual or None,
-            placeholder="<nome:id>%1$1k  ou  :jack_o_lantern:%2$500  ou  🎃%0.5$2k")
+            placeholder="<nome:id>%1$1k  ou  :fire:%2$500  ou  ⭐%0.5$2k")
         self.add_item(self.campo)
 
     async def on_submit(self, interaction: discord.Interaction):
@@ -345,7 +345,7 @@ class ModalReacoes(ModalBase, title="Reações do evento"):
         if erros:
             return await interaction.response.send_message(
                 "❌ **Nada foi salvo.** Corrija:\n" + "\n".join(f"• {e}" for e in erros)[:1800]
-                + "\n\n-# Formato: `<nome:id>%peso$preço` (personalizado) ou `:nome:%peso$preço` / `🎃%peso$preço` (padrão). "
+                + "\n\n-# Formato: `<nome:id>%peso$preço` (personalizado) ou `:nome:%peso$preço` / `⭐%peso$preço` (padrão). "
                   "Preço aceita `1k`, `2.5k`, `1m`...", ephemeral=True)
         await ev.salvar_campos(self.s.scope, {"reacoes": reacoes})
         await _ir_para(interaction, self.view, await painel_principal(self.s))
@@ -442,7 +442,7 @@ class ModalSalvarTemplate(ModalBase, title="Salvar template"):
     def __init__(self, s: Sessao, view: PainelView):
         super().__init__(timeout=600)
         self.s, self.view = s, view
-        self.nome = discord.ui.TextInput(label="Nome do template", max_length=50, placeholder="ex.: halloween-classico")
+        self.nome = discord.ui.TextInput(label="Nome do template", max_length=50, placeholder="ex.: evento-classico")
         self.add_item(self.nome)
 
     async def on_submit(self, interaction: discord.Interaction):
