@@ -475,7 +475,7 @@ class AdminCommands(commands.Cog):
 
         novo = await ev.ajustar_carteira(user_id, modo, qtd)
         await ctx.reply(
-            f"🎃 Carteira do evento de `{user_id}` atualizada ({modo} **{ev.fmt(qtd)}**).\n"
+            f"🎉 Carteira do evento de `{user_id}` atualizada ({modo} **{ev.fmt(qtd)}**).\n"
             f"Saldo atual: **{ev.fmt(novo)}** 💎",
             mention_author=False
         )
