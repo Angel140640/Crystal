@@ -1,5 +1,5 @@
 """
-cogs/eventos-bot.py — lado do JOGADOR do sistema de eventos (Halloween & cia).
+cogs/eventos-bot.py — lado do JOGADOR do sistema de eventos (eventos temporários).
 
 Comandos (híbridos: `/evento ...` e `*evento ...`):
   /evento entrar             entra no evento atual
@@ -34,7 +34,7 @@ from utils import evento as ev
 from utils.ban_decorator import not_banned, _is_user_banned, _is_server_banned
 from utils.base_view import CrystalView
 
-COR = discord.Color.from_str("#ff7a1a")
+COR = discord.Color.from_str("#a78bfa")
 COR_OFF = discord.Color.from_str("#4b4b55")
 
 
@@ -83,7 +83,7 @@ def embed_carteira(user: discord.abc.User, cart: dict) -> discord.Embed:
     else:
         corpo = "*Nenhum emoji coletado ainda.*"
 
-    e = discord.Embed(title=f"🎃 Carteira do evento de {user.display_name}", color=COR)
+    e = discord.Embed(title=f"🎉 Carteira do evento de {user.display_name}", color=COR)
     e.add_field(name="💎 Rubis na carteira do evento", value=f"**{ev.fmt(cart.get('rubis', 0))}**", inline=True)
     e.add_field(name="🎁 Emojis coletados (total)", value=f"**{ev.fmt(cart.get('total_coletado', 0))}**", inline=True)
     e.add_field(name="🏧 Já sacou", value=f"{ev.fmt(cart.get('total_sacado', 0))} 💎", inline=True)
@@ -164,7 +164,7 @@ class EventoCog(commands.Cog, name="Evento"):
     @not_banned()
     async def evento(self, ctx: commands.Context):
         embed = discord.Embed(
-            title="🎃 Comandos do Evento",
+            title="🎉 Comandos do Evento",
             description=(
                 "`/evento entrar` — Entrar no evento atual\n"
                 "`/evento info` — Informações do evento\n"
@@ -189,7 +189,7 @@ class EventoCog(commands.Cog, name="Evento"):
             return await ctx.reply(f"✅ Você já está participando do evento **{cfg['nome']}**!", mention_author=False)
 
         embed = discord.Embed(
-            title=f"🎃 Você entrou no evento {cfg['nome']}!",
+            title=f"🎉 Você entrou no evento {cfg['nome']}!",
             description=(
                 (cfg.get("descricao") or "") + "\n\n"
                 "**Como funciona:** converse normalmente — às vezes o bot vai **reagir numa mensagem** com um emoji "
@@ -246,7 +246,7 @@ class EventoCog(commands.Cog, name="Evento"):
         stats = cfg.get("stats") or {}
         reacoes = cfg.get("reacoes") or []
         e = discord.Embed(
-            title=f"🎃 {cfg.get('nome') or 'Evento'}",
+            title=f"🎉 {cfg.get('nome') or 'Evento'}",
             description=cfg.get("descricao") or None,
             color=COR if ativo else COR_OFF,
         )
@@ -500,6 +500,10 @@ class EventoCog(commands.Cog, name="Evento"):
         except Exception:
             print("⚠️ Evento: erro ao recuperar drops abertos:")
             traceback.print_exc()
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(EventoCog(bot))
 
 
 async def setup(bot: commands.Bot):
