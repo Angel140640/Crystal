@@ -1,5 +1,5 @@
 """
-utils/evento.py — lógica compartilhada do sistema de EVENTOS (Halloween & cia).
+utils/evento.py — lógica compartilhada do sistema de EVENTOS (eventos temporários).
 
 Quem usa:
   • cogs/admin_commands.py  → `*cmdadmin evento configurar|carteira`
@@ -192,7 +192,7 @@ def _shortcode_para_unicode(nome: str) -> Optional[str]:
 
 
 def _montar_reacao(emoji_txt: str, peso: float, preco: int, emojis_bot: Iterable[discord.Emoji]):
-    """Retorna (reacao_dict, erro). `emoji_txt` = '<:nome:id>' | '<nome:id>' | ':nome:' | '🎃'."""
+    """Retorna (reacao_dict, erro). `emoji_txt` = '<:nome:id>' | '<nome:id>' | ':nome:' | '⭐'."""
     custom = _CUSTOM_RE.match(emoji_txt) or _CUSTOM_CURTO_RE.match(emoji_txt)
     if custom:
         gd = custom.groupdict()
@@ -210,7 +210,7 @@ def _montar_reacao(emoji_txt: str, peso: float, preco: int, emojis_bot: Iterable
         achado = discord.utils.get(list(emojis_bot), name=nome)
         if achado:
             return _reacao_custom(achado.name, achado.id, achado.animated, peso, preco), None
-        return None, (f"não achei o emoji `:{nome}:` — mande o emoji em si (ex.: 🎃) "
+        return None, (f"não achei o emoji `:{nome}:` — mande o emoji em si (ex.: ⭐) "
                       f"ou o formato `<nome:id>` se for personalizado")
 
     if _parece_emoji_unicode(emoji_txt):
@@ -274,7 +274,7 @@ def parse_reacoes(texto: str, emojis_bot: Iterable[discord.Emoji] = ()):
     """
     Lê todas as reações de uma vez.
 
-        <nome:id>%1$1k  ·  <nome:id>%1%1k  ·  :nome:%1$1k  ·  🎃%2.5$500
+        <nome:id>%1$1k  ·  <nome:id>%1%1k  ·  :nome:%1$1k  ·  ⭐%2.5$500
 
     Separe por espaço, quebra de linha ou `;`. Retorna (lista, erros).
     """
