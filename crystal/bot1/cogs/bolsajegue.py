@@ -23,6 +23,7 @@ Dependência: motor (já usada pelo resto do bot).
 """
 from __future__ import annotations
 
+import asyncio
 import random
 import time
 import traceback
@@ -34,6 +35,7 @@ import discord
 from discord.ext import commands, tasks
 
 from utils.db import db, economy
+from utils.ban_decorator import _is_user_banned
 
 # ── configuração ─────────────────────────────────────────────────────────────
 GUILD_ID = 1388335534383824946          # só este servidor tem drops
@@ -46,6 +48,7 @@ INTERVALO = 60 * 60                     # segundos entre o FIM de um drop e o pr
 HORA_INICIO = 10                        # drops a partir das 10h (Brasília)
 HORA_FIM = 22                           # nenhum drop fica aberto depois das 22h (Brasília)
 COR = discord.Color.from_str("#a78bfa")
+EMOJI_FALLBACK = "🎁"                   # usado se o bot não conseguir reagir com o EMOJI acima
 
 try:
     TZ = ZoneInfo("America/Sao_Paulo")
@@ -57,6 +60,25 @@ except Exception:  # sem tzdata (ex.: alguns Termux) — o Brasil não tem horá
 
 def _agora() -> int:
     return int(time.time())
+
+
+def _emoji_alvo(emoji_txt: str):
+    """'<:nome:id>' → PartialEmoji (o discord.py monta certo mesmo se for animado); '🎁' → '🎁'."""
+    return discord.PartialEmoji.from_str(emoji_txt) if emoji_txt.startswith("<") else emoji_txt
+
+
+def _mesmo_emoji(emoji_reacao, emoji_txt: str) -> bool:
+    """
+    Compara o emoji de uma reação com o do drop pelo ID (custom) ou pelo caractere (unicode).
+    Antes comparava `str(reacao.emoji) != EMOJI`: se o emoji fosse animado (`<a:...>`), tivesse
+    sido renomeado no servidor de origem, ou o bot não o tivesse em cache, a string não batia e a
+    reação de TODO MUNDO era ignorada ("Ninguém participou"), como se tivesse sido excluída.
+    """
+    alvo = _emoji_alvo(emoji_txt)
+    if isinstance(alvo, discord.PartialEmoji) and alvo.id:
+        return getattr(emoji_reacao, "id", None) == alvo.id
+    nome = emoji_reacao if isinstance(emoji_reacao, str) else getattr(emoji_reacao, "name", "")
+    return str(nome).replace("\ufe0f", "") == str(emoji_txt).replace("\ufe0f", "")
 
 
 def _norm(texto: str) -> str:
@@ -93,6 +115,7 @@ class Drops(commands.Cog):
         self.bot = bot
         self.col = db["drops_state"]
         self._ultimo_aviso_canal = 0
+        self._falhas: dict = {}   # message_id -> nº de falhas seguidas ao ler o drop no Discord
 
     async def cog_load(self):
         try:
@@ -134,14 +157,65 @@ class Drops(commands.Cog):
             estado = await self.col.find_one({"guild_id": GUILD_ID}) or {}
 
         agora = _agora()
-        if estado.get("message_id"):
+        mid = estado.get("message_id")
+
+        if mid == "pendente":
+            # o envio do drop está em andamento (ou o processo caiu no meio dele). Antes isso era
+            # finalizado já no `ends_at`, podendo "roubar" o estado de um drop que ainda estava
+            # sendo enviado e deixar a mensagem + reação órfãs. Agora dá uma folga antes de limpar.
+            if agora >= estado.get("ends_at", 0) + 30:
+                await self.col.update_one(
+                    {"guild_id": GUILD_ID, "message_id": "pendente"},
+                    {"$set": {"message_id": None, "next_at": agora + 60}},
+                )
+            return
+
+        if mid:
             if agora >= estado.get("ends_at", 0):
                 await self._finalizar(guild, estado)
+            else:
+                await self._garantir_reacao(guild, estado)
             return
 
         if agora < estado.get("next_at", 0) or not pode_lancar_em(agora):
             return
         await self._lancar(guild, agora)
+
+    # ── reações ──────────────────────────────────────────────────────────────
+
+    async def _reagir(self, msg: discord.Message, emoji_txt: str) -> bool:
+        """Coloca a reação do bot no drop, com algumas tentativas (rate limit / falha momentânea)."""
+        alvo = _emoji_alvo(emoji_txt)
+        for tentativa in range(3):
+            try:
+                await msg.add_reaction(alvo)
+                return True
+            except discord.Forbidden as e:
+                print(f"⚠️ Drops: sem permissão pra reagir com {emoji_txt} em #{msg.channel}: {e}")
+                return False
+            except discord.NotFound as e:
+                # "Unknown Emoji" (bot não enxerga esse emoji) ou mensagem apagada
+                print(f"⚠️ Drops: emoji {emoji_txt} desconhecido pro bot (ou drop apagado): {e}")
+                return False
+            except discord.HTTPException as e:
+                print(f"⚠️ Drops: falha ao reagir (tentativa {tentativa + 1}/3): {e}")
+                await asyncio.sleep(1 + tentativa)
+        return False
+
+    async def _garantir_reacao(self, guild: discord.Guild, estado: dict):
+        """Se a reação do bot sumir do drop enquanto ele está aberto, coloca de novo."""
+        canal = guild.get_channel(estado.get("channel_id") or 0)
+        if canal is None:
+            return
+        try:
+            msg = await canal.fetch_message(estado["message_id"])
+        except discord.HTTPException:
+            return  # apagado/indisponível — o _finalizar trata
+        emoji_txt = estado.get("emoji") or EMOJI
+        if any(r.me and _mesmo_emoji(r.emoji, emoji_txt) for r in msg.reactions):
+            return
+        print("⚠️ Drops: a reação do bot sumiu do drop aberto — recolocando")
+        await self._reagir(msg, emoji_txt)
 
     # ── lançar ───────────────────────────────────────────────────────────────
 
@@ -156,12 +230,12 @@ class Drops(commands.Cog):
                 return canal
         return None
 
-    def _embed_drop(self, ends_at: int) -> discord.Embed:
+    def _embed_drop(self, ends_at: int, emoji: str = EMOJI) -> discord.Embed:
         embed = discord.Embed(
             title=f"BOLSA JEGUE CAIU!! | <:presente:1487437682454827018>",
             description=(
-                f"Reaja com {EMOJI} pra participar!\n\n"
-                f"🎲 em <t:{ends_at}:R> eu sorteio **1 pessoa**, e quem reagir com {EMOJI}"
+                f"Reaja com {emoji} para participar!\n\n"
+                f"🎲 <t:{ends_at}:R> eu sorteio **1 pessoa**, e quem reagir com {emoji} "
                 f"e for sorteado, leva **{PREMIO} rubis**."
             ),
             color=COR,
@@ -199,23 +273,31 @@ class Drops(commands.Cog):
 
         await self.col.update_one(
             {"guild_id": GUILD_ID, "message_id": "pendente"},
-            {"$set": {"message_id": msg.id, "channel_id": canal.id}},
+            {"$set": {"message_id": msg.id, "channel_id": canal.id, "emoji": EMOJI}},
         )
-        try:
-            await msg.add_reaction(EMOJI)
-        except discord.HTTPException as e:
-            print(f"⚠️ Drops: não consegui reagir no drop: {e}")
+        if not await self._reagir(msg, EMOJI):
+            # o bot não conseguiu usar o emoji personalizado → troca pro 🎁 (que sempre funciona)
+            # e atualiza o texto do drop, senão ninguém saberia onde reagir
+            await self.col.update_one(
+                {"guild_id": GUILD_ID, "message_id": msg.id}, {"$set": {"emoji": EMOJI_FALLBACK}})
+            try:
+                await msg.edit(embed=self._embed_drop(ends_at, EMOJI_FALLBACK))
+            except discord.HTTPException as e:
+                print(f"⚠️ Drops: não consegui atualizar o texto do drop: {e}")
+            await self._reagir(msg, EMOJI_FALLBACK)
 
     # ── finalizar ────────────────────────────────────────────────────────────
 
-    async def _participantes(self, guild: discord.Guild, msg: discord.Message) -> list[discord.Member]:
+    async def _participantes(self, guild: discord.Guild, msg: discord.Message, emoji_txt: str) -> list[discord.Member]:
         membros: dict[int, discord.Member] = {}
         for reacao in msg.reactions:
-            if str(reacao.emoji) != EMOJI:
+            if not _mesmo_emoji(reacao.emoji, emoji_txt):
                 continue
             async for usuario in reacao.users():
                 if usuario.bot or usuario.id in membros:
                     continue
+                if await _is_user_banned(usuario.id):
+                    continue  # banido do bot não ganha rubis
                 membro = guild.get_member(usuario.id)
                 if membro is None:
                     try:
@@ -239,30 +321,37 @@ class Drops(commands.Cog):
     async def _finalizar(self, guild: discord.Guild, estado: dict):
         mid = estado["message_id"]
         agora = _agora()
-        proximo = proximo_horario_valido(agora + INTERVALO)
+        emoji_txt = estado.get("emoji") or EMOJI
+        canal = guild.get_channel(estado.get("channel_id") or 0)
 
-        # troca atômica de estado: só UM processo/tick segue daqui (e só uma vez)
+        # 1) LÊ o drop e quem reagiu ANTES de mexer no estado. Antes o estado era limpo primeiro; se
+        #    o Discord desse um erro momentâneo ao ler a mensagem, o drop era perdido pra sempre
+        #    (sem sorteio, sem apagar a mensagem, reação largada no chat).
+        msg = None
+        participantes: list = []
+        if canal is not None:
+            try:
+                msg = await canal.fetch_message(mid)
+                participantes = await self._participantes(guild, msg, emoji_txt)
+            except discord.NotFound:
+                msg = None  # alguém apagou o drop na mão: considera cancelado
+            except discord.HTTPException as e:
+                falhas = self._falhas[mid] = self._falhas.get(mid, 0) + 1
+                print(f"⚠️ Drops: não consegui ler o drop {mid} (tentativa {falhas}/5): {e}")
+                if falhas < 5:
+                    return  # o estado continua intacto → tenta de novo no próximo tick
+                msg = None
+        self._falhas.pop(mid, None)
+
+        # 2) troca atômica de estado: só UM processo/tick segue daqui (e só uma vez)
+        proximo = proximo_horario_valido(agora + INTERVALO)
         antigo = await self.col.find_one_and_update(
             {"guild_id": GUILD_ID, "message_id": mid},
             {"$set": {"message_id": None, "next_at": proximo}},
         )
-        if antigo is None:
-            return
-        if mid == "pendente":
-            return  # o envio do drop falhou/foi interrompido — só limpa o estado
-
-        canal = guild.get_channel(estado.get("channel_id") or 0)
-        if canal is None:
-            return
-        try:
-            msg = await canal.fetch_message(mid)
-        except discord.NotFound:
-            return  # alguém apagou o drop na mão: considera cancelado
-        except discord.HTTPException as e:
-            print(f"⚠️ Drops: não consegui ler o drop {mid}: {e}")
+        if antigo is None or msg is None or canal is None:
             return
 
-        participantes = await self._participantes(guild, msg)
         if not participantes:
             texto = (
                 f"⌛ Ninguém participou do drop de **{PREMIO} rubis**. "
