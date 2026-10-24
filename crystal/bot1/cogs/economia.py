@@ -284,6 +284,52 @@ class RankRubisView(CrystalView):
         await self._render_e_editar(interaction)
 
 
+async def transferir_rubis(origem_id: int, destino_id: int, valor: int):
+    """
+    Transferência de rubis SEM duplicar nem deixar saldo negativo.
+
+      1. DEBITA a origem com filtro `wallet >= valor` — é uma única operação atômica no
+         Mongo (checa e desconta ao mesmo tempo). Dois pagamentos simultâneos (duplo clique,
+         dois comandos ao mesmo tempo, bot1+bot2…) não conseguem gastar o mesmo saldo 2×.
+      2. CREDITA o destino (upsert, `$inc`).
+      3. Se o crédito falhar, devolve o valor pra origem.
+
+    Debitar ANTES de creditar garante que, na pior das hipóteses (processo morrendo bem no meio),
+    sobra rubi a menos — nunca rubi a mais criado do nada.
+
+    Retorna (ok, motivo): motivo ∈ {"saldo", "erro", None}.
+    """
+    debitado = await economy.find_one_and_update(
+        {"user_id": origem_id, "wallet": {"$gte": valor}},
+        {"$inc": {"wallet": -valor}},
+    )
+    if debitado is None:
+        return False, "saldo"
+
+    try:
+        await economy.update_one(
+            {"user_id": destino_id},
+            {
+                "$inc": {"wallet": valor},
+                # mesmos campos que get_user cria pra um usuário novo
+                "$setOnInsert": {"last_daily": 0, "last_work": 0, "last_weekly": 0},
+            },
+            upsert=True,
+        )
+    except Exception:
+        for tentativa in range(3):          # estorno: tenta algumas vezes antes de desistir
+            try:
+                await economy.update_one({"user_id": origem_id}, {"$inc": {"wallet": valor}})
+                break
+            except Exception:
+                await asyncio.sleep(0.5 * (tentativa + 1))
+        else:
+            print(f"🚨 transferir_rubis: crédito E estorno falharam ({origem_id} → {destino_id}, {valor})")
+        return False, "erro"
+
+    return True, None
+
+
 class ConfirmarPagamento(CrystalView):
 
     def __init__(self, author, target, valor):
@@ -295,6 +341,9 @@ class ConfirmarPagamento(CrystalView):
             author.id: "⏳",
             target.id: "⏳"
         }
+        # vira True (de forma síncrona, antes de qualquer await) no instante em que o pagamento
+        # começa a ser processado → cliques repetidos/simultâneos nunca disparam a transferência 2×
+        self._processado = False
 
     def gerar_embed(self):
         embed = discord.Embed(
@@ -328,29 +377,55 @@ class ConfirmarPagamento(CrystalView):
         if interaction.user.id not in self.status:
             return await interaction.response.send_message("❌ Você não faz parte desta transação.", ephemeral=True)
 
+        if self._processado:
+            return await interaction.response.send_message("⏳ Essa transação já foi concluída ou está sendo processada.", ephemeral=True)
+
         self.status[interaction.user.id] = "✅"
-        await interaction.response.edit_message(embed=self.gerar_embed(), view=self)
 
-        if all(s == "✅" for s in self.status.values()):
-            user = await economy.find_one({"user_id": self.author.id})
-            if not user or user["wallet"] < self.valor:
-                return await interaction.followup.send("❌ Saldo insuficiente.", ephemeral=True)
+        if not all(s == "✅" for s in self.status.values()):
+            return await interaction.response.edit_message(embed=self.gerar_embed(), view=self)
 
-            await economy.update_one({"user_id": self.author.id}, {"$inc": {"wallet": -self.valor}})
-            await economy.update_one({"user_id": self.target.id}, {"$inc": {"wallet": self.valor}})
+        # os dois aceitaram → só UM clique chega aqui (flag marcada antes de qualquer await)
+        self._processado = True
+        self.stop()
+        await interaction.response.edit_message(
+            embed=discord.Embed(title="⏳ Processando pagamento...", color=discord.Color.yellow()),
+            view=None,
+        )
 
+        try:
+            ok, motivo = await transferir_rubis(self.author.id, self.target.id, self.valor)
+        except Exception:
+            ok, motivo = False, "erro"
+
+        if ok:
             embed = discord.Embed(
                 title="✅ Pagamento Realizado",
                 description=f"{self.author.mention} enviou **{self.valor:,} 💎 Rubis** para {self.target.mention}",
                 color=discord.Color.green()
             )
-            await interaction.message.edit(embed=embed, view=None)
-            self.stop()
+        elif motivo == "saldo":
+            embed = discord.Embed(
+                title="❌ Saldo insuficiente",
+                description=f"{self.author.mention} não tem **{self.valor:,} 💎 Rubis** disponíveis. Nada foi transferido.",
+                color=discord.Color.red()
+            )
+        else:
+            embed = discord.Embed(
+                title="❌ Erro no pagamento",
+                description="Não consegui concluir a transferência. Nenhum rubi foi perdido — tente de novo.",
+                color=discord.Color.red()
+            )
+        await interaction.edit_original_response(embed=embed, view=None)
 
     @discord.ui.button(label="Cancelar", style=discord.ButtonStyle.red, emoji="❌")
     async def cancelar(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id not in self.status:
             return await interaction.response.send_message("❌ Você não faz parte desta transação.", ephemeral=True)
+
+        if self._processado:
+            return await interaction.response.send_message("⏳ Essa transação já foi concluída ou está sendo processada.", ephemeral=True)
+        self._processado = True   # nenhum "Aceitar" pendente consegue mais pagar depois de cancelar
 
         self.status[interaction.user.id] = "❌"
         embed = discord.Embed(
@@ -571,14 +646,9 @@ class Economia(commands.Cog):
         if valor <= 0:
             return await ctx.reply("❌ Valor inválido.", mention_author=False)
 
-        user = await economy.find_one({"user_id": ctx.author.id})
-        target = await economy.find_one({"user_id": membro.id})
-
-        if not user:
-            await economy.insert_one({"user_id": ctx.author.id, "wallet": 0})
-        if not target:
-            await economy.insert_one({"user_id": membro.id, "wallet": 0})
-
+        # Só uma checagem rápida pra já avisar; o débito de verdade é atômico (transferir_rubis)
+        # e confere o saldo de novo na hora de pagar.
+        user = await economy.find_one({"user_id": ctx.author.id}, {"wallet": 1})
         if not user or user.get("wallet", 0) < valor:
             return await ctx.reply("❌ Saldo insuficiente.", mention_author=False)
 
