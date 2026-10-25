@@ -15,6 +15,7 @@ import time
 import asyncio
 import secrets
 import unicodedata
+from typing import Optional
 
 import aiohttp
 import discord
@@ -25,6 +26,7 @@ from utils.ban_decorator import not_banned
 from utils.db import prefixes, server_backups_col
 from utils.vip_decorator import is_server_premium
 from utils.base_view import CrystalView
+from utils import evento as ev
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONSTANTES
@@ -463,6 +465,15 @@ def _validar_plano_ia(plano: dict) -> dict:
     return {"categorias": categorias_limpas, "cargos": cargos_limpos}
 
 
+async def _apagar_backup_automatico(guild_id: int, nome: str) -> None:
+    """Apaga o backup de segurança automático depois que a operação termina.
+    Só remove documentos marcados `automatico: True` (nunca um backup do usuário)."""
+    try:
+        await server_backups_col.delete_one({"guild_id": guild_id, "nome": nome, "automatico": True})
+    except Exception as e:
+        print(f"[servidor] Falha ao apagar backup automático {nome}: {e!r}", flush=True)
+
+
 async def _criar_backup_automatico(guild: discord.Guild, autor_id: int, nome: str) -> None:
     """Salva um snapshot da estrutura ATUAL do servidor antes de qualquer coisa destrutiva
     rodar (/servidor criar ou backup restaurar). Fica salvo no Mongo — sobrevive até a uma
@@ -588,6 +599,7 @@ class Servidor(commands.Cog, name="Servidor"):
         premium = await is_server_premium(ctx.guild.id)
         limite_backup = MAX_BACKUPS_PREMIUM if premium else MAX_BACKUPS_FREE
         qtd_backups = await server_backups_col.count_documents({"guild_id": ctx.guild.id})
+        eventos_on = await ev.eventos_habilitados(ctx.guild.id)
 
         embed = discord.Embed(
             title="🖥️ Painel do Servidor",
@@ -597,7 +609,9 @@ class Servidor(commands.Cog, name="Servidor"):
                 f"**Backups:** `{qtd_backups}/{limite_backup}`\n\n"
                 "Use `/servidor prefixo <novo>` para trocar o prefixo.\n"
                 "Use `/servidor criar` para gerar canais/cargos com IA.\n"
-                "Use `/servidor backup` para gerenciar backups."
+                "Use `/servidor backup` para gerenciar backups.\n"
+                "Use `/servidor ícone` e `/servidor banner` para ver ou trocar a identidade visual.\n"
+                f"Use `/servidor eventos ativar|desativar` para os eventos do bot neste servidor (hoje: **{'ligados' if eventos_on else 'desligados'}**)."
             ),
             color=discord.Color.blurple(),
         )
@@ -620,6 +634,108 @@ class Servidor(commands.Cog, name="Servidor"):
             upsert=True,
         )
         await ctx.reply(f"✅ Prefixo alterado para `{novo_prefixo}`", mention_author=False)
+
+    # =========================
+    # /servidor ícone  |  /servidor banner
+    # =========================
+    async def _midia_servidor(self, ctx: commands.Context, tipo: str, arquivo: Optional[discord.Attachment]):
+        """tipo: 'icone' | 'banner'. Sem arquivo → mostra o atual. Com arquivo → troca."""
+        guild = ctx.guild
+        nome = "ícone" if tipo == "icone" else "banner"
+        atual = guild.icon if tipo == "icone" else guild.banner
+
+        if arquivo is None:
+            if atual is None:
+                return await ctx.reply(
+                    f"ℹ️ Este servidor não tem {nome}. Para definir, use `/servidor {nome}` enviando uma imagem.",
+                    mention_author=False)
+            e = discord.Embed(title=f"🖼️ {nome.capitalize()} de {guild.name}", color=discord.Color.blurple())
+            e.set_image(url=atual.with_size(1024).url)
+            e.description = f"[Abrir original]({atual.url})\n-# Para trocar, use `/servidor {nome}` enviando uma imagem."
+            return await ctx.reply(embed=e, mention_author=False)
+
+        if tipo == "banner" and "BANNER" not in guild.features:
+            return await ctx.reply(
+                "❌ Este servidor ainda não pode ter banner — é preciso **Impulso nível 2** (ou o servidor ser Verificado/Parceiro).",
+                mention_author=False)
+
+        ctype = (arquivo.content_type or "").split(";")[0].lower()
+        if ctype not in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+            return await ctx.reply("❌ Envie uma imagem **PNG, JPG, WEBP ou GIF**.", mention_author=False)
+        if arquivo.size > 10 * 1024 * 1024:
+            return await ctx.reply("❌ A imagem é grande demais (máximo **10 MB**).", mention_author=False)
+        if ctype == "image/gif":
+            recurso = "ANIMATED_ICON" if tipo == "icone" else "ANIMATED_BANNER"
+            if recurso not in guild.features:
+                return await ctx.reply(
+                    f"❌ Este servidor não pode ter {nome} animado (GIF). Envie PNG, JPG ou WEBP.",
+                    mention_author=False)
+
+        try:
+            dados = await arquivo.read()
+            await guild.edit(**{("icon" if tipo == "icone" else "banner"): dados},
+                             reason=f"/servidor {nome} por {ctx.author}")
+        except discord.Forbidden:
+            return await ctx.reply("❌ Não tenho permissão de **Gerenciar Servidor** para alterar isso.", mention_author=False)
+        except discord.HTTPException as exc:
+            return await ctx.reply(f"❌ O Discord recusou a imagem: `{exc.text or exc}`", mention_author=False)
+
+        novo = guild.icon if tipo == "icone" else guild.banner
+        e = discord.Embed(title=f"✅ {nome.capitalize()} atualizado!", color=discord.Color.green())
+        if novo:
+            e.set_image(url=novo.with_size(1024).url)
+        await ctx.reply(embed=e, mention_author=False)
+
+    @servidor.command(name="ícone", description="「 Configurações 」Mostra ou troca o ícone do servidor", aliases=["icone", "icon"])
+    @not_banned()
+    @commands.has_permissions(administrator=True)
+    @app_commands.describe(imagem="Nova imagem do ícone (deixe vazio para ver o atual)")
+    async def servidor_icone(self, ctx: commands.Context, imagem: Optional[discord.Attachment] = None):
+        await self._midia_servidor(ctx, "icone", imagem)
+
+    @servidor.command(name="banner", description="「 Configurações 」Mostra ou troca o banner do servidor")
+    @not_banned()
+    @commands.has_permissions(administrator=True)
+    @app_commands.describe(imagem="Nova imagem do banner (deixe vazio para ver o atual)")
+    async def servidor_banner(self, ctx: commands.Context, imagem: Optional[discord.Attachment] = None):
+        await self._midia_servidor(ctx, "banner", imagem)
+
+    # =========================
+    # GRUPO: /servidor eventos
+    # =========================
+    @servidor.group(name="eventos", description="「 Configurações 」Liga ou desliga os eventos do bot neste servidor", invoke_without_command=True)
+    @not_banned()
+    @commands.has_permissions(administrator=True)
+    async def servidor_eventos(self, ctx: commands.Context):
+        on = await ev.eventos_habilitados(ctx.guild.id)
+        await ctx.reply(
+            f"🎉 Eventos do bot neste servidor: **{'✅ ligados' if on else '⛔ desligados'}**\n"
+            "Use `/servidor eventos ativar` ou `/servidor eventos desativar`.",
+            mention_author=False)
+
+    @servidor_eventos.command(name="ativar", description="「 Configurações 」Ativa os eventos do bot (reações com recompensa) neste servidor", aliases=["ligar", "on"])
+    @not_banned()
+    @commands.has_permissions(administrator=True)
+    async def servidor_eventos_ativar(self, ctx: commands.Context):
+        if await ev.eventos_habilitados(ctx.guild.id):
+            return await ctx.reply("✅ Os eventos já estão **ativados** neste servidor.", mention_author=False)
+        await ev.definir_eventos_servidor(ctx.guild.id, True)
+        await ctx.reply(
+            "✅ Eventos **ativados**! Quando houver um evento rodando (global ou deste servidor), "
+            "as reações vão aparecer nas mensagens daqui. Veja com `/evento info`.",
+            mention_author=False)
+
+    @servidor_eventos.command(name="desativar", description="「 Configurações 」Desativa os eventos do bot neste servidor", aliases=["desligar", "off"])
+    @not_banned()
+    @commands.has_permissions(administrator=True)
+    async def servidor_eventos_desativar(self, ctx: commands.Context):
+        if not await ev.eventos_habilitados(ctx.guild.id):
+            return await ctx.reply("⛔ Os eventos já estão **desativados** neste servidor.", mention_author=False)
+        await ev.definir_eventos_servidor(ctx.guild.id, False)
+        await ctx.reply(
+            "⛔ Eventos **desativados**. Nenhuma reação de evento vai cair neste servidor "
+            "(a carteira dos membros continua guardada e eles podem sacar normalmente).",
+            mention_author=False)
 
     # =========================
     # /servidor criar (IA)
@@ -746,7 +862,7 @@ class Servidor(commands.Cog, name="Servidor"):
             try:
                 log_msg = await canal_log.send(embed=discord.Embed(
                     title="🗑️ Apagando canais e cargos atuais...",
-                    description=f"Backup de segurança salvo como `{nome_backup_auto}` (restaure com `/servidor backup restaurar {nome_backup_auto}` se precisar).",
+                    description="Backup temporário de segurança salvo (será apagado automaticamente quando a criação terminar).",
                     color=discord.Color.orange(),
                 ))
             except discord.HTTPException:
@@ -810,12 +926,12 @@ class Servidor(commands.Cog, name="Servidor"):
                     f"**Tema:** {tema}\n"
                     f"**Apagados:** {canais_apagados} canais, {cargos_apagados} cargos\n"
                     f"**Criados:** {categorias_criadas} categorias, {canais_criados} canais, {cargos_criados} cargos\n\n"
-                    f"Backup de segurança salvo como `{nome_backup_auto}` — restaure com `/servidor backup restaurar {nome_backup_auto}` se precisar voltar atrás.\n"
-                    "Este canal de log pode ser apagado manualmente."
+                    "O backup automático de segurança foi apagado ao final. Este canal de log pode ser apagado manualmente."
                 ),
                 color=discord.Color.green(),
             )
             await _relatorio_final(ctx.guild, canal_log_id, log_msg, "📋criacao-servidor", final, reason=f"/servidor criar por {ctx.author} — relatório final")
+            await _apagar_backup_automatico(ctx.guild.id, nome_backup_auto)
         finally:
             self.guilds_processando.discard(ctx.guild.id)
 
@@ -935,7 +1051,7 @@ class Servidor(commands.Cog, name="Servidor"):
             try:
                 log_msg = await canal_log.send(embed=discord.Embed(
                     title="🗑️ Apagando canais e cargos atuais...",
-                    description=f"Backup de segurança da estrutura anterior salvo como `{nome_backup_auto}`.",
+                    description="Backup temporário de segurança salvo (será apagado automaticamente quando a restauração terminar).",
                     color=discord.Color.orange(),
                 ))
             except discord.HTTPException:
@@ -955,12 +1071,12 @@ class Servidor(commands.Cog, name="Servidor"):
                 description=(
                     f"**Apagados:** {canais_apagados} canais, {cargos_apagados} cargos\n"
                     f"**Recriados:** {cats} categorias, {chs} canais, {roles} cargos\n\n"
-                    f"Backup de segurança da estrutura anterior salvo como `{nome_backup_auto}`.\n"
-                    "Este canal de log pode ser apagado manualmente."
+                    "O backup automático de segurança foi apagado ao final. Este canal de log pode ser apagado manualmente."
                 ),
                 color=discord.Color.green(),
             )
             await _relatorio_final(ctx.guild, canal_log_id, log_msg, "📋restauracao-backup", final, reason=f"/servidor backup restaurar por {ctx.author} — relatório final")
+            await _apagar_backup_automatico(ctx.guild.id, nome_backup_auto)
         finally:
             self.guilds_processando.discard(ctx.guild.id)
 
