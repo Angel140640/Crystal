@@ -184,9 +184,13 @@ class EventoCog(commands.Cog, name="Evento"):
         if not cfg:
             return await ctx.reply("❌ Não há nenhum evento ativo agora.", mention_author=False)
 
+        aviso_off = ""
+        if ctx.guild and not await ev.eventos_habilitados(ctx.guild.id):
+            aviso_off = "\n-# ⚠️ Os eventos estão **desativados neste servidor** (`/servidor eventos ativar`) — as reações só vão cair em servidores com eventos ligados."
+
         novo = await ev.entrar_no_evento(cfg, ctx.author.id)
         if not novo:
-            return await ctx.reply(f"✅ Você já está participando do evento **{cfg['nome']}**!", mention_author=False)
+            return await ctx.reply(f"✅ Você já está participando do evento **{cfg['nome']}**!" + aviso_off, mention_author=False)
 
         embed = discord.Embed(
             title=f"🎉 Você entrou no evento {cfg['nome']}!",
@@ -195,6 +199,7 @@ class EventoCog(commands.Cog, name="Evento"):
                 "**Como funciona:** converse normalmente — às vezes o bot vai **reagir numa mensagem** com um emoji "
                 "do evento. **Clique na reação primeiro** pra coletá-la! Cada emoji vale rubis, que vão pra sua "
                 "carteira do evento (`/evento carteira`) e você saca quando quiser."
+                + aviso_off
             ).strip(),
             color=COR,
         )
@@ -299,7 +304,9 @@ class EventoCog(commands.Cog, name="Evento"):
             else:
                 e.add_field(name="🙋 Você", value="Ainda não entrou — use `/evento entrar`!", inline=False)
             glob = await ev.config_cache("global")
-            if cfg.get("tipo") != "global" and glob and glob.get("ativo"):
+            if ctx.guild and not await ev.eventos_habilitados(ctx.guild.id):
+                e.set_footer(text="⚠️ Eventos desativados neste servidor — as reações não caem aqui (um admin pode usar /servidor eventos ativar).")
+            elif cfg.get("tipo") != "global" and glob and glob.get("ativo"):
                 e.set_footer(text="ℹ️ Há um evento global ativo, mas neste servidor o evento do servidor tem prioridade.")
 
         await ctx.reply(embed=e, mention_author=False)
@@ -325,6 +332,8 @@ class EventoCog(commands.Cog, name="Evento"):
             return
         reacoes = cfg.get("reacoes") or []
         if not reacoes:
+            return
+        if not await ev.eventos_habilitados(guild.id):    # `/servidor eventos desativar`
             return
 
         agora = time.time()
@@ -500,10 +509,6 @@ class EventoCog(commands.Cog, name="Evento"):
         except Exception:
             print("⚠️ Evento: erro ao recuperar drops abertos:")
             traceback.print_exc()
-
-
-async def setup(bot: commands.Bot):
-    await bot.add_cog(EventoCog(bot))
 
 
 async def setup(bot: commands.Bot):
