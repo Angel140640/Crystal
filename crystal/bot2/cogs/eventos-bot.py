@@ -1,659 +1,515 @@
 """
-utils/evento.py — lógica compartilhada do sistema de EVENTOS (eventos temporários).
+cogs/eventos-bot.py — lado do JOGADOR do sistema de eventos (eventos temporários).
 
-Quem usa:
-  • cogs/admin_commands.py  → `*cmdadmin evento configurar|carteira`
-  • utils/evento_painel.py  → painel interativo de configuração
-  • cogs/eventos-bot.py     → /evento entrar|info|carteira|sacar|sair + drops
+Comandos (híbridos: `/evento ...` e `*evento ...`):
+  /evento entrar             entra no evento atual
+  /evento info               tudo sobre o evento (coletados no total, o seu servidor, datas, chances...)
+  /evento carteira           carteira do evento (separada do `*rubis atm`) + botão [Sacar]
+  /evento sacar <quantidade> saca rubis da carteira do evento pra carteira normal (1k, 2.5m, 50%, tudo...)
+  /evento sair               sai do evento atual (a carteira é mantida)
 
-Modelo de dados (Mongo, mesmo banco `crystal`):
-  evento_config         1 doc por "vaga" de evento  → _id = "global" | "guild:<id>"
-                        (por isso só existe 1 evento global e 1 por servidor)
-  evento_participantes  quem entrou em cada "rodada" (run_id) do evento
-  evento_carteiras      carteira do usuário — NÃO é apagada quando o evento acaba
-  evento_templates      templates salvos (.json) por vaga (global / servidor)
-  evento_drops          reações que "caíram" e ainda podem ser coletadas
+Como as reações "caem":
+  • Quem entrou no evento tem uma chance (configurada no painel) de, a cada mensagem enviada,
+    o bot reagir NA MENSAGEM com um emoji do evento sorteado pelo PESO de cada um.
+  • Qualquer participante pode clicar na reação pra coletar — o PRIMEIRO clique vale (atômico no Mongo).
+    O emoji vai pra carteira do evento e o valor dele em rubis é somado ao saldo da carteira.
+  • Se ninguém coletar, a reação some sozinha depois do tempo configurado.
+  • No máximo 1 reação "caindo" por canal ao mesmo tempo + cooldown por usuário.
 
-Regras de "qual evento vale onde": dentro de um servidor, se existir um evento
-DO SERVIDOR ativo, ele tem prioridade; senão vale o evento GLOBAL ativo.
-Em DM só vale o global.
+Qual evento vale onde: evento do SERVIDOR ativo (se houver) > evento GLOBAL ativo. Em DM, só o global.
+Banidos do bot (`*cmdadmin ban`) não entram nem coletam.
+A configuração (painel) fica em `*cmdadmin evento configurar` (cogs/admin_commands.py).
 """
-from __future__ import annotations
-
-import re
+import random
 import time
-import unicodedata
-from typing import Iterable, Optional
+import traceback
+from datetime import datetime, timezone
+from typing import Optional
 
 import discord
-from pymongo import ReturnDocument
+from discord import app_commands
+from discord.ext import commands, tasks
 
-from utils.db import db, economy, config_servidores
+from utils import evento as ev
+from utils.ban_decorator import not_banned, _is_user_banned, _is_server_banned
+from utils.base_view import CrystalView
 
-evento_config = db["evento_config"]
-evento_participantes = db["evento_participantes"]
-evento_carteiras = db["evento_carteiras"]
-evento_templates = db["evento_templates"]
-evento_drops = db["evento_drops"]
-
-MAX_REACOES = 10
-CACHE_TTL = 10  # segundos — o outro processo (bot1/bot2) enxerga mudanças em até isso
-
-DROP_PADRAO = {"chance": 8.0, "cooldown": 20, "duracao": 60}
+COR = discord.Color.from_str("#a78bfa")
+COR_OFF = discord.Color.from_str("#4b4b55")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Números / dinheiro
+# helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-_SUFIXOS = {"k": 10**3, "kk": 10**6, "m": 10**6, "mi": 10**6, "b": 10**9, "bi": 10**9}
-_NUM_SUF_RE = re.compile(r"^(\d[\d.,]*)\s*(kk|mi|bi|k|m|b)?$")
-_PCT_RE = re.compile(r"^(\d[\d.,]*)\s*%$")
+def _emoji_do_drop(d: dict):
+    if d.get("emoji_tipo") == "custom":
+        return discord.PartialEmoji(name=d["nome"], id=int(d["emoji_id"]), animated=bool(d.get("emoji_animado")))
+    return d["emoji_unicode"]
 
 
-def _para_float(txt: str, tem_sufixo: bool) -> Optional[float]:
-    """'1.000' → 1000 · '1,5' → 1.5 · '1.500,75' → 1500.75 · '1.5k' → 1.5 (o k vem depois)."""
-    txt = txt.strip()
-    if not txt or not txt[0].isdigit() or not txt[-1].isdigit():
-        return None
-    if "." in txt and "," in txt:
-        dec = "," if txt.rfind(",") > txt.rfind(".") else "."
-        mil = "." if dec == "," else ","
-        txt = txt.replace(mil, "").replace(dec, ".")
-    else:
-        sep = "." if "." in txt else ("," if "," in txt else None)
-        if sep:
-            partes = txt.split(sep)
-            if len(partes) > 2:                       # 1.000.000 → milhar
-                if any(len(p) != 3 for p in partes[1:]):
-                    return None
-                txt = "".join(partes)
-            elif len(partes[1]) == 3 and not tem_sufixo:  # 1.000 → milhar
-                txt = "".join(partes)
-            else:                                     # 1.5 / 1,5 → decimal
-                txt = partes[0] + "." + partes[1]
+def _txt_quantia_exemplos() -> str:
+    return "Exemplos: `500`, `1k`, `2.5k`, `1m` (ou `1kk`), `50%`, `tudo`."
+
+
+async def executar_saque(user_id: int, texto: str):
+    """Lógica única do saque (botão, /evento sacar). Retorna (ok, mensagem)."""
+    saldo = int((await ev.obter_carteira(user_id)).get("rubis", 0))
+    if saldo <= 0:
+        return False, "❌ Sua carteira do evento está vazia."
+    qtd = ev.parse_quantia(texto, saldo=saldo)
+    if qtd is None:
+        return False, f"❌ Quantidade inválida. {_txt_quantia_exemplos()}"
+    if qtd > saldo:
+        return False, f"❌ Você só tem **{ev.fmt(saldo)}** 💎 na carteira do evento."
     try:
-        return float(txt)
-    except ValueError:
-        return None
-
-
-def parse_quantia(texto, saldo: Optional[int] = None, minimo: int = 1) -> Optional[int]:
-    """
-    Converte o que o usuário digitou em um inteiro de rubis.
-
-        1000 · 1k = 1.000 · 1.5k · 2m / 2kk / 2mi = 2.000.000 · 1b
-        50%  (precisa de `saldo`) · all / tudo / max / todos (precisa de `saldo`)
-
-    Retorna None se não entendeu (ou se ficou abaixo de `minimo`).
-    """
-    t = str(texto).strip().lower().replace(" ", "").replace("_", "")
-    if not t:
-        return None
-
-    if t in ("all", "tudo", "max", "todos", "todo", "allin"):
-        if saldo is None:
-            return None
-        valor = int(saldo)
-    elif (mp := _PCT_RE.match(t)):
-        if saldo is None:
-            return None
-        pct = _para_float(mp.group(1), True)
-        if pct is None or pct <= 0 or pct > 100:
-            return None
-        valor = int(saldo * pct // 100)
-    else:
-        m = _NUM_SUF_RE.match(t)
-        if not m:
-            return None
-        base = _para_float(m.group(1), bool(m.group(2)))
-        if base is None:
-            return None
-        valor = int(round(base * _SUFIXOS.get(m.group(2), 1)))
-
-    return valor if valor >= minimo else None
-
-
-def fmt_curto(n: int) -> str:
-    """1000 → '1k' · 1500 → '1.5k' · 2_000_000 → '2m' · 750 → '750'."""
-    n = int(n)
-    for suf, v in (("b", 10**9), ("m", 10**6), ("k", 10**3)):
-        if n >= v:
-            q = n / v
-            if round(q, 3) * v == n:
-                return f"{q:g}{suf}"
-    return str(n)
-
-
-def fmt(n) -> str:
-    return f"{int(n):,}"
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Emojis das reações do evento
-# ─────────────────────────────────────────────────────────────────────────────
-
-_CUSTOM_RE = re.compile(r"^<(?P<a>a)?:(?P<nome>\w{2,32}):(?P<id>\d{5,25})>$")
-_CUSTOM_CURTO_RE = re.compile(r"^<(?P<nome>\w{2,32}):(?P<id>\d{5,25})>$")   # <nome:id>
-_SHORTCODE_RE = re.compile(r"^:(?P<nome>[A-Za-z0-9_+\-]{1,64}):$")
-_TOKEN_RE = re.compile(r"^(?P<emoji><[^>]+>|:[A-Za-z0-9_+\-]+:|[^%$\s<]+)(?P<resto>(?:[%$][^%$\s]+)*)$")
-
-
-def chave_unicode(s: str) -> str:
-    s = s.replace("️", "")
-    return "u" + "-".join(f"{ord(c):x}" for c in s)
-
-
-def chave_custom(emoji_id: int) -> str:
-    return f"c{int(emoji_id)}"
-
-
-def chave_de_emoji(e) -> str:
-    """Chave estável de um emoji vindo do Discord (PartialEmoji/Emoji/str)."""
-    if isinstance(e, str):
-        pe = discord.PartialEmoji.from_str(e)
-    elif isinstance(e, discord.PartialEmoji):
-        pe = e
-    else:  # discord.Emoji
-        return chave_custom(e.id)
-    if pe.id:
-        return chave_custom(pe.id)
-    return chave_unicode(pe.name or "")
-
-
-def _parece_emoji_unicode(s: str) -> bool:
-    if not s or len(s) > 16 or s.isascii():
-        return False
-    for c in s:
-        cat = unicodedata.category(c)
-        if cat in ("So", "Sk", "Sm", "Mn", "Cf", "Me"):
-            continue
-        if c in "0123456789#*":     # keycaps: 1️⃣ #️⃣
-            continue
-        return False
-    return True
-
-
-def _shortcode_para_unicode(nome: str) -> Optional[str]:
-    try:                                  # se a lib `emoji` estiver instalada, usa ela
-        import emoji as _emoji            # type: ignore
-        r = _emoji.emojize(f":{nome}:", language="alias")
-        if r != f":{nome}:":
-            return r
+        ok, restante = await ev.sacar(user_id, qtd)
     except Exception:
-        pass
-    base = nome.replace("-", "_").upper()
-    for cand in (base.replace("_", " "), base.replace("_", "-")):
-        try:
-            return unicodedata.lookup(cand)
-        except KeyError:
-            continue
-    return None
+        traceback.print_exc()
+        return False, "❌ Deu erro ao sacar — nada foi descontado. Tente de novo."
+    if not ok:
+        return False, f"❌ Saldo insuficiente — sua carteira do evento tem **{ev.fmt(restante)}** 💎 agora."
+    return True, (f"✅ Você sacou **{ev.fmt(qtd)}** 💎 pra sua carteira (`*rubis atm`).\n"
+                  f"Restam **{ev.fmt(restante)}** 💎 na carteira do evento.")
 
 
-def _montar_reacao(emoji_txt: str, peso: float, preco: int, emojis_bot: Iterable[discord.Emoji]):
-    """Retorna (reacao_dict, erro). `emoji_txt` = '<:nome:id>' | '<nome:id>' | ':nome:' | '⭐'."""
-    custom = _CUSTOM_RE.match(emoji_txt) or _CUSTOM_CURTO_RE.match(emoji_txt)
-    if custom:
-        gd = custom.groupdict()
-        animado = bool(gd.get("a"))
-        eid = int(gd["id"])
-        nome = gd["nome"]
-        return _reacao_custom(nome, eid, animado, peso, preco), None
-
-    sc = _SHORTCODE_RE.match(emoji_txt)
-    if sc:
-        nome = sc.group("nome")
-        uni = _shortcode_para_unicode(nome)
-        if uni:
-            return _reacao_unicode(uni, peso, preco), None
-        achado = discord.utils.get(list(emojis_bot), name=nome)
-        if achado:
-            return _reacao_custom(achado.name, achado.id, achado.animated, peso, preco), None
-        return None, (f"não achei o emoji `:{nome}:` — mande o emoji em si (ex.: ⭐) "
-                      f"ou o formato `<nome:id>` se for personalizado")
-
-    if _parece_emoji_unicode(emoji_txt):
-        return _reacao_unicode(emoji_txt, peso, preco), None
-
-    return None, f"`{emoji_txt[:40]}` não parece um emoji válido"
-
-
-def _reacao_custom(nome, eid, animado, peso, preco) -> dict:
-    return {
-        "tipo": "custom", "nome": nome, "id": int(eid), "animado": bool(animado),
-        "unicode": None, "peso": float(peso), "preco": int(preco),
-        "chave": chave_custom(eid),
-        "display": f"<{'a' if animado else ''}:{nome}:{eid}>",
-    }
-
-
-def _reacao_unicode(char, peso, preco) -> dict:
-    return {
-        "tipo": "unicode", "nome": char, "id": None, "animado": False,
-        "unicode": char, "peso": float(peso), "preco": int(preco),
-        "chave": chave_unicode(char), "display": char,
-    }
-
-
-def emoji_da_reacao(r: dict):
-    """Objeto que o discord.py aceita em add_reaction()."""
-    if r.get("tipo") == "custom":
-        return discord.PartialEmoji(name=r["nome"], id=int(r["id"]), animated=bool(r.get("animado")))
-    return r["unicode"]
-
-
-def reacao_para_linha(r: dict) -> str:
-    return f"{r['display']}%{r['peso']:g}${fmt_curto(r['preco'])}"
-
-
-def _peso_preco(resto: str):
-    """'%1$1k' → (1.0, 1000) · '%1%1k' também vale (2º '%' = preço). Retorna (peso, preco, erro)."""
-    itens = re.findall(r"([%$])([^%$\s]+)", resto)
-    pesos = [v for m, v in itens if m == "%"]
-    precos = [v for m, v in itens if m == "$"]
-    if not precos and len(pesos) >= 2:      # formato '<nome:id>%1%1k'
-        precos = [pesos.pop(1)]
-    if len(pesos) > 1 or len(precos) > 1:
-        return None, None, "peso/preço repetidos"
-    peso = 1.0
-    if pesos:
-        p = _para_float(pesos[0], True)       # aceita 1 · 0.5 · 1,5 (float)
-        if p is None or p <= 0 or p > 1_000_000:
-            return None, None, f"peso `{pesos[0]}` inválido (use um número maior que 0, ex.: %1 ou %0.5)"
-        peso = p
-    if not precos:
-        return None, None, "faltou o preço (ex.: `$1k`)"
-    preco = parse_quantia(precos[0], minimo=0)
-    if preco is None:
-        return None, None, f"preço `{precos[0]}` inválido (ex.: `$500`, `$1k`, `$2.5k`, `$1m`)"
-    return peso, preco, None
-
-
-def parse_reacoes(texto: str, emojis_bot: Iterable[discord.Emoji] = ()):
-    """
-    Lê todas as reações de uma vez.
-
-        <nome:id>%1$1k  ·  <nome:id>%1%1k  ·  :nome:%1$1k  ·  ⭐%2.5$500
-
-    Separe por espaço, quebra de linha ou `;`. Retorna (lista, erros).
-    """
-    texto = re.sub(r"\s*([%$])\s*", r"\1", texto or "")
-    tokens = [t for t in re.split(r"[\s;]+", texto.strip()) if t]
-    reacoes, erros, vistos = [], [], set()
-
-    if not tokens:
-        return [], ["nenhuma reação foi enviada"]
-
-    for tk in tokens:
-        m = _TOKEN_RE.match(tk)
-        if not m:
-            erros.append(f"`{tk[:40]}` — formato inválido (use `<nome:id>%1$1k` ou `:nome:%1$1k`)")
-            continue
-        peso, preco, err = _peso_preco(m.group("resto"))
-        if err:
-            erros.append(f"`{tk[:40]}` — {err}")
-            continue
-        r, err = _montar_reacao(m.group("emoji"), peso, preco, emojis_bot)
-        if err:
-            erros.append(f"`{tk[:40]}` — {err}")
-            continue
-        if r["chave"] in vistos:
-            erros.append(f"`{tk[:40]}` — emoji repetido")
-            continue
-        vistos.add(r["chave"])
-        reacoes.append(r)
-
-    if len(reacoes) > MAX_REACOES:
-        erros.append(f"o máximo é {MAX_REACOES} emojis (você mandou {len(reacoes)})")
-    return reacoes, erros
-
-
-def pct_chance(reacoes: list) -> list:
-    total = sum(r["peso"] for r in reacoes) or 1.0
-    return [r["peso"] / total * 100 for r in reacoes]
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Configuração (JSON de import/export)
-# ─────────────────────────────────────────────────────────────────────────────
-
-def config_para_json(cfg: dict) -> dict:
-    return {
-        "versao": 1,
-        "nome": cfg.get("nome", ""),
-        "descricao": cfg.get("descricao", ""),
-        "reacoes": [reacao_para_linha(r) for r in cfg.get("reacoes", [])],
-        "drop": {
-            "chance": cfg.get("drop_chance", DROP_PADRAO["chance"]),
-            "cooldown": cfg.get("drop_cooldown", DROP_PADRAO["cooldown"]),
-            "duracao": cfg.get("drop_duracao", DROP_PADRAO["duracao"]),
-        },
-    }
-
-
-def json_para_config(data, emojis_bot: Iterable[discord.Emoji] = ()):
-    """
-    Valida um .json de evento. Retorna (campos_para_set, erros).
-    Só devolve os campos que vieram no arquivo.
-    """
-    if not isinstance(data, dict):
-        return {}, ["o JSON precisa ser um objeto { ... }"]
-    campos, erros = {}, []
-
-    if "nome" in data:
-        nome = str(data["nome"]).strip()
-        if not nome or len(nome) > 100:
-            erros.append("`nome` precisa ter de 1 a 100 caracteres")
-        else:
-            campos["nome"] = nome
-    if "descricao" in data:
-        desc = str(data["descricao"]).strip()
-        if len(desc) > 1000:
-            erros.append("`descricao` passa de 1000 caracteres")
-        else:
-            campos["descricao"] = desc
-
-    if "reacoes" in data:
-        bruto = data["reacoes"]
-        linhas = []
-        if isinstance(bruto, str):
-            linhas = [bruto]
-        elif isinstance(bruto, list):
-            for it in bruto:
-                if isinstance(it, str):
-                    linhas.append(it)
-                elif isinstance(it, dict) and "emoji" in it:
-                    linhas.append(f"{str(it['emoji']).strip()}%{it.get('peso', 1)}${it.get('preco', 0)}")
-                else:
-                    erros.append(f"item de `reacoes` inválido: {str(it)[:40]}")
-        else:
-            erros.append("`reacoes` precisa ser uma lista")
-        if linhas:
-            reacoes, errs = parse_reacoes(" ".join(linhas), emojis_bot)
-            erros.extend(errs)
-            if not errs:
-                campos["reacoes"] = reacoes
-        elif isinstance(bruto, list) and not bruto:
-            campos["reacoes"] = []
-
-    drop = data.get("drop")
-    if isinstance(drop, dict):
-        campos.update(validar_drop(drop.get("chance"), drop.get("cooldown"), drop.get("duracao"), erros))
-    return campos, erros
-
-
-def validar_drop(chance, cooldown, duracao, erros: list) -> dict:
-    out = {}
-    try:
-        if chance is not None:
-            c = float(str(chance).replace(",", ".").replace("%", ""))
-            if not (0.01 <= c <= 100):
-                raise ValueError
-            out["drop_chance"] = c
-    except (ValueError, TypeError):
-        erros.append("chance de drop inválida (use de 0.01 a 100, em %)")
-    try:
-        if cooldown is not None:
-            c = int(float(str(cooldown).replace(",", ".")))
-            if not (0 <= c <= 3600):
-                raise ValueError
-            out["drop_cooldown"] = c
-    except (ValueError, TypeError):
-        erros.append("cooldown inválido (0 a 3600 segundos)")
-    try:
-        if duracao is not None:
-            d = int(float(str(duracao).replace(",", ".")))
-            if not (10 <= d <= 600):
-                raise ValueError
-            out["drop_duracao"] = d
-    except (ValueError, TypeError):
-        erros.append("duração do drop inválida (10 a 600 segundos)")
-    return out
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Config do evento no Mongo (+ cache curtinho pro on_message não bater no banco)
-# ─────────────────────────────────────────────────────────────────────────────
-
-def scope_id(tipo: str, guild_id: Optional[int] = None) -> str:
-    return "global" if tipo == "global" else f"guild:{int(guild_id)}"
-
-
-def _stats_zerado() -> dict:
-    return {"total": 0, "rubis": 0, "emojis": {}, "guilds": {}}
-
-
-_cache: dict = {}
-
-
-def invalidar_cache(scope: Optional[str] = None):
-    if scope is None:
-        _cache.clear()
+def embed_carteira(user: discord.abc.User, cart: dict) -> discord.Embed:
+    emojis = sorted((cart.get("emojis") or {}).values(), key=lambda x: -x.get("qtd", 0))
+    if emojis:
+        linhas = [f"{e.get('display', '❔')} × **{ev.fmt(e.get('qtd', 0))}**" for e in emojis]
+        corpo = "  ·  ".join(linhas)
+        if len(corpo) > 1000:
+            corpo = corpo[:1000].rsplit("  ·  ", 1)[0] + " …"
     else:
-        _cache.pop(scope, None)
+        corpo = "*Nenhum emoji coletado ainda.*"
+
+    e = discord.Embed(title=f"🎉 Carteira do evento de {user.display_name}", color=COR)
+    e.add_field(name="💎 Rubis na carteira do evento", value=f"**{ev.fmt(cart.get('rubis', 0))}**", inline=True)
+    e.add_field(name="🎁 Emojis coletados (total)", value=f"**{ev.fmt(cart.get('total_coletado', 0))}**", inline=True)
+    e.add_field(name="🏧 Já sacou", value=f"{ev.fmt(cart.get('total_sacado', 0))} 💎", inline=True)
+    e.add_field(name="Seus emojis", value=corpo, inline=False)
+    e.set_thumbnail(url=user.display_avatar.url)
+    e.set_footer(text="A carteira é mantida entre os eventos • use o botão Sacar pra levar os rubis pra sua carteira normal")
+    return e
 
 
-async def obter_config(scope: str) -> Optional[dict]:
-    return await evento_config.find_one({"_id": scope})
+class SacarModal(discord.ui.Modal, title="Sacar rubis do evento"):
+    quantidade = discord.ui.TextInput(
+        label="Quantidade", placeholder="1k · 2.5m · 50% · tudo", max_length=20)
+
+    def __init__(self, view: "CarteiraView"):
+        super().__init__(timeout=300)
+        self.view = view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        ok, msg = await executar_saque(interaction.user.id, self.quantidade.value)
+        if not ok:
+            return await interaction.response.send_message(msg, ephemeral=True)
+        cart = await ev.obter_carteira(interaction.user.id)
+        await interaction.response.edit_message(embed=embed_carteira(interaction.user, cart), view=self.view)
+        await interaction.followup.send(msg, ephemeral=True)
 
 
-async def config_cache(scope: str) -> Optional[dict]:
-    agora = time.monotonic()
-    hit = _cache.get(scope)
-    if hit and agora - hit[0] < CACHE_TTL:
-        return hit[1]
-    doc = await evento_config.find_one({"_id": scope})
-    _cache[scope] = (agora, doc)
-    return doc
+class CarteiraView(CrystalView):
+    def __init__(self, dono: discord.abc.User):
+        super().__init__(timeout=180)
+        self.dono = dono
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.dono.id:
+            await interaction.response.send_message("❌ Essa carteira não é sua.", ephemeral=True)
+            return False
+        return await super().interaction_check(interaction)
 
-async def obter_ou_criar_config(scope: str, tipo: str, guild_id: Optional[int]) -> dict:
-    await evento_config.update_one(
-        {"_id": scope},
-        {"$setOnInsert": {
-            "tipo": tipo, "guild_id": guild_id, "nome": "", "descricao": "", "reacoes": [],
-            "ativo": False, "run_id": 0, "iniciado_em": None, "encerrado_em": None,
-            "drop_chance": DROP_PADRAO["chance"], "drop_cooldown": DROP_PADRAO["cooldown"],
-            "drop_duracao": DROP_PADRAO["duracao"],
-            "stats": _stats_zerado(), "criado_em": time.time(),
-        }},
-        upsert=True,
-    )
-    return await evento_config.find_one({"_id": scope})
-
-
-async def salvar_campos(scope: str, campos: dict):
-    campos = dict(campos)
-    campos["atualizado_em"] = time.time()
-    await evento_config.update_one({"_id": scope}, {"$set": campos})
-    invalidar_cache(scope)
-
-
-async def evento_efetivo(guild_id: Optional[int]) -> Optional[dict]:
-    """O evento ATIVO que vale nesse servidor (servidor > global). None se não houver."""
-    if guild_id:
-        srv = await config_cache(f"guild:{int(guild_id)}")
-        if srv and srv.get("ativo"):
-            return srv
-    glob = await config_cache("global")
-    if glob and glob.get("ativo"):
-        return glob
-    return None
-
-
-async def ultimo_evento(guild_id: Optional[int]) -> Optional[dict]:
-    """Último evento (já encerrado) que valia nesse servidor — pra /evento info quando não há nenhum ativo."""
-    ids = ["global"] + ([f"guild:{int(guild_id)}"] if guild_id else [])
-    docs = [d async for d in evento_config.find({"_id": {"$in": ids}, "run_id": {"$gt": 0}})]
-    docs = [d for d in docs if d.get("encerrado_em")]
-    return max(docs, key=lambda d: d["encerrado_em"]) if docs else None
-
-
-async def iniciar_evento(scope: str):
-    cfg = await obter_config(scope)
-    if not cfg:
-        return False, "Configure o evento antes de iniciar."
-    if cfg.get("ativo"):
-        return False, "Esse evento já está ativo."
-    if not (cfg.get("nome") or "").strip():
-        return False, "Defina o **nome** do evento antes de iniciar."
-    if not cfg.get("reacoes"):
-        return False, "Adicione pelo menos **1 reação** antes de iniciar."
-    novo = await evento_config.find_one_and_update(
-        {"_id": scope, "ativo": {"$ne": True}},
-        {"$set": {"ativo": True, "iniciado_em": time.time(), "encerrado_em": None, "stats": _stats_zerado()},
-         "$inc": {"run_id": 1}},
-        return_document=ReturnDocument.AFTER,
-    )
-    invalidar_cache(scope)
-    if novo is None:
-        return False, "Esse evento já está ativo."
-    return True, novo
-
-
-async def encerrar_evento(scope: str):
-    antigo = await evento_config.find_one_and_update(
-        {"_id": scope, "ativo": True},
-        {"$set": {"ativo": False, "encerrado_em": time.time()}},
-    )
-    invalidar_cache(scope)
-    return antigo is not None
+    @discord.ui.button(label="Sacar", emoji="💎", style=discord.ButtonStyle.success)
+    async def sacar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(SacarModal(self))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Liga/desliga por servidor (`/servidor eventos ativar|desativar`)
-# ─────────────────────────────────────────────────────────────────────────────
-# Guardado em config_servidores.eventos_ativo. Sem o campo = LIGADO (o evento global
-# vale em todo servidor, a não ser que um admin desative aqui).
-
-_cache_srv: dict = {}
-
-
-async def eventos_habilitados(guild_id: int) -> bool:
-    agora = time.monotonic()
-    hit = _cache_srv.get(guild_id)
-    if hit and agora - hit[0] < CACHE_TTL:
-        return hit[1]
-    doc = await config_servidores.find_one({"guild_id": guild_id}, {"eventos_ativo": 1})
-    ativo = (doc or {}).get("eventos_ativo", True) is not False
-    _cache_srv[guild_id] = (agora, ativo)
-    return ativo
-
-
-async def definir_eventos_servidor(guild_id: int, ativo: bool):
-    await config_servidores.update_one(
-        {"guild_id": guild_id}, {"$set": {"eventos_ativo": bool(ativo)}}, upsert=True)
-    _cache_srv[guild_id] = (time.monotonic(), bool(ativo))
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Participantes
+# Cog
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def garantir_indices():
-    for col, args, kw in (
-        (evento_participantes, [("scope", 1), ("run_id", 1), ("user_id", 1)], {"unique": True}),
-        (evento_carteiras, "user_id", {"unique": True}),
-        (evento_templates, [("scope", 1), ("nome", 1)], {"unique": True}),
-        (evento_drops, "criado_dt", {"expireAfterSeconds": 86400}),
-    ):
-        try:
-            await col.create_index(args, **kw)
-        except Exception as e:  # índice divergente/permissão: o resto funciona sem
-            print(f"⚠️ Evento: não consegui criar índice em {col.name}: {e}")
+class EventoCog(commands.Cog, name="Evento"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self._cd: dict = {}          # user_id -> timestamp em que ele pode "dropar" de novo
+        self._drops: dict = {}       # message_id -> doc do drop (só os dos servidores deste processo)
+        self._canais: set = set()    # canais com um drop em andamento
+        self._avisou_emoji: set = set()
 
+    async def cog_load(self):
+        await ev.garantir_indices()
+        self.loop_drops.start()
 
-async def entrar_no_evento(cfg: dict, user_id: int) -> bool:
-    """True = entrou agora · False = já estava dentro."""
-    r = await evento_participantes.update_one(
-        {"scope": cfg["_id"], "run_id": cfg["run_id"], "user_id": user_id},
-        {"$setOnInsert": {"entrou_em": time.time(), "coletados": 0}},
-        upsert=True,
+    async def cog_unload(self):
+        self.loop_drops.cancel()
+
+    # ── contexto ─────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _gid(ctx: commands.Context) -> Optional[int]:
+        return ctx.guild.id if ctx.guild else None
+
+    # =========================================================================
+    # COMANDOS
+    # =========================================================================
+
+    @commands.hybrid_group(
+        name="evento",
+        description="「 Evento 」Participe do evento atual e colete reações valiosas",
+        invoke_without_command=True,
     )
-    return r.upserted_id is not None
-
-
-async def sair_do_evento(cfg: dict, user_id: int) -> bool:
-    r = await evento_participantes.delete_one(
-        {"scope": cfg["_id"], "run_id": cfg["run_id"], "user_id": user_id})
-    return r.deleted_count > 0
-
-
-async def eh_participante(scope: str, run_id: int, user_id: int) -> bool:
-    return await evento_participantes.find_one(
-        {"scope": scope, "run_id": run_id, "user_id": user_id}, {"_id": 1}) is not None
-
-
-async def contar_participantes(cfg: dict) -> int:
-    return await evento_participantes.count_documents({"scope": cfg["_id"], "run_id": cfg["run_id"]})
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Carteira do evento (separada da carteira normal de rubis; sobrevive aos eventos)
-# ─────────────────────────────────────────────────────────────────────────────
-
-async def obter_carteira(user_id: int) -> dict:
-    doc = await evento_carteiras.find_one({"user_id": user_id})
-    return doc or {"user_id": user_id, "rubis": 0, "emojis": {}, "total_coletado": 0, "total_sacado": 0}
-
-
-async def creditar_coleta(user_id: int, drop: dict, scope: str, run_id: int, guild_id: Optional[int]):
-    """Soma o emoji coletado (e o valor dele em rubis) na carteira + estatísticas do evento."""
-    k = drop["emoji_key"]
-    await evento_carteiras.update_one(
-        {"user_id": user_id},
-        {"$inc": {"rubis": int(drop["preco"]), f"emojis.{k}.qtd": 1, "total_coletado": 1},
-         "$set": {f"emojis.{k}.display": drop["display"], f"emojis.{k}.nome": drop["nome"]}},
-        upsert=True,
-    )
-    inc = {"stats.total": 1, "stats.rubis": int(drop["preco"]), f"stats.emojis.{k}": 1}
-    if guild_id:
-        inc[f"stats.guilds.{int(guild_id)}"] = 1
-    await evento_config.update_one({"_id": scope}, {"$inc": inc})
-    await evento_participantes.update_one(
-        {"scope": scope, "run_id": run_id, "user_id": user_id}, {"$inc": {"coletados": 1}})
-    invalidar_cache(scope)
-
-
-async def ajustar_carteira(user_id: int, modo: str, qtd: int) -> int:
-    """adicionar | remover | sobrepor — cada passo é uma operação atômica no Mongo."""
-    if modo == "adicionar":
-        await evento_carteiras.update_one({"user_id": user_id}, {"$inc": {"rubis": qtd}}, upsert=True)
-    elif modo == "sobrepor":
-        await evento_carteiras.update_one({"user_id": user_id}, {"$set": {"rubis": qtd}}, upsert=True)
-    elif modo == "remover":
-        r = await evento_carteiras.update_one({"user_id": user_id, "rubis": {"$gte": qtd}}, {"$inc": {"rubis": -qtd}})
-        if r.modified_count == 0:    # tinha menos que `qtd` (ou não existia) → zera
-            await evento_carteiras.update_one(
-                {"user_id": user_id, "rubis": {"$lt": qtd}}, {"$set": {"rubis": 0}})
-    else:
-        raise ValueError(modo)
-    return (await obter_carteira(user_id)).get("rubis", 0)
-
-
-async def sacar(user_id: int, qtd: int):
-    """
-    Passa `qtd` rubis da carteira do evento pra carteira normal (`*rubis atm`).
-    Débito condicional (`rubis >= qtd`) → nunca fica negativo nem saca 2× o mesmo saldo,
-    mesmo com cliques/comandos simultâneos. Retorna (ok, saldo_evento_atual).
-    """
-    antes = await evento_carteiras.find_one_and_update(
-        {"user_id": user_id, "rubis": {"$gte": qtd}},
-        {"$inc": {"rubis": -qtd, "total_sacado": qtd}},
-    )
-    if antes is None:
-        return False, (await obter_carteira(user_id)).get("rubis", 0)
-    try:
-        await economy.update_one(
-            {"user_id": user_id},
-            {"$inc": {"wallet": qtd},
-             "$setOnInsert": {"last_daily": 0, "last_work": 0, "last_weekly": 0}},
-            upsert=True,
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @not_banned()
+    async def evento(self, ctx: commands.Context):
+        embed = discord.Embed(
+            title="🎉 Comandos do Evento",
+            description=(
+                "`/evento entrar` — Entrar no evento atual\n"
+                "`/evento info` — Informações do evento\n"
+                "`/evento carteira` — Sua carteira do evento (com botão **Sacar**)\n"
+                "`/evento sacar <quantidade>` — Sacar rubis da carteira do evento\n"
+                "`/evento sair` — Sair do evento (a carteira é mantida)"
+            ),
+            color=COR,
         )
-    except Exception:
-        # não conseguiu creditar → devolve pra carteira do evento (nada some)
-        await evento_carteiras.update_one(
-            {"user_id": user_id}, {"$inc": {"rubis": qtd, "total_sacado": -qtd}})
-        raise
-    return True, int(antes.get("rubis", 0)) - qtd
+        await ctx.reply(embed=embed, mention_author=False)
+
+    @evento.command(name="entrar", description="「 Evento 」Entrar no evento atual")
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def evento_entrar(self, ctx: commands.Context):
+        cfg = await ev.evento_efetivo(self._gid(ctx))
+        if not cfg:
+            return await ctx.reply("❌ Não há nenhum evento ativo agora.", mention_author=False)
+
+        aviso_off = ""
+        if ctx.guild and not await ev.eventos_habilitados(ctx.guild.id):
+            aviso_off = "\n-# ⚠️ Os eventos estão **desativados neste servidor** (`/servidor eventos ativar`) — as reações só vão cair em servidores com eventos ligados."
+
+        novo = await ev.entrar_no_evento(cfg, ctx.author.id)
+        if not novo:
+            return await ctx.reply(f"✅ Você já está participando do evento **{cfg['nome']}**!" + aviso_off, mention_author=False)
+
+        embed = discord.Embed(
+            title=f"🎉 Você entrou no evento {cfg['nome']}!",
+            description=(
+                (cfg.get("descricao") or "") + "\n\n"
+                "**Como funciona:** converse normalmente — às vezes o bot vai **reagir numa mensagem** com um emoji "
+                "do evento. **Clique na reação primeiro** pra coletá-la! Cada emoji vale rubis, que vão pra sua "
+                "carteira do evento (`/evento carteira`) e você saca quando quiser."
+                + aviso_off
+            ).strip(),
+            color=COR,
+        )
+        await ctx.reply(embed=embed, mention_author=False)
+
+    @evento.command(name="sair", description="「 Evento 」Sair do evento atual (a carteira é mantida)")
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def evento_sair(self, ctx: commands.Context):
+        cfg = await ev.evento_efetivo(self._gid(ctx))
+        if not cfg:
+            return await ctx.reply("❌ Não há nenhum evento ativo agora.", mention_author=False)
+        saiu = await ev.sair_do_evento(cfg, ctx.author.id)
+        if not saiu:
+            return await ctx.reply("❌ Você não está participando do evento.", mention_author=False)
+        await ctx.reply(
+            f"👋 Você saiu do evento **{cfg['nome']}**. Sua carteira foi mantida — "
+            "use `/evento carteira` pra sacar. Dá pra voltar com `/evento entrar`.",
+            mention_author=False)
+
+    @evento.command(name="carteira", description="「 Evento 」Ver sua carteira do evento")
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def evento_carteira(self, ctx: commands.Context):
+        cart = await ev.obter_carteira(ctx.author.id)
+        view = CarteiraView(ctx.author)
+        view.message = await ctx.reply(embed=embed_carteira(ctx.author, cart), view=view, mention_author=False)
+
+    @evento.command(name="sacar", description="「 Evento 」Sacar rubis da carteira do evento")
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.describe(quantidade="Quanto sacar: 1k, 2.5m, 50%, tudo...")
+    async def evento_sacar(self, ctx: commands.Context, quantidade: str):
+        ok, msg = await executar_saque(ctx.author.id, quantidade)
+        await ctx.reply(msg, mention_author=False)
+
+    @evento.command(name="info", description="「 Evento 」Informações do evento atual")
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def evento_info(self, ctx: commands.Context):
+        gid = self._gid(ctx)
+        cfg = await ev.evento_efetivo(gid)
+        ativo = cfg is not None
+        if not cfg:
+            cfg = await ev.ultimo_evento(gid)
+        if not cfg:
+            return await ctx.reply("❌ Não há nenhum evento ativo no momento (e nenhum evento aconteceu ainda).", mention_author=False)
+
+        stats = cfg.get("stats") or {}
+        reacoes = cfg.get("reacoes") or []
+        e = discord.Embed(
+            title=f"🎉 {cfg.get('nome') or 'Evento'}",
+            description=cfg.get("descricao") or None,
+            color=COR if ativo else COR_OFF,
+        )
+
+        if ativo:
+            e.add_field(name="📌 Status", value=f"🟢 **Ativo**\nIniciou <t:{int(cfg['iniciado_em'])}:f> (<t:{int(cfg['iniciado_em'])}:R>)", inline=True)
+        else:
+            fim = int(cfg.get("encerrado_em") or 0)
+            e.add_field(name="📌 Status", value=f"🔴 **Encerrado** <t:{fim}:R>\nIniciou <t:{int(cfg['iniciado_em'])}:f>", inline=True)
+
+        tipo = "🌍 Global" if cfg.get("tipo") == "global" else f"🏠 Só neste servidor (`{cfg.get('guild_id')}`)"
+        e.add_field(name="🧭 Tipo", value=tipo, inline=True)
+        e.add_field(name="👥 Participantes", value=f"**{ev.fmt(await ev.contar_participantes(cfg))}**", inline=True)
+
+        e.add_field(
+            name="🎁 Emojis coletados (total)",
+            value=f"**{ev.fmt(stats.get('total', 0))}** · {ev.fmt(stats.get('rubis', 0))} 💎 distribuídos",
+            inline=True)
+        if ctx.guild:
+            e.add_field(
+                name=f"🏠 {ctx.guild.name} coletou",
+                value=f"**{ev.fmt((stats.get('guilds') or {}).get(str(ctx.guild.id), 0))}**",
+                inline=True)
+        if cfg.get("tipo") == "global":
+            ranking = sorted((stats.get("guilds") or {}).items(), key=lambda kv: -kv[1])[:3]
+            if ranking:
+                medalhas = ["🥇", "🥈", "🥉"]
+                linhas = []
+                for i, (g_id, qtd) in enumerate(ranking):
+                    g = self.bot.get_guild(int(g_id))
+                    linhas.append(f"{medalhas[i]} {g.name if g else 'Servidor ' + g_id} — **{ev.fmt(qtd)}**")
+                e.add_field(name="🏆 Servidores que mais coletaram", value="\n".join(linhas), inline=False)
+
+        if reacoes:
+            chances = ev.pct_chance(reacoes)
+            por_emoji = stats.get("emojis") or {}
+            e.add_field(
+                name="🎲 Reações",
+                value="\n".join(
+                    f"{r['display']} · **{c:.1f}%** de chance · {ev.fmt(r['preco'])} 💎 · coletados: {ev.fmt(por_emoji.get(r['chave'], 0))}"
+                    for r, c in zip(reacoes, chances)
+                )[:1024],
+                inline=False)
+
+        if ativo:
+            part = await ev.evento_participantes.find_one(
+                {"scope": cfg["_id"], "run_id": cfg["run_id"], "user_id": ctx.author.id})
+            if part:
+                e.add_field(name="🙋 Você", value=f"Participando · coletou **{ev.fmt(part.get('coletados', 0))}** nesta rodada", inline=False)
+            else:
+                e.add_field(name="🙋 Você", value="Ainda não entrou — use `/evento entrar`!", inline=False)
+            glob = await ev.config_cache("global")
+            if ctx.guild and not await ev.eventos_habilitados(ctx.guild.id):
+                e.set_footer(text="⚠️ Eventos desativados neste servidor — as reações não caem aqui (um admin pode usar /servidor eventos ativar).")
+            elif cfg.get("tipo") != "global" and glob and glob.get("ativo"):
+                e.set_footer(text="ℹ️ Há um evento global ativo, mas neste servidor o evento do servidor tem prioridade.")
+
+        await ctx.reply(embed=e, mention_author=False)
+
+    # =========================================================================
+    # DROPS — o bot reage numa mensagem; o 1º participante que clicar coleta
+    # =========================================================================
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or message.guild is None:
+            return
+        try:
+            await self._tentar_drop(message)
+        except Exception:
+            print("⚠️ Evento: erro ao tentar dropar:")
+            traceback.print_exc()
+
+    async def _tentar_drop(self, message: discord.Message):
+        guild = message.guild
+        cfg = await ev.evento_efetivo(guild.id)          # em cache (10s): barato
+        if not cfg:
+            return
+        reacoes = cfg.get("reacoes") or []
+        if not reacoes:
+            return
+        if not await ev.eventos_habilitados(guild.id):    # `/servidor eventos desativar`
+            return
+
+        agora = time.time()
+        uid = message.author.id
+        canal_id = message.channel.id
+        if self._cd.get(uid, 0) > agora or canal_id in self._canais:
+            return
+        if random.random() * 100 >= float(cfg.get("drop_chance", ev.DROP_PADRAO["chance"])):
+            return
+
+        me = guild.me
+        if me is None:
+            return
+        perms = message.channel.permissions_for(me)
+        if not (perms.add_reactions and perms.read_message_history):
+            return
+
+        # reserva o canal ANTES dos awaits (senão duas mensagens simultâneas dropariam as duas)
+        self._canais.add(canal_id)
+        soltar_canal = True
+        try:
+            if not await ev.eh_participante(cfg["_id"], cfg["run_id"], uid):
+                return
+            if await _is_user_banned(uid) or await _is_server_banned(guild.id):
+                return
+
+            r = random.choices(reacoes, weights=[x["peso"] for x in reacoes], k=1)[0]
+            duracao = int(cfg.get("drop_duracao", ev.DROP_PADRAO["duracao"]))
+            doc = {
+                "_id": message.id, "message_id": message.id, "channel_id": canal_id, "guild_id": guild.id,
+                "scope": cfg["_id"], "run_id": cfg["run_id"],
+                "emoji_key": r["chave"], "display": r["display"], "nome": r["nome"], "preco": int(r["preco"]),
+                "emoji_tipo": r["tipo"], "emoji_id": r.get("id"), "emoji_animado": r.get("animado", False),
+                "emoji_unicode": r.get("unicode"),
+                "claimed_by": None, "expira_em": agora + duracao,
+                "criado_dt": datetime.now(timezone.utc),
+            }
+            await ev.evento_drops.insert_one(doc)
+            self._drops[message.id] = doc
+
+            try:
+                await message.add_reaction(ev.emoji_da_reacao(r))
+            except discord.HTTPException as e:
+                self._drops.pop(message.id, None)
+                await ev.evento_drops.delete_one({"_id": message.id})
+                if r["chave"] not in self._avisou_emoji:
+                    self._avisou_emoji.add(r["chave"])
+                    print(f"⚠️ Evento: não consegui reagir com {r['display']} em #{message.channel}: {e}")
+                return
+
+            self._cd[uid] = agora + int(cfg.get("drop_cooldown", ev.DROP_PADRAO["cooldown"]))
+            soltar_canal = False          # o canal fica reservado até o drop ser coletado/expirar
+        finally:
+            if soltar_canal:
+                self._canais.discard(canal_id)
+
+    @commands.Cog.listener()
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
+        drop = self._drops.get(payload.message_id)        # só olha o banco se for um drop conhecido
+        if drop is None or payload.user_id == self.bot.user.id:
+            return
+        if payload.member is not None and payload.member.bot:
+            return
+        if ev.chave_de_emoji(payload.emoji) != drop["emoji_key"]:
+            return
+        try:
+            await self._coletar(payload, drop)
+        except Exception:
+            print("⚠️ Evento: erro ao coletar reação:")
+            traceback.print_exc()
+
+    async def _coletar(self, payload: discord.RawReactionActionEvent, drop: dict):
+        mid, uid = drop["_id"], payload.user_id
+        agora = time.time()
+
+        if drop["expira_em"] <= agora:
+            return                                          # o loop limpa
+
+        cfg = await ev.config_cache(drop["scope"])
+        if not cfg or not cfg.get("ativo") or cfg.get("run_id") != drop["run_id"]:
+            return                                          # o evento acabou/foi reiniciado: a reação só expira
+
+        # só participante (e não banido) pode coletar — checa ANTES de disputar, pra um não-participante não "queimar" o drop
+        if not await ev.eh_participante(drop["scope"], drop["run_id"], uid):
+            return
+        if await _is_user_banned(uid):
+            return
+
+        # disputa atômica: só o 1º chega aqui com claimed_by = None
+        pego = await ev.evento_drops.find_one_and_update(
+            {"_id": mid, "claimed_by": None, "expira_em": {"$gt": agora}},
+            {"$set": {"claimed_by": uid, "claimed_at": agora}},
+        )
+        if pego is None:
+            return
+        self._drops.pop(mid, None)
+        self._canais.discard(drop["channel_id"])
+
+        try:
+            await ev.creditar_coleta(uid, drop, drop["scope"], drop["run_id"], drop["guild_id"])
+        except Exception:
+            # não creditou → devolve o drop pra outro tentar
+            await ev.evento_drops.update_one({"_id": mid}, {"$set": {"claimed_by": None}})
+            self._drops[mid] = drop
+            self._canais.add(drop["channel_id"])
+            raise
+
+        canal = self.bot.get_channel(drop["channel_id"])
+        if canal is None:
+            return
+        pm = canal.get_partial_message(mid)
+        emoji = _emoji_do_drop(drop)
+        try:
+            await pm.clear_reaction(emoji)                    # precisa de Gerenciar Mensagens
+        except discord.HTTPException:
+            for quem in (self.bot.user, discord.Object(id=uid)):
+                try:
+                    await pm.remove_reaction(emoji, quem)
+                except discord.HTTPException:
+                    pass
+        nome = payload.member.display_name if payload.member else f"<@{uid}>"
+        try:
+            await canal.send(
+                f"{drop['display']} **{nome}** coletou a reação e ganhou "
+                f"**+{ev.fmt(drop['preco'])}** 💎 na carteira do evento!",
+                reference=pm.to_reference(fail_if_not_exists=False),
+                allowed_mentions=discord.AllowedMentions.none(),
+                delete_after=8,
+            )
+        except discord.HTTPException:
+            pass
+
+    # ── expiração dos drops ──────────────────────────────────────────────────
+
+    async def _expirar(self, d: dict):
+        self._drops.pop(d["_id"], None)
+        self._canais.discard(d["channel_id"])
+        await ev.evento_drops.delete_one({"_id": d["_id"], "claimed_by": None})
+        canal = self.bot.get_channel(d["channel_id"])
+        if canal is None:
+            return
+        try:
+            await canal.get_partial_message(d["_id"]).remove_reaction(_emoji_do_drop(d), self.bot.user)
+        except discord.HTTPException:
+            pass
+
+    @tasks.loop(seconds=10)
+    async def loop_drops(self):
+        try:
+            agora = time.time()
+            for d in [x for x in self._drops.values() if x["expira_em"] <= agora]:
+                await self._expirar(d)
+            if len(self._cd) > 2000:
+                self._cd = {k: v for k, v in self._cd.items() if v > agora}
+        except Exception:
+            print("⚠️ Evento: erro no loop de expiração:")
+            traceback.print_exc()
+
+    @loop_drops.before_loop
+    async def _antes_do_loop(self):
+        await self.bot.wait_until_ready()
+        # recupera drops que estavam abertos antes do bot reiniciar (só os dos servidores deste processo)
+        try:
+            agora = time.time()
+            async for d in ev.evento_drops.find({"claimed_by": None}):
+                if not self.bot.get_guild(d["guild_id"]):
+                    continue
+                if d["expira_em"] > agora:
+                    self._drops[d["_id"]] = d
+                    self._canais.add(d["channel_id"])
+                else:
+                    await self._expirar(d)
+        except Exception:
+            print("⚠️ Evento: erro ao recuperar drops abertos:")
+            traceback.print_exc()
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(EventoCog(bot))
