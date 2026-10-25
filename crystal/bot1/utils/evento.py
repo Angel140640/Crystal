@@ -28,7 +28,7 @@ from typing import Iterable, Optional
 import discord
 from pymongo import ReturnDocument
 
-from utils.db import db, economy
+from utils.db import db, economy, config_servidores
 
 evento_config = db["evento_config"]
 evento_participantes = db["evento_participantes"]
@@ -519,6 +519,32 @@ async def encerrar_evento(scope: str):
     )
     invalidar_cache(scope)
     return antigo is not None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Liga/desliga por servidor (`/servidor eventos ativar|desativar`)
+# ─────────────────────────────────────────────────────────────────────────────
+# Guardado em config_servidores.eventos_ativo. Sem o campo = LIGADO (o evento global
+# vale em todo servidor, a não ser que um admin desative aqui).
+
+_cache_srv: dict = {}
+
+
+async def eventos_habilitados(guild_id: int) -> bool:
+    agora = time.monotonic()
+    hit = _cache_srv.get(guild_id)
+    if hit and agora - hit[0] < CACHE_TTL:
+        return hit[1]
+    doc = await config_servidores.find_one({"guild_id": guild_id}, {"eventos_ativo": 1})
+    ativo = (doc or {}).get("eventos_ativo", True) is not False
+    _cache_srv[guild_id] = (agora, ativo)
+    return ativo
+
+
+async def definir_eventos_servidor(guild_id: int, ativo: bool):
+    await config_servidores.update_one(
+        {"guild_id": guild_id}, {"$set": {"eventos_ativo": bool(ativo)}}, upsert=True)
+    _cache_srv[guild_id] = (time.monotonic(), bool(ativo))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
