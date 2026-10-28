@@ -227,7 +227,7 @@ class TopGGRewards(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.votes = db["topgg_votes"]
-        self.webhook_port = 5001
+        self.webhook_port = 5050
         self._runner: web.AppRunner | None = None
         self._webhook_task: asyncio.Task | None = None
 
