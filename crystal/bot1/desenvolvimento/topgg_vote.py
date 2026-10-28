@@ -8,7 +8,9 @@ import discord
 from discord.ext import commands, tasks
 from discord import app_commands
 from aiohttp import web
+from datetime import datetime, timezone
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 from utils.ban_decorator import not_banned
 
 from utils.db import db, users, economy
@@ -227,6 +229,7 @@ class TopGGRewards(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.votes = db["topgg_votes"]
+        self.vote_ids = db["topgg_vote_ids"]  # evita contar o mesmo voto duas vezes
         self.webhook_port = 5001
         self._runner: web.AppRunner | None = None
         self._webhook_task: asyncio.Task | None = None
@@ -235,6 +238,11 @@ class TopGGRewards(commands.Cog):
         if not TOPGG_AUTH:
             print("⚠️ TOPGG_AUTH não definido no .env — webhook do Top.gg vai recusar tudo por segurança.")
         self.bot.add_dynamic_items(RemindButton)
+        try:
+            # ids de voto expiram sozinhos depois de 7 dias
+            await self.vote_ids.create_index("created_at", expireAfterSeconds=7 * 24 * 3600)
+        except Exception as e:
+            print(f"⚠️ Não consegui criar o índice de topgg_vote_ids: {e}")
         self._webhook_task = asyncio.create_task(self.start_webhook())
         self.reminder_loop.start()
 
@@ -303,10 +311,12 @@ class TopGGRewards(commands.Cog):
                 return web.Response(text="OK")  # evento que não usamos
             raw_user = (payload.get("user") or {}).get("platform_id")
             is_test = tipo == "webhook.test"
+            vote_key = str(payload["id"]) if payload.get("id") else None
         else:
             # webhook legado (v0): {"user": "<id>", "type": "upvote" | "test"}
             raw_user = data.get("user")
             is_test = tipo == "test"
+            vote_key = None
 
         if not raw_user:
             return web.Response(status=400, text="Usuário ausente.")
@@ -328,6 +338,16 @@ class TopGGRewards(commands.Cog):
             return web.Response(text="OK")
 
         now = int(time.time())
+
+        # O mesmo voto pode chegar mais de uma vez (2 webhooks, 2 processos, retentativas).
+        # O id do voto é gravado como _id único: quem chegar depois é ignorado.
+        if not vote_key:
+            vote_key = f"v0:{user_id}:{now // 120}"  # webhook antigo não manda id
+        try:
+            await self.vote_ids.insert_one({"_id": vote_key, "created_at": datetime.now(timezone.utc)})
+        except DuplicateKeyError:
+            return web.Response(text="OK")
+
         doc = await self.votes.find_one_and_update(
             {"user_id": user_id},
             {
