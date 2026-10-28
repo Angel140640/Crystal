@@ -135,3 +135,5 @@ bolsa_dividendos  = db["bolsa_dividendos"]
 # Empresas
 empresas_logs = db["empresas_logs"]
 empresas = db["empresas"]
+
+cidade_dorme_config = db["cidade_dorme_config"]
