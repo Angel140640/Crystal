@@ -230,7 +230,7 @@ class TopGGRewards(commands.Cog):
         self.bot = bot
         self.votes = db["topgg_votes"]
         self.vote_ids = db["topgg_vote_ids"]  # evita contar o mesmo voto duas vezes
-        self.webhook_port = 5001
+        self.webhook_port = 5050
         self._runner: web.AppRunner | None = None
         self._webhook_task: asyncio.Task | None = None
 
