@@ -1,4 +1,7 @@
 import os
+import json
+import hmac
+import hashlib
 import time
 import asyncio
 import discord
@@ -15,7 +18,28 @@ VOTES_PER_VIP = 14                       # a cada 14 votos -> VIP
 VOTE_VIP_DAYS = 7
 VOTE_VIP_SECONDS = VOTE_VIP_DAYS * 24 * 60 * 60
 VOTE_REWARD_RUBIS = 7_500                # demais votos -> rubis
-TOPGG_AUTH = os.getenv("TOPGG_AUTH")
+TOPGG_AUTH = (os.getenv("TOPGG_AUTH") or "").strip() or None
+
+
+def verify_request(raw: bytes, headers) -> bool:
+    """Aceita webhooks v1 (assinatura HMAC no x-topgg-signature) e v0 (Authorization)."""
+    if not TOPGG_AUTH:
+        return False
+
+    sig_header = headers.get("x-topgg-signature")
+    if sig_header:
+        try:
+            parts = dict(p.strip().split("=", 1) for p in sig_header.split(","))
+            t, v1 = parts["t"], parts["v1"]
+        except (ValueError, KeyError):
+            return False
+        expected = hmac.new(
+            TOPGG_AUTH.encode(), f"{t}.".encode() + raw, hashlib.sha256
+        ).hexdigest()
+        return hmac.compare_digest(expected.encode(), v1.encode())
+
+    auth = headers.get("Authorization")
+    return bool(auth) and hmac.compare_digest(auth.encode(), TOPGG_AUTH.encode())
 
 
 def fmt(n: int) -> str:
@@ -203,7 +227,7 @@ class TopGGRewards(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.votes = db["topgg_votes"]
-        self.webhook_port = 5050
+        self.webhook_port = 5001
         self._runner: web.AppRunner | None = None
         self._webhook_task: asyncio.Task | None = None
 
@@ -260,16 +284,30 @@ class TopGGRewards(commands.Cog):
         return texto
 
     async def handle_vote(self, request: web.Request):
-        auth_header = request.headers.get("Authorization")
-        if not TOPGG_AUTH or auth_header != TOPGG_AUTH:
+        raw_body = await request.read()
+        if not verify_request(raw_body, request.headers):
             return web.Response(status=401, text="Não autorizado.")
 
         try:
-            data = await request.json()
+            data = json.loads(raw_body)
         except Exception:
             return web.Response(status=400, text="Corpo inválido.")
+        if not isinstance(data, dict):
+            return web.Response(status=400, text="Corpo inválido.")
 
-        raw_user = data.get("user")
+        tipo = data.get("type")
+        payload = data.get("data")
+        if isinstance(payload, dict):
+            # webhook v1: {"type": "vote.create" | "webhook.test", "data": {"user": {"platform_id": ...}}}
+            if tipo not in ("vote.create", "webhook.test"):
+                return web.Response(text="OK")  # evento que não usamos
+            raw_user = (payload.get("user") or {}).get("platform_id")
+            is_test = tipo == "webhook.test"
+        else:
+            # webhook legado (v0): {"user": "<id>", "type": "upvote" | "test"}
+            raw_user = data.get("user")
+            is_test = tipo == "test"
+
         if not raw_user:
             return web.Response(status=400, text="Usuário ausente.")
 
@@ -279,7 +317,7 @@ class TopGGRewards(commands.Cog):
             return web.Response(status=400, text="ID de usuário inválido.")
 
         # "Send Test" do painel do Top.gg: só manda a DM de exemplo, sem dar recompensa
-        if data.get("type") == "test":
+        if is_test:
             doc = await self.votes.find_one({"user_id": user_id}) or {}
             if doc.get("notify", True):
                 await self.send_dm(
