@@ -138,3 +138,4 @@ empresas = db["empresas"]
 
 # Bolsa Jegue
 drops_state = db["drops_state"]
+cidade_dorme_config = db["cidade_dorme_config"]
