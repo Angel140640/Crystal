@@ -10,10 +10,11 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from utils.ban_decorator import not_banned
 from utils.vip_decorator import premium_only, is_premium
-from utils.db import users, afk_users, config, snippets
+from utils.db import users, afk_users, config, snippets, publicacao_auto
 from utils.base_view import CrystalView
 import socket
 import os
+import contextlib
 
 
 def parse_tempo(tempo):
@@ -52,6 +53,7 @@ CATEGORIAS_META = {
     "Memes":                     ("😂", "Memes"),
     "Counting":                  ("🔢", "Contador"),
     "TopGGRewards":              ("⬆️", "Top.gg"),
+    "Linguagem":                 ("🌐", "Idioma"),
 }
 
 
@@ -235,9 +237,109 @@ class AjudaView(CrystalView):
             pass
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# /mensagem publicar | despublicar — canais de anúncios
+# ─────────────────────────────────────────────────────────────────────────────
+
+_LINK_MENSAGEM_RE = re.compile(
+    r"discord(?:app)?\.com/channels/(\d+)/(\d+)/(\d+)"
+)
+_PALAVRAS_AUTO = ("automático", "automatico", "auto")
+
+
+async def _localizar_mensagem_anuncio(ctx: commands.Context, alvo: str):
+    """Resolve link/ID → (mensagem, erro). Só aceita mensagens de canais de anúncios deste servidor."""
+    alvo = alvo.strip().strip("<>")
+    match = _LINK_MENSAGEM_RE.search(alvo)
+
+    if match:
+        guild_id, canal_id, msg_id = (int(x) for x in match.groups())
+        if guild_id != ctx.guild.id:
+            return None, "❌ Esse link é de **outro servidor**."
+        canal = ctx.guild.get_channel(canal_id)
+        if canal is None:
+            return None, "❌ Não encontrei o canal desse link."
+        candidatos = [canal]
+    elif alvo.isdigit():
+        msg_id = int(alvo)
+        # Pelo ID: tenta o canal atual primeiro, depois os canais de anúncios do servidor.
+        candidatos = [ctx.channel] + [
+            c for c in ctx.guild.text_channels if c.is_news() and c.id != ctx.channel.id
+        ][:15]
+    else:
+        return None, "❌ Envie o **link** ou o **ID** da mensagem."
+
+    mensagem = None
+    for canal in candidatos:
+        if not isinstance(canal, (discord.TextChannel, discord.Thread)):
+            continue
+        if not canal.permissions_for(ctx.guild.me).read_message_history:
+            continue
+        try:
+            mensagem = await canal.fetch_message(msg_id)
+            break
+        except (discord.NotFound, discord.Forbidden):
+            continue
+        except discord.HTTPException:
+            continue
+
+    if mensagem is None:
+        return None, "❌ Não encontrei essa mensagem. Se usou só o ID, tente o **link** dela."
+
+    canal = mensagem.channel
+    if not isinstance(canal, discord.TextChannel) or not canal.is_news():
+        return None, "❌ Essa mensagem **não está em um canal de anúncios**."
+
+    if not canal.permissions_for(ctx.author).manage_messages:
+        return None, f"❌ Você precisa da permissão **Gerenciar Mensagens** em {canal.mention}."
+
+    if not canal.permissions_for(ctx.guild.me).manage_messages:
+        return None, f"❌ Eu preciso da permissão **Gerenciar Mensagens** em {canal.mention}."
+
+    return mensagem, None
+
+
+class DespublicarView(CrystalView):
+    """Confirmação antes de apagar a mensagem original do canal de anúncios."""
+
+    def __init__(self, autor_id: int, mensagem: discord.Message):
+        super().__init__(timeout=60)
+        self.autor_id = autor_id
+        self.mensagem = mensagem
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        await super().interaction_check(interaction)
+        if interaction.user.id != self.autor_id:
+            await interaction.response.send_message("❌ Esse botão não é seu.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Despublicar", emoji="🗑️", style=discord.ButtonStyle.danger)
+    async def confirmar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await self.mensagem.delete()
+        except discord.HTTPException:
+            await interaction.response.edit_message(content="❌ Não consegui apagar a mensagem.", view=None)
+            return self.stop()
+        await interaction.response.edit_message(
+            content="🗑️ Mensagem **despublicada** (removida do canal de anúncios).", view=None
+        )
+        self.stop()
+
+    @discord.ui.button(label="Cancelar", style=discord.ButtonStyle.secondary)
+    async def cancelar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(content="Cancelado.", view=None)
+        self.stop()
+
+
 class Utilidades(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+
+    def _sem_traducao(self):
+        """Contexto que impede o /linguagem de traduzir o que for enviado dentro dele."""
+        cog = self.bot.get_cog("Linguagem")
+        return cog.sem_traducao() if cog else contextlib.nullcontext()
 
     # =========================
     # GRUPO: CRYSTAL
@@ -707,19 +809,6 @@ class Utilidades(commands.Cog):
         except:
             await ctx.send(f"{ctx.author.mention}, 🔔 **Lembrete:** {mensagem}")
 
-    @commands.hybrid_command(name="eco", description="「 Utilitário 」O bot repete o que você digitar", aliases=["say", "msg", "echo"])
-    @not_banned()
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    @app_commands.describe(mensagem="O texto que o bot deve repetir")
-    async def echo(self, ctx: commands.Context, *, mensagem: str):
-        if ctx.interaction is None:
-            try:
-                await ctx.message.delete()
-            except discord.Forbidden:
-                pass
-        await ctx.send(f"{mensagem}.\n*mensagem enviada por **{ctx.author.mention}**.*")
-
-
     # =========================
     # GRUPO: MENSAGEM (clipboard)
     # =========================
@@ -740,6 +829,11 @@ class Utilidades(commands.Cog):
                 "`/mensagem colar <nome>` — Recupera e envia o texto salvo\n"
                 "`/mensagem lista` — Lista todos os seus textos salvos\n"
                 "`/mensagem apagar <nome>` — Apaga um texto salvo\n"
+                "`/mensagem eco <texto>` — O bot repete o que você digitar\n"
+                "`/mensagem traduzir <linguagem> <texto>` — Traduz um texto para qualquer idioma\n"
+                "`/mensagem publicar <link/id>` — Publica uma mensagem do canal de anúncios\n"
+                "`/mensagem despublicar <link/id>` — Despublica a mensagem\n"
+                "`/mensagem publicar automático [#canal/id]` — Publica automaticamente todas as mensagens do canal\n"
             ),
             color=discord.Color.blurple()
         )
@@ -794,7 +888,8 @@ class Utilidades(commands.Cog):
                 ephemeral=True
             )
 
-        await ctx.reply(doc["texto"], mention_author=False)
+        with self._sem_traducao():      # texto salvo pelo usuário: não traduzir
+            await ctx.reply(doc["texto"], mention_author=False)
 
     @mensagem.command(name="lista", description="「 Utilitário 」Lista todos os seus textos salvos", aliases=["list", "ver", "meus"])
     @not_banned()
@@ -834,6 +929,201 @@ class Utilidades(commands.Cog):
             return await ctx.reply(f"❌ Nenhum texto com o nome **`{nome}`** encontrado.", ephemeral=True)
 
         await ctx.reply(f"🗑️ Texto **`{nome}`** apagado com sucesso.", mention_author=False)
+
+
+    # ── publicar / despublicar / publicar automático ──────────────────────────
+
+    @mensagem.command(
+        name="publicar",
+        description="「 Utilitário 」Publica uma mensagem de anúncio (ou ative a publicação automática de um canal)",
+        aliases=["publish", "crosspost"],
+    )
+    @not_banned()
+    @commands.guild_only()
+    @app_commands.describe(
+        alvo="Link ou ID da mensagem — ou 'automático' para publicar tudo de um canal",
+        canal="(só com 'automático') Canal de anúncios. Padrão: o canal atual",
+    )
+    async def mensagem_publicar(self, ctx: commands.Context, alvo: str, canal: discord.TextChannel = None):
+        if alvo.strip().lower() in _PALAVRAS_AUTO:
+            return await self._publicar_automatico(ctx, canal)
+
+        mensagem, erro = await _localizar_mensagem_anuncio(ctx, alvo)
+        if erro:
+            return await ctx.reply(erro, ephemeral=True, mention_author=False)
+
+        if mensagem.flags.crossposted:
+            return await ctx.reply("ℹ️ Essa mensagem **já foi publicada**.", ephemeral=True, mention_author=False)
+
+        try:
+            await mensagem.publish()
+        except discord.HTTPException as e:
+            return await ctx.reply(f"❌ Não consegui publicar a mensagem: `{e.text or e.status}`", ephemeral=True, mention_author=False)
+
+        await ctx.reply(
+            f"📢 Mensagem publicada em {mensagem.channel.mention}! [Ver mensagem]({mensagem.jump_url})",
+            mention_author=False,
+        )
+
+    @mensagem_publicar.autocomplete("alvo")
+    async def mensagem_publicar_alvo_autocomplete(self, interaction: discord.Interaction, current: str):
+        if "automático".startswith(current.lower()) or "automatico".startswith(current.lower()):
+            return [app_commands.Choice(name="automático — publicar tudo de um canal", value="automático")]
+        return []
+
+    async def _publicar_automatico(self, ctx: commands.Context, canal: discord.TextChannel = None):
+        canal = canal or ctx.channel
+        if not isinstance(canal, discord.TextChannel) or not canal.is_news():
+            return await ctx.reply(
+                "❌ Isso só funciona em **canais de anúncios**. "
+                "Informe um: `/mensagem publicar automático #canal`.",
+                ephemeral=True, mention_author=False,
+            )
+        if not ctx.author.guild_permissions.manage_guild:
+            return await ctx.reply("❌ Você precisa da permissão **Gerenciar Servidor**.", ephemeral=True, mention_author=False)
+
+        perms = canal.permissions_for(ctx.guild.me)
+        if not (perms.view_channel and perms.read_message_history and perms.manage_messages):
+            return await ctx.reply(
+                f"❌ Preciso de **Ver Canal**, **Ler Histórico** e **Gerenciar Mensagens** em {canal.mention}.",
+                ephemeral=True, mention_author=False,
+            )
+
+        filtro = {"guild_id": ctx.guild.id, "channel_id": canal.id}
+        if await publicacao_auto.find_one(filtro):
+            await publicacao_auto.delete_one(filtro)
+            return await ctx.reply(f"🔕 Publicação automática **desativada** em {canal.mention}.", mention_author=False)
+
+        await publicacao_auto.update_one(
+            filtro, {"$set": {**filtro, "ativado_por": ctx.author.id, "ativado_em": int(time.time())}}, upsert=True
+        )
+        await ctx.reply(
+            f"🔔 Publicação automática **ativada** em {canal.mention}!\n"
+            f"Toda nova mensagem enviada lá será publicada. Use o mesmo comando de novo para desativar.",
+            mention_author=False,
+        )
+
+    @mensagem.command(
+        name="despublicar",
+        description="「 Utilitário 」Despublica uma mensagem do canal de anúncios",
+        aliases=["unpublish"],
+    )
+    @not_banned()
+    @commands.guild_only()
+    @app_commands.describe(alvo="Link ou ID da mensagem de anúncio")
+    async def mensagem_despublicar(self, ctx: commands.Context, alvo: str):
+        mensagem, erro = await _localizar_mensagem_anuncio(ctx, alvo)
+        if erro:
+            return await ctx.reply(erro, ephemeral=True, mention_author=False)
+
+        if not mensagem.flags.crossposted:
+            return await ctx.reply("ℹ️ Essa mensagem **não está publicada**.", ephemeral=True, mention_author=False)
+
+        view = DespublicarView(ctx.author.id, mensagem)
+        view.message = await ctx.reply(
+            "⚠️ O Discord **não permite desfazer** uma publicação: as cópias que já chegaram nos servidores "
+            "seguidores continuam lá. Posso **apagar a mensagem original** do canal de anúncios. Confirmar?",
+            view=view, mention_author=False,
+        )
+
+    @mensagem.command(
+        name="eco",
+        description="「 Utilitário 」O bot repete o que você digitar",
+        aliases=["say", "echo", "repetir"],
+    )
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.describe(texto="O texto que o bot deve repetir")
+    async def mensagem_eco(self, ctx: commands.Context, *, texto: str):
+        if ctx.interaction is None:
+            try:
+                await ctx.message.delete()
+            except discord.Forbidden:
+                pass
+        rodape = f"*mensagem enviada por **{ctx.author.mention}**.*"
+        cog = self.bot.get_cog("Linguagem")
+        if cog:
+            rodape = await cog.para_usuario(rodape, ctx.author.id)
+        # o texto do usuário NÃO é traduzido; só o rodapé acima
+        with self._sem_traducao():
+            await ctx.send(f"{texto}.\n{rodape}")
+
+    @mensagem.command(
+        name="traduzir",
+        description="「 Utilitário 」Traduz um texto para qualquer idioma",
+        aliases=["translate", "tr"],
+    )
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.describe(
+        linguagem="Idioma de destino — digite para buscar (todos os idiomas)",
+        texto="Texto a traduzir (no prefixo, também dá pra responder a uma mensagem)",
+    )
+    async def mensagem_traduzir(self, ctx: commands.Context, linguagem: str, *, texto: str = None):
+        cog = self.bot.get_cog("Linguagem")
+        if cog is None:
+            return await ctx.reply("❌ O sistema de tradução não está disponível agora.", ephemeral=True, mention_author=False)
+
+        codigo = cog.resolver_idioma(linguagem)
+        if codigo is None:
+            return await ctx.reply(
+                f"❌ Não reconheci o idioma **`{discord.utils.escape_markdown(linguagem)[:50]}`**. "
+                "Digite parte do nome (ex.: `japonês`, `german`) ou o código (ex.: `ja`, `de`).",
+                ephemeral=True, mention_author=False,
+            )
+
+        # sem texto: usa a mensagem respondida (comando de prefixo)
+        if not texto and ctx.interaction is None and ctx.message.reference:
+            ref = ctx.message.reference.resolved
+            if ref is None and ctx.message.reference.message_id:
+                try:
+                    ref = await ctx.channel.fetch_message(ctx.message.reference.message_id)
+                except discord.HTTPException:
+                    ref = None
+            if isinstance(ref, discord.Message):
+                texto = ref.content or (ref.embeds[0].description if ref.embeds else None)
+
+        if not texto or not texto.strip():
+            return await ctx.reply(
+                "❌ Informe o texto: `/mensagem traduzir <linguagem> <texto>` (ou responda a uma mensagem).",
+                ephemeral=True, mention_author=False,
+            )
+        if len(texto) > 1500:
+            return await ctx.reply("❌ O texto pode ter no máximo **1500 caracteres**.", ephemeral=True, mention_author=False)
+
+        await ctx.defer()
+        traduzido = await cog.traduzir(texto, codigo)
+        if not traduzido:
+            return await ctx.reply("❌ Não consegui traduzir agora. Tente de novo em instantes.", ephemeral=True, mention_author=False)
+
+        saida = f"{traduzido[:1900]}\n-# 🌐 → {cog.nome(codigo)}"
+        with self._sem_traducao():
+            await ctx.reply(saida, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+
+    @mensagem_traduzir.autocomplete("linguagem")
+    async def mensagem_traduzir_linguagem_autocomplete(self, interaction: discord.Interaction, current: str):
+        cog = self.bot.get_cog("Linguagem")
+        if cog is None:
+            return []
+        return [app_commands.Choice(name=rotulo, value=cod) for rotulo, cod in cog.sugerir(current)]
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.guild is None or message.type not in (discord.MessageType.default, discord.MessageType.reply):
+            return
+        canal = message.channel
+        if not isinstance(canal, discord.TextChannel) or not canal.is_news():
+            return
+        if message.flags.crossposted:
+            return
+        if not await publicacao_auto.find_one({"guild_id": message.guild.id, "channel_id": canal.id}):
+            return
+        if not canal.permissions_for(message.guild.me).manage_messages and message.author.id != self.bot.user.id:
+            return
+        try:
+            await message.publish()
+        except discord.HTTPException:
+            pass
 
 
 async def setup(bot):
