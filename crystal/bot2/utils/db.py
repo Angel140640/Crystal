@@ -45,6 +45,9 @@ cartinhas         = db["cartinhas"]
 casamentos        = db["casamentos"]
 mensagens_auto    = db["mensagens_auto"]
 snippets          = db["snippets"]
+publicacao_auto   = db["publicacao_auto"]  # canais de anúncios com publicação automática
+idiomas_usuarios  = db["idiomas_usuarios"]  # idioma escolhido por usuário (/linguagem)
+traducoes_cache   = db["traducoes_cache"]   # cache das traduções automáticas (cogs/lang.py)
 sapinhos          = db["sapinhos"]
 
 class MensagemRepository:
