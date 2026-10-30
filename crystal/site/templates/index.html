@@ -181,6 +181,32 @@
         .dc-fields { display: flex; flex-wrap: wrap; gap: 6px 26px; margin-top: 10px; }
         .dc-fields .dc-field { margin-top: 0; }
         .dc-btn-green { background: #248046; }
+        .dc-body { max-height: 540px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #1e1f22 transparent; }
+        .dc-av-v { background: linear-gradient(135deg, #5865f2, #8b5cf6); }
+        .dc-input { display: flex; gap: 10px; padding: 12px 16px 16px; background: #313338; }
+        .dc-input input {
+            flex: 1; min-width: 0; background: #383a40; border: 1px solid transparent; color: #dbdee1;
+            border-radius: 10px; padding: 12px 14px; font: inherit; font-size: 0.95rem; outline: none;
+        }
+        .dc-input input::placeholder { color: #80848e; }
+        .dc-input input:focus { border-color: #5865f2; }
+        .dc-send { flex: 0 0 44px; border: 0; border-radius: 10px; background: #5865f2; color: #fff; font-size: 1rem; cursor: pointer; }
+        .dc-send:hover { background: #4752c4; }
+        .dc-chips { max-width: 760px; margin: 14px auto 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+        .dc-chips button {
+            background: var(--card-bg); border: 1px solid var(--card-border); color: var(--text-muted);
+            border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        }
+        .dc-chips button:hover { border-color: var(--purple); color: var(--purple); }
+        .demo-hint { text-align: center; color: var(--text-muted); font-size: 0.85rem; margin-top: 12px; }
+        .dc-text code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-size: 0.85rem; }
+        .dc-typing { display: inline-flex; gap: 4px; padding: 6px 0; }
+        .dc-typing i { width: 7px; height: 7px; border-radius: 50%; background: #949ba4; animation: dc-dot 1s infinite ease-in-out; }
+        .dc-typing i:nth-child(2) { animation-delay: .15s; } .dc-typing i:nth-child(3) { animation-delay: .3s; }
+        @keyframes dc-dot { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
+        #liveLog .dc-msg { animation: dc-in .35s ease both; }
+        .dc-thumb-img { position: absolute; top: 12px; right: 12px; width: 54px; height: 54px; border-radius: 50%; object-fit: cover; }
         .demo-note { text-align: center; color: var(--text-muted); font-size: 0.85rem; margin-top: 18px; }
 
         /* CTA FINAL */
@@ -199,15 +225,6 @@
         .cta-text h2 { font-size: 2rem; font-weight: 900; line-height: 1.15; margin-bottom: 12px; }
         .cta-text p { color: var(--text-muted); line-height: 1.6; margin-bottom: 24px; }
         .cta-mascot { position: relative; width: min(300px, 42%); height: auto; filter: drop-shadow(0 14px 24px rgba(139,92,246,0.3)); }
-
-        footer {
-            padding: 40px 8%;
-            border-top: 1px solid var(--card-border);
-            text-align: center;
-        }
-        .footer-inner { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-        .footer-copy { color: var(--text-muted); font-size: 0.85rem; }
-        footer .fi-rr-heart { color: var(--purple); }
 
         @media (max-width: 900px) {
             .hero { flex-direction: column; text-align: center; padding: 70px 6% 60px; }
@@ -229,6 +246,8 @@
 {% endblock %}
 
 {% block content %}
+    {% macro bot_av() %}<img class="dc-avatar" src="{{ perfis.bot.avatar }}" alt="{{ perfis.bot.name }}" onerror="this.onerror=null;this.src='/crystal.png'">{% endmacro %}
+    {% macro dev_av() %}{% if perfis.dev.avatar %}<img class="dc-avatar" src="{{ perfis.dev.avatar }}" alt="{{ perfis.dev.name }}" onerror="this.onerror=null;this.style.visibility='hidden'">{% else %}<div class="dc-avatar dc-av-b">{{ perfis.dev.name[:1]|upper }}</div>{% endif %}{% endmacro %}
     <section id="home" class="hero">
         <div class="hero-glow"></div>
         <div class="hero-content">
@@ -327,6 +346,7 @@
             <button type="button" class="demo-tab" role="tab" data-demo="slot"><i class="fi fi-rr-dice"></i> <span data-i18n="demo.tab.slot">Cassino</span></button>
             <button type="button" class="demo-tab" role="tab" data-demo="giveaway"><i class="fi fi-rr-gifts"></i> <span data-i18n="demo.tab.giveaway">Sorteios</span></button>
             <button type="button" class="demo-tab" role="tab" data-demo="translate"><i class="fi fi-rr-language"></i> <span data-i18n="demo.tab.translate">Tradução</span></button>
+            <button type="button" class="demo-tab" role="tab" data-demo="live"><i class="fi fi-rr-keyboard"></i> <span data-i18n="demo.tab.live">Teste você mesmo</span></button>
         </div>
 
         <div class="dc-window" aria-label="Exemplo de conversa no Discord" data-i18n-aria="demo.aria">
@@ -346,17 +366,17 @@
                         </div>
                     </div>
                     <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        {{ bot_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-text" data-i18n="demo.iamod.warn">⚠️ <span class="dc-mention">@Visitante</span>, sua mensagem foi removida pela moderação de IA.<br><strong>Motivo:</strong> Divulgação de convite / spam<br><strong>Status:</strong> 1º aviso — próximos avisos resultarão em punição maior</div>
                         </div>
                     </div>
                     <div class="dc-sep"><span># logs-moderação</span></div>
                     <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        {{ bot_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-embed" style="--c:#ed4245">
                                 <div class="dc-embed-title" data-i18n="demo.iamod.log.title">🤖 Moderação por IA</div>
                                 <div class="dc-embed-desc" data-i18n="demo.iamod.log.desc"><strong>Usuário:</strong> <span class="dc-mention">@Visitante</span> (<code>482915730164</code>)<br><strong>Canal:</strong> <span class="dc-mention">#chat-geral</span><br><strong>Motivo:</strong> Divulgação de convite / spam<br><strong>Avisos totais:</strong> 1/3<br><strong>Ação:</strong> silenciado por 60 minutos<br><strong>Conteúdo removido:</strong> Ganhe Nitro grátis! 🎁 Entra no meu servidor: discord.gg/nitro-gratis</div>
@@ -369,16 +389,16 @@
                 <!-- /cassino slot -->
                 <div class="dc-panel" id="demo-slot">
                     <div class="dc-msg">
-                        <div class="dc-avatar dc-av-b">R</div>
+                        {{ dev_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Rafa</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.dev.name }}</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-cmdline"><span class="dc-pill">/cassino slot</span><span class="dc-arg">aposta:</span><span class="dc-val">1000</span></div>
                         </div>
                     </div>
                     <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        {{ bot_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-embed" style="--c:#f1c40f">
                                 <div class="dc-embed-title" data-i18n="demo.slot.title">🎰 Caça-Níquel Crystal</div>
                                 <div class="dc-slot"><span>💎</span><i>|</i><span>💎</span><i>|</i><span>💎</span></div>
@@ -392,9 +412,9 @@
                 <!-- Sorteios -->
                 <div class="dc-panel" id="demo-giveaway">
                     <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        {{ bot_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-embed" style="--c:#57f287">
                                 <div class="dc-embed-title" data-i18n="demo.giveaway.title">🎁 Sorteio de 100.000 💎 Rubis</div>
                                 <div class="dc-embed-desc" data-i18n="demo.giveaway.desc">Clique no botão abaixo para participar. Boa sorte a todos!</div>
@@ -408,10 +428,23 @@
                         </div>
                     </div>
                     <div class="dc-msg">
-                        <div class="dc-avatar dc-av-a">N</div>
+                        {{ dev_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Nina</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.dev.name }}</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-text" data-i18n="demo.giveaway.nina">Participei! Quero muito esses rubis 🤞</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Teste você mesmo (chat ao vivo) -->
+                <div class="dc-panel" id="demo-live">
+                    <div id="liveLog">
+                        <div class="dc-msg">
+                            {{ bot_av() }}
+                            <div class="dc-main">
+                                <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span></div>
+                                <div class="dc-text" data-i18n="demo.live.welcome">👋 Oi! Este é um chat de demonstração. Digite <code>/ajuda</code> para ver o que dá pra testar.</div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -419,9 +452,9 @@
                 <!-- /mensagem traduzir -->
                 <div class="dc-panel" id="demo-translate">
                     <div class="dc-msg">
-                        <div class="dc-avatar dc-av-a">N</div>
+                        {{ dev_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Nina</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.dev.name }}</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-cmdline">
                                 <span class="dc-pill">/mensagem traduzir</span>
                                 <span class="dc-arg">linguagem:</span><span class="dc-val">Japonês</span>
@@ -430,9 +463,9 @@
                         </div>
                     </div>
                     <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        {{ bot_av() }}
                         <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
                             <div class="dc-text" lang="ja">おはようございます、みなさん！</div>
                             <div class="dc-subtext">🌐 → Japanese</div>
                         </div>
@@ -440,7 +473,21 @@
                 </div>
 
             </div>
+            <form class="dc-input" id="demoForm" autocomplete="off">
+                <input id="demoInput" type="text" maxlength="200" spellcheck="false" placeholder="Mensagem para #chat-geral" data-i18n-ph="demo.input_ph" aria-label="Mensagem para #chat-geral" data-i18n-aria="demo.input_ph">
+                <button type="submit" class="dc-send" aria-label="Enviar">➤</button>
+            </form>
         </div>
+        <div class="dc-chips" id="demoChips">
+            <button type="button" data-cmd="/ajuda">/ajuda</button>
+            <button type="button" data-cmd="/rubis trabalhar">/rubis trabalhar</button>
+            <button type="button" data-cmd="/cassino slot 1000">/cassino slot 1000</button>
+            <button type="button" data-cmd="/mod kick @Visitante spam">/mod kick @Visitante spam</button>
+            <button type="button" data-cmd="/mensagem traduzir inglês bom dia">/mensagem traduzir inglês bom dia</button>
+            <button type="button" data-cmd="/info">/info</button>
+            <button type="button" data-cmd="Entra no meu servidor: discord.gg/golpe">discord.gg/golpe</button>
+        </div>
+        <p class="demo-hint" data-i18n="demo.hint">Digite um comando começando com <strong>/</strong> — ou mande um link e veja a moderação por IA agir.</p>
         <p class="demo-note" data-i18n="demo.note">Use <strong>/</strong> ou o prefixo do servidor. Veja a lista completa na página de <a href="/comandos" style="color:var(--purple);text-decoration:underline;">Comandos</a>.</p>
     </section>
 
@@ -471,6 +518,122 @@
                 tabs.forEach(t => t.classList.toggle('active', t === tab));
                 panels.forEach(p => p.classList.toggle('active', p.id === 'demo-' + tab.dataset.demo));
             }));
+        })();
+
+        // Chat interativo (simulado, 100% no navegador)
+        window.CRYSTAL_PERFIS = {{ perfis|tojson }};
+        (function () {
+            const P = window.CRYSTAL_PERFIS || {};
+            const bot = P.bot || {name: 'Crystal ★', avatar: '/crystal.png'};
+            const dev = P.dev || {name: 'arc4NG3Lane', avatar: ''};
+            const form = document.getElementById('demoForm'), input = document.getElementById('demoInput');
+            const log = document.getElementById('liveLog'), body = document.querySelector('.dc-body');
+            if (!form || !log) return;
+            const lang = () => (window.crystalI18n && window.crystalI18n.get && window.crystalI18n.get()) || 'pt';
+            const T = (o) => o[lang()] || o.pt;
+            const esc = (t) => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+            const md = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+            const rnd = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+            let rubis = 1000;
+
+            function avatar(p, cls) {
+                const src = p.avatar ? esc(p.avatar) : '';
+                if (src) return '<img class="dc-avatar" src="' + src + '" alt="" onerror="this.onerror=null;this.src=\'/crystal.png\'">';
+                return '<div class="dc-avatar ' + cls + '">' + esc((p.name || '?').charAt(0).toUpperCase()) + '</div>';
+            }
+            function add(p, html, isBot, cls) {
+                const d = document.createElement('div');
+                d.className = 'dc-msg';
+                d.innerHTML = avatar(p, cls || 'dc-av-v') + '<div class="dc-main"><div class="dc-meta"><span class="dc-name">' + esc(p.name) +
+                    '</span>' + (isBot ? '<span class="dc-bot">BOT</span>' : '') + '</div><div class="dc-text">' + html + '</div></div>';
+                log.appendChild(d); body.scrollTop = body.scrollHeight; return d;
+            }
+            const visitor = {name: 'Visitante', avatar: ''};
+
+            const L = {
+                help: {pt: '**Comandos para testar:**\n`/rubis trabalhar` · `/rubis saldo`\n`/cassino slot <valor>`\n`/mod kick @user motivo` · `/mod ban @user motivo`\n`/mensagem traduzir <idioma> <texto>`\n`/info` · `/ping`\nOu envie um link de convite para ver a moderação por IA.',
+                       en: '**Commands to try:**\n`/rubis trabalhar` · `/rubis saldo`\n`/cassino slot <amount>`\n`/mod kick @user reason` · `/mod ban @user reason`\n`/mensagem traduzir <language> <text>`\n`/info` · `/ping`\nOr send an invite link to see AI moderation.',
+                       es: '**Comandos para probar:**\n`/rubis trabalhar` · `/rubis saldo`\n`/cassino slot <valor>`\n`/mod kick @user motivo` · `/mod ban @user motivo`\n`/mensagem traduzir <idioma> <texto>`\n`/info` · `/ping`\nO envía un enlace de invitación para ver la moderación por IA.'},
+                unknown: {pt: 'Comando não encontrado. Digite `/ajuda`.', en: 'Command not found. Type `/help`.', es: 'Comando no encontrado. Escribe `/ayuda`.'},
+                work: (v) => ({pt: '💼 Você trabalhou e ganhou **' + v + '** rubis! Saldo: **' + rubis + '**', en: '💼 You worked and earned **' + v + '** rubies! Balance: **' + rubis + '**', es: '💼 ¡Trabajaste y ganaste **' + v + '** rubíes! Saldo: **' + rubis + '**'}),
+                bal: () => ({pt: '💎 Seu saldo: **' + rubis + '** rubis.', en: '💎 Your balance: **' + rubis + '** rubies.', es: '💎 Tu saldo: **' + rubis + '** rubíes.'}),
+                nofunds: {pt: '❌ Saldo insuficiente.', en: '❌ Insufficient balance.', es: '❌ Saldo insuficiente.'},
+                badamt: {pt: '❌ Informe um valor válido. Ex: `/cassino slot 100`', en: '❌ Enter a valid amount. E.g. `/cassino slot 100`', es: '❌ Indica un valor válido. Ej: `/cassino slot 100`'},
+                ping: () => ({pt: '🏓 Pong! **' + rnd(18, 45) + 'ms**', en: '🏓 Pong! **' + rnd(18, 45) + 'ms**', es: '🏓 ¡Pong! **' + rnd(18, 45) + 'ms**'}),
+                info: {pt: 'ℹ️ **' + esc(bot.name) + '** — moderação, economia, XP, sorteios, tradução e muito mais. Desenvolvido por **' + esc(dev.name) + '**.',
+                       en: 'ℹ️ **' + esc(bot.name) + '** — moderation, economy, XP, giveaways, translation and more. Built by **' + esc(dev.name) + '**.',
+                       es: 'ℹ️ **' + esc(bot.name) + '** — moderación, economía, XP, sorteos, traducción y más. Creado por **' + esc(dev.name) + '**.'},
+                mod: (a, u, r) => ({pt: '🔨 **' + u + '** foi ' + (a === 'ban' ? 'banido' : 'expulso') + '. Motivo: ' + r, en: '🔨 **' + u + '** was ' + (a === 'ban' ? 'banned' : 'kicked') + '. Reason: ' + r, es: '🔨 **' + u + '** fue ' + (a === 'ban' ? 'baneado' : 'expulsado') + '. Motivo: ' + r}),
+                modusage: {pt: '❌ Uso: `/mod kick @user motivo`', en: '❌ Usage: `/mod kick @user reason`', es: '❌ Uso: `/mod kick @user motivo`'},
+                aimod: {pt: '🛡️ **Moderação por IA:** mensagem de <@Visitante> removida — *divulgação de convite não autorizada*. Aviso enviado.', en: '🛡️ **AI moderation:** message from <@Visitor> removed — *unauthorized invite advertising*. Warning sent.', es: '🛡️ **Moderación por IA:** mensaje de <@Visitante> eliminado — *publicidad de invitaciones no autorizada*. Aviso enviado.'},
+                trusage: {pt: '❌ Uso: `/mensagem traduzir <idioma> <texto>`', en: '❌ Usage: `/mensagem traduzir <language> <text>`', es: '❌ Uso: `/mensagem traduzir <idioma> <texto>`'}
+            };
+            const TR = {
+                'bom dia': {en: 'Good morning', es: 'Buenos días', fr: 'Bonjour', de: 'Guten Morgen', it: 'Buongiorno', ja: 'おはようございます'},
+                'obrigado': {en: 'Thank you', es: 'Gracias', fr: 'Merci', de: 'Danke', it: 'Grazie', ja: 'ありがとう'},
+                'olá': {en: 'Hello', es: 'Hola', fr: 'Bonjour', de: 'Hallo', it: 'Ciao', ja: 'こんにちは'},
+                'boa noite': {en: 'Good night', es: 'Buenas noches', fr: 'Bonne nuit', de: 'Gute Nacht', it: 'Buonanotte', ja: 'おやすみなさい'}
+            };
+            const LN = {'inglês': 'en', 'ingles': 'en', 'english': 'en', 'inglés': 'en', 'espanhol': 'es', 'español': 'es', 'spanish': 'es', 'francês': 'fr', 'frances': 'fr', 'french': 'fr', 'francés': 'fr', 'alemão': 'de', 'german': 'de', 'alemán': 'de', 'italiano': 'it', 'italian': 'it', 'japonês': 'ja', 'japanese': 'ja', 'japonés': 'ja'};
+
+            function reply(raw) {
+                const t = raw.trim(), low = t.toLowerCase();
+                if (/discord\.gg\/|discord\.com\/invite\//.test(low)) return T(L.aimod);
+                if (t[0] !== '/') return null;
+                const parts = t.slice(1).split(/\s+/), cmd = parts[0].toLowerCase(), a = parts.slice(1);
+                if (cmd === 'ajuda' || cmd === 'help') return T(L.help);
+                if (cmd === 'ping') return T(L.ping());
+                if (cmd === 'info') return T(L.info);
+                if (cmd === 'rubis') {
+                    const s = (a[0] || '').toLowerCase();
+                    if (s === 'trabalhar') { const v = rnd(120, 480); rubis += v; return T(L.work(v)); }
+                    if (s === 'saldo') return T(L.bal());
+                    return T(L.unknown);
+                }
+                if (cmd === 'cassino') {
+                    if ((a[0] || '').toLowerCase() !== 'slot') return T(L.unknown);
+                    const v = parseInt(a[1], 10);
+                    if (!v || v < 1) return T(L.badamt);
+                    if (v > rubis) return T(L.nofunds);
+                    const sy = ['💎', '🍒', '🍋', '⭐', '7️⃣'], r = [0, 0, 0].map(() => sy[rnd(0, 4)]);
+                    const win = r[0] === r[1] && r[1] === r[2], two = !win && (r[0] === r[1] || r[1] === r[2] || r[0] === r[2]);
+                    const delta = win ? v * 4 : two ? v : -v; rubis += delta;
+                    const line = r.join(' ');
+                    const msg = win ? {pt: '🎉 **JACKPOT!** +' + delta, en: '🎉 **JACKPOT!** +' + delta, es: '🎉 **¡JACKPOT!** +' + delta}
+                        : two ? {pt: '✨ Quase! Você recuperou a aposta (+' + delta + ').', en: '✨ Close! You got your bet back (+' + delta + ').', es: '✨ ¡Casi! Recuperaste tu apuesta (+' + delta + ').'}
+                        : {pt: '😢 Você perdeu **' + v + '** rubis.', en: '😢 You lost **' + v + '** rubies.', es: '😢 Perdiste **' + v + '** rubíes.'};
+                    return '<div class="dc-slot">' + line + '</div>' + T(msg) + '<br>' + T(L.bal());
+                }
+                if (cmd === 'mod') {
+                    const act = (a[0] || '').toLowerCase();
+                    if ((act !== 'kick' && act !== 'ban') || !a[1]) return T(L.modusage);
+                    return T(L.mod(act, a[1].replace(/^@/, '@'), a.slice(2).join(' ') || '—'));
+                }
+                if (cmd === 'mensagem') {
+                    if ((a[0] || '').toLowerCase() !== 'traduzir' || a.length < 3) return T(L.trusage);
+                    const code = LN[a[1].toLowerCase()] || a[1].toLowerCase(), txt = a.slice(2).join(' ');
+                    const hit = TR[txt.toLowerCase()];
+                    const out = hit && hit[code] ? hit[code] : '…';
+                    return '🌐 **' + a[1] + '**\n' + out;
+                }
+                return T(L.unknown);
+            }
+            function renderBot(r) { return r.indexOf('<div class="dc-slot">') === 0 ? r.replace(/<br>/g, '<br>') : md(r); }
+
+            function send(text) {
+                text = text.trim(); if (!text) return;
+                const tab = document.querySelector('.demo-tab[data-demo="live"]'); if (tab) tab.click();
+                add(dev, md(text), false, 'dc-av-v');
+                const r = reply(text);
+                if (r === null) return;
+                const typing = add(bot, '<span class="dc-typing"><i></i><i></i><i></i></span>', true);
+                setTimeout(() => {
+                    typing.querySelector('.dc-text').innerHTML = r.indexOf('<div class="dc-slot">') === 0 ? r.replace(/\n/g, '<br>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>') : md(r).replace(/&lt;@(\w+)&gt;/g, '@$1');
+                    body.scrollTop = body.scrollHeight;
+                }, rnd(450, 900));
+            }
+            form.addEventListener('submit', (e) => { e.preventDefault(); const v = input.value; input.value = ''; send(v); });
+            document.querySelectorAll('#demoChips button').forEach(b => b.addEventListener('click', () => send(b.dataset.cmd)));
         })();
     </script>
 {% endblock %}
