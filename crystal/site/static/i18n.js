@@ -622,6 +622,7 @@
     function apply(lang) {
         current = lang;
         document.documentElement.setAttribute('lang', LANGS[lang].html);
+        try { document.dispatchEvent(new CustomEvent('crystal-lang', { detail: lang })); } catch (e) {}
 
         ATTRS.forEach(function (a) {
             var attr = a[0], key = a[1], set = a[2], get = a[3];
