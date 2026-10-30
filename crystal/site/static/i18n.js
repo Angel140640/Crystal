@@ -76,24 +76,32 @@
     add('demo.badge', 'Examples', 'Ejemplos');
     add('demo.title', 'See Crystal <span class="gradient-text">in action</span>', 'Mira a Crystal <span class="gradient-text">en acción</span>');
     add('demo.desc', 'A few example commands, exactly how they look in your server.', 'Algunos comandos de ejemplo, tal como se ven en tu servidor.');
-    add('demo.tab.work', 'Economy', 'Economía');
-    add('demo.tab.daily', 'Daily', 'Daily');
-    add('demo.tab.kick', 'Moderation', 'Moderación');
+    add('demo.tab.iamod', 'AI Moderation', 'Moderación con IA');
+    add('demo.tab.slot', 'Casino', 'Casino');
+    add('demo.tab.giveaway', 'Giveaways', 'Sorteos');
     add('demo.tab.translate', 'Translation', 'Traducción');
     add('demo.aria', 'Example of a conversation on Discord', 'Ejemplo de conversación en Discord');
     add('demo.time', 'today at 8:41 PM', 'hoy a las 20:41');
-    add('demo.work.title', '⛏️ Mining Complete!', '⛏️ ¡Minería completada!');
-    add('demo.work.desc', 'You mined hard and found <strong>7,340 💎 Rubis</strong>!', '¡Minaste con fuerza y encontraste <strong>7,340 💎 Rubis</strong>!');
-    add('demo.work.foot', 'Requested by Nina', 'Solicitado por Nina');
-    add('demo.daily.title', '💎 Claim your Daily', '💎 Reclama tu Daily');
-    add('demo.daily.desc',
-        'To claim your daily reward, click the button below and complete the verification on our website!<br><br>🎁 <strong>Bigger rewards</strong><br>🔥 <strong>Streak system</strong><br>🛡️ <strong>Anti-bot security</strong>',
-        'Para reclamar tu recompensa diaria, ¡haz clic en el botón de abajo y completa la verificación en nuestra web!<br><br>🎁 <strong>Recompensas mayores</strong><br>🔥 <strong>Sistema de rachas</strong><br>🛡️ <strong>Seguridad anti-bots</strong>');
-    add('demo.daily.btn', 'Go to Website', 'Ir a la web');
-    add('demo.kick.title', '👢 User Kicked', '👢 Usuario expulsado');
-    add('demo.kick.user', 'User', 'Usuario');
-    add('demo.kick.reason', 'Reason', 'Motivo');
-    add('demo.kick.mod', 'Moderator', 'Moderador');
+    add('demo.iamod.removed', '🗑️ removed by AI', '🗑️ eliminado por la IA');
+    add('demo.iamod.spam', 'Free Nitro! 🎁 Join my server: discord.gg/nitro-gratis', '¡Nitro gratis! 🎁 Únete a mi servidor: discord.gg/nitro-gratis');
+    add('demo.iamod.warn',
+        '⚠️ <span class="dc-mention">@Visitante</span>, your message was removed by AI moderation.<br><strong>Reason:</strong> Invite promotion / spam<br><strong>Status:</strong> 1st warning — further warnings will result in a harsher punishment',
+        '⚠️ <span class="dc-mention">@Visitante</span>, tu mensaje fue eliminado por la moderación de IA.<br><strong>Motivo:</strong> Promoción de invitaciones / spam<br><strong>Estado:</strong> 1.er aviso — los próximos avisos tendrán un castigo mayor');
+    add('demo.iamod.log.title', '🤖 AI Moderation', '🤖 Moderación con IA');
+    add('demo.iamod.log.desc',
+        '<strong>User:</strong> <span class="dc-mention">@Visitante</span> (<code>482915730164</code>)<br><strong>Channel:</strong> <span class="dc-mention">#chat-geral</span><br><strong>Reason:</strong> Invite promotion / spam<br><strong>Total warnings:</strong> 1/3<br><strong>Action:</strong> muted for 60 minutes<br><strong>Removed content:</strong> Free Nitro! 🎁 Join my server: discord.gg/nitro-gratis',
+        '<strong>Usuario:</strong> <span class="dc-mention">@Visitante</span> (<code>482915730164</code>)<br><strong>Canal:</strong> <span class="dc-mention">#chat-geral</span><br><strong>Motivo:</strong> Promoción de invitaciones / spam<br><strong>Avisos totales:</strong> 1/3<br><strong>Acción:</strong> silenciado durante 60 minutos<br><strong>Contenido eliminado:</strong> ¡Nitro gratis! 🎁 Únete a mi servidor: discord.gg/nitro-gratis');
+    add('demo.slot.title', '🎰 Crystal Slot Machine', '🎰 Tragaperras Crystal');
+    add('demo.slot.win', '🎉 <strong>JACKPOT! 3 of a kind!</strong> <strong>+3,600 💎</strong>', '🎉 <strong>¡JACKPOT! ¡3 iguales!</strong> <strong>+3,600 💎</strong>');
+    add('demo.slot.foot', '2 of a kind = +900 💎 │ 3 of a kind = +3,600 💎 │ The house keeps 10%', '2 iguales = +900 💎 │ 3 iguales = +3,600 💎 │ La casa se queda el 10%');
+    add('demo.giveaway.title', '🎁 100,000 💎 Rubis Giveaway', '🎁 Sorteo de 100.000 💎 Rubis');
+    add('demo.giveaway.desc', 'Click the button below to enter. Good luck, everyone!', 'Haz clic en el botón de abajo para participar. ¡Mucha suerte a todos!');
+    add('demo.giveaway.winners', '🏆 Winners', '🏆 Ganadores');
+    add('demo.giveaway.ends', '⏰ Ends in', '⏰ Termina en');
+    add('demo.giveaway.ends_v', 'in 2 hours', 'en 2 horas');
+    add('demo.giveaway.channel', '📢 Channel', '📢 Canal');
+    add('demo.giveaway.btn', '🎉 Join', '🎉 Participar');
+    add('demo.giveaway.nina', 'I joined! I really want those rubis 🤞', '¡Ya participé! Quiero muchísimo esos rubis 🤞');
     add('demo.note',
         'Use <strong>/</strong> or the server prefix. See the full list on the <a href="/comandos" style="color:var(--purple);text-decoration:underline;">Commands</a> page.',
         'Usa <strong>/</strong> o el prefijo del servidor. Mira la lista completa en la página de <a href="/comandos" style="color:var(--purple);text-decoration:underline;">Comandos</a>.');
