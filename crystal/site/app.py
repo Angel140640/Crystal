@@ -236,6 +236,51 @@ def crystal_logo():
 
 
 
+# ─── PERFIS (bot + desenvolvedor) ────────────────────────────────────────────
+# Nome/avatar reais vêm da API (que fala com o Discord). Cache de 10 min aqui
+# também; se a API/Discord falhar, usa valores padrão e o site continua igual.
+
+_PERFIS_CACHE = {"ts": 0.0, "data": None}
+_PERFIS_TTL = 600
+
+
+def get_perfis():
+    import time as _time
+
+    agora = _time.time()
+
+    if _PERFIS_CACHE["data"] and agora - _PERFIS_CACHE["ts"] < _PERFIS_TTL:
+        return _PERFIS_CACHE["data"]
+
+    perfis = {
+        "bot": {"id": CLIENT_ID or "", "name": "Crystal ★", "avatar": "/crystal.png"},
+        "dev": {"id": "", "name": "arc4NG3Lane", "avatar": ""},
+    }
+
+    try:
+        r = api_get("/internal/perfis")
+
+        if r.status_code == 200:
+            data = r.json()
+
+            if data.get("ok"):
+                if data.get("bot"):
+                    perfis["bot"].update({k: v for k, v in data["bot"].items() if v})
+
+                if data.get("dev"):
+                    perfis["dev"].update({k: v for k, v in data["dev"].items() if v})
+
+                _PERFIS_CACHE.update(ts=agora, data=perfis)
+                return perfis
+
+    except Exception as e:
+        print(f"[PERFIS] Erro: {e}")
+
+    # falha: guarda por pouco tempo p/ não martelar a API a cada visita
+    _PERFIS_CACHE.update(ts=agora - _PERFIS_TTL + 60, data=perfis)
+    return perfis
+
+
 # ─── PÁGINA INICIAL ──────────────────────────────────────────────────────────
 
 
@@ -263,7 +308,8 @@ def home():
         "index.html",
         users=f"{users:,}".replace(",", "."),
         servers=f"{servers:,}".replace(",", "."),
-        commands=commands
+        commands=commands,
+        perfis=get_perfis()
     )
 
 
