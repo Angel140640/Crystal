@@ -171,11 +171,12 @@ def home_stats():
 # ─── PERFIS PÚBLICOS (bot + desenvolvedor) ────────────────────────────────────
 # Usado pelo site (home → exemplos de comandos) para mostrar nome/avatar reais.
 # Resultado fica em cache por 10 min para não bater no Discord a cada visita.
-# DEV_ID (opcional no .env da api) força qual usuário é o "desenvolvedor"; sem
-# ele, usamos o dono da aplicação (GET /oauth2/applications/@me).
+# O desenvolvedor é DEV_ID_PADRAO (ou DEV_ID do .env, se definido); se vazio,
+# cai no dono da aplicação (GET /oauth2/applications/@me).
 
 _PERFIS_CACHE = {"ts": 0.0, "data": None}
 _PERFIS_TTL = 600
+DEV_ID_PADRAO = "1415163300546875492"  # arc4NG3Lane (pode ser sobrescrito por DEV_ID no .env)
 
 
 def _avatar_url(user: dict, size: int = 128) -> str:
@@ -213,7 +214,7 @@ def perfis_publicos():
             return jsonify({"ok": False, "error": "discord_bot"}), 502
         bot_user = r_bot.json()
 
-        dev_id = os.getenv("DEV_ID")
+        dev_id = os.getenv("DEV_ID") or DEV_ID_PADRAO
         dev_user = None
         if not dev_id:
             r_app = http_requests.get(f"{DISCORD_API}/oauth2/applications/@me", headers=_bot_headers(), timeout=8)
