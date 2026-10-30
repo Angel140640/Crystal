@@ -41,6 +41,24 @@
     add('btn.add', 'Add to Discord', 'Añadir a Discord');
     add('footer.made', 'Made with <i class="fi fi-rr-heart"></i> by <strong>arc4NG3Lane</strong>', 'Hecho con <i class="fi fi-rr-heart"></i> por <strong>arc4NG3Lane</strong>');
     add('footer.copy', '&copy; 2026 Crystal — All rights reserved.', '&copy; 2026 Crystal — Todos los derechos reservados.');
+    add('footer.tagline', 'The all-in-one bot for your Discord server: moderation, economy, XP, giveaways and more.', 'El bot todo en uno para tu servidor de Discord: moderación, economía, XP, sorteos y más.');
+    add('footer.col.site', 'Site', 'Sitio');
+    add('footer.col.docs', 'Documentation', 'Documentación');
+    add('footer.col.community', 'Community', 'Comunidad');
+    add('footer.col.legal', 'Legal', 'Legal');
+    add('footer.features', 'Features', 'Funciones');
+    add('footer.demo', 'Command examples', 'Ejemplos de comandos');
+    add('footer.docs.intro', 'Getting started', 'Primeros pasos');
+    add('footer.docs.economy', 'Economy', 'Economía');
+    add('footer.docs.mod', 'Moderation', 'Moderación');
+    add('footer.docs.xp', 'XP & levels', 'XP y niveles');
+    add('footer.docs.api', 'API', 'API');
+    add('footer.support', 'Support server', 'Servidor de soporte');
+    add('footer.dev', 'Developer', 'Desarrollador');
+    add('demo.tab.live', 'Try it yourself', 'Pruébalo tú mismo');
+    add('demo.input_ph', 'Message #general-chat', 'Mensaje para #chat-general');
+    add('demo.hint', 'Type a command starting with <strong>/</strong> — or send a link and watch AI moderation act.', 'Escribe un comando que empiece con <strong>/</strong> — o envía un enlace y mira actuar a la moderación por IA.');
+    add('demo.live.welcome', '👋 Hi! This is a demo chat. Type <code>/help</code> to see what you can try.', '👋 ¡Hola! Este es un chat de demostración. Escribe <code>/ayuda</code> para ver qué puedes probar.');
 
     /* — Página inicial — */
     add('hero.badge', 'Discord bot', 'Bot para Discord');
