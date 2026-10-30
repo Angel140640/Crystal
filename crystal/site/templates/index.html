@@ -169,6 +169,18 @@
         .dc-btn i { font-size: 0.8rem; opacity: .8; }
         .dc-text { color: #dbdee1; font-size: 1rem; line-height: 1.5; }
         .dc-subtext { color: #949ba4; font-size: 0.75rem; margin-top: 2px; }
+        .dc-removed .dc-avatar, .dc-removed .dc-name, .dc-removed .dc-text { opacity: .55; }
+        .dc-removed .dc-text { text-decoration: line-through; text-decoration-color: rgba(237,66,69,.7); }
+        .dc-tag { color: #ed4245; font-size: 0.72rem; font-weight: 600; }
+        .dc-sep { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; color: #949ba4; font-size: 0.75rem; font-weight: 600; }
+        .dc-sep::before, .dc-sep::after { content: ""; flex: 1; height: 1px; background: #3f4147; }
+        .dc-code { margin: 6px 0 8px; background: #1e1f22; border-radius: 6px; padding: 10px 12px; color: #dbdee1; font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
+        .dc-embed-desc code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-size: 0.8rem; }
+        .dc-slot { display: flex; justify-content: center; align-items: center; gap: 18px; margin: 8px 0 10px; padding: 12px 10px; background: #1e1f22; border: 3px double #80848e; border-radius: 6px; font-size: 1.5rem; }
+        .dc-slot i { font-style: normal; color: #80848e; font-size: 1.1rem; }
+        .dc-fields { display: flex; flex-wrap: wrap; gap: 6px 26px; margin-top: 10px; }
+        .dc-fields .dc-field { margin-top: 0; }
+        .dc-btn-green { background: #248046; }
         .demo-note { text-align: center; color: var(--text-muted); font-size: 0.85rem; margin-top: 18px; }
 
         /* CTA FINAL */
@@ -311,9 +323,9 @@
         </div>
 
         <div class="demo-tabs" role="tablist">
-            <button type="button" class="demo-tab active" role="tab" data-demo="work"><i class="fi fi-rr-gem"></i> <span data-i18n="demo.tab.work">Economia</span></button>
-            <button type="button" class="demo-tab" role="tab" data-demo="daily"><i class="fi fi-rr-calendar-check"></i> <span data-i18n="demo.tab.daily">Daily</span></button>
-            <button type="button" class="demo-tab" role="tab" data-demo="kick"><i class="fi fi-rr-shield-check"></i> <span data-i18n="demo.tab.kick">Moderação</span></button>
+            <button type="button" class="demo-tab active" role="tab" data-demo="iamod"><i class="fi fi-rr-shield-check"></i> <span data-i18n="demo.tab.iamod">IA Moderação</span></button>
+            <button type="button" class="demo-tab" role="tab" data-demo="slot"><i class="fi fi-rr-dice"></i> <span data-i18n="demo.tab.slot">Cassino</span></button>
+            <button type="button" class="demo-tab" role="tab" data-demo="giveaway"><i class="fi fi-rr-gifts"></i> <span data-i18n="demo.tab.giveaway">Sorteios</span></button>
             <button type="button" class="demo-tab" role="tab" data-demo="translate"><i class="fi fi-rr-language"></i> <span data-i18n="demo.tab.translate">Tradução</span></button>
         </div>
 
@@ -324,74 +336,82 @@
             </div>
             <div class="dc-body">
 
-                <!-- /rubis trabalhar -->
-                <div class="dc-panel active" id="demo-work">
+                <!-- Moderação por IA (automática) -->
+                <div class="dc-panel active" id="demo-iamod">
+                    <div class="dc-msg dc-removed">
+                        <div class="dc-avatar dc-av-a">V</div>
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">Visitante</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span><span class="dc-tag" data-i18n="demo.iamod.removed">🗑️ removida pela IA</span></div>
+                            <div class="dc-text" data-i18n="demo.iamod.spam">Ganhe Nitro grátis! 🎁 Entra no meu servidor: discord.gg/nitro-gratis</div>
+                        </div>
+                    </div>
+                    <div class="dc-msg">
+                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-text" data-i18n="demo.iamod.warn">⚠️ <span class="dc-mention">@Visitante</span>, sua mensagem foi removida pela moderação de IA.<br><strong>Motivo:</strong> Divulgação de convite / spam<br><strong>Status:</strong> 1º aviso — próximos avisos resultarão em punição maior</div>
+                        </div>
+                    </div>
+                    <div class="dc-sep"><span># logs-moderação</span></div>
+                    <div class="dc-msg">
+                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-embed" style="--c:#ed4245">
+                                <div class="dc-embed-title" data-i18n="demo.iamod.log.title">🤖 Moderação por IA</div>
+                                <div class="dc-embed-desc" data-i18n="demo.iamod.log.desc"><strong>Usuário:</strong> <span class="dc-mention">@Visitante</span> (<code>482915730164</code>)<br><strong>Canal:</strong> <span class="dc-mention">#chat-geral</span><br><strong>Motivo:</strong> Divulgação de convite / spam<br><strong>Avisos totais:</strong> 1/3<br><strong>Ação:</strong> silenciado por 60 minutos<br><strong>Conteúdo removido:</strong> Ganhe Nitro grátis! 🎁 Entra no meu servidor: discord.gg/nitro-gratis</div>
+                                <div class="dc-embed-foot">Crystal IA Mod</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- /cassino slot -->
+                <div class="dc-panel" id="demo-slot">
+                    <div class="dc-msg">
+                        <div class="dc-avatar dc-av-b">R</div>
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">Rafa</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-cmdline"><span class="dc-pill">/cassino slot</span><span class="dc-arg">aposta:</span><span class="dc-val">1000</span></div>
+                        </div>
+                    </div>
+                    <div class="dc-msg">
+                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-embed" style="--c:#f1c40f">
+                                <div class="dc-embed-title" data-i18n="demo.slot.title">🎰 Caça-Níquel Crystal</div>
+                                <div class="dc-slot"><span>💎</span><i>|</i><span>💎</span><i>|</i><span>💎</span></div>
+                                <div class="dc-embed-desc" data-i18n="demo.slot.win">🎉 <strong>JACKPOT! 3 iguais!</strong> <strong>+3,600 💎</strong></div>
+                                <div class="dc-embed-foot" data-i18n="demo.slot.foot">2 iguais = +900 💎 │ 3 iguais = +3,600 💎 │ A casa retém 10%</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Sorteios -->
+                <div class="dc-panel" id="demo-giveaway">
+                    <div class="dc-msg">
+                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-embed" style="--c:#57f287">
+                                <div class="dc-embed-title" data-i18n="demo.giveaway.title">🎁 Sorteio de 100.000 💎 Rubis</div>
+                                <div class="dc-embed-desc" data-i18n="demo.giveaway.desc">Clique no botão abaixo para participar. Boa sorte a todos!</div>
+                                <div class="dc-fields">
+                                    <div class="dc-field"><div class="dc-field-name" data-i18n="demo.giveaway.winners">🏆 Vencedores</div><div class="dc-field-val">3</div></div>
+                                    <div class="dc-field"><div class="dc-field-name" data-i18n="demo.giveaway.ends">⏰ Termina em</div><div class="dc-field-val" data-i18n="demo.giveaway.ends_v">em 2 horas</div></div>
+                                    <div class="dc-field"><div class="dc-field-name" data-i18n="demo.giveaway.channel">📢 Canal</div><div class="dc-field-val"><span class="dc-mention">#sorteios</span></div></div>
+                                </div>
+                            </div>
+                            <span class="dc-btn dc-btn-green" data-i18n="demo.giveaway.btn">🎉 Participar</span>
+                        </div>
+                    </div>
                     <div class="dc-msg">
                         <div class="dc-avatar dc-av-a">N</div>
                         <div class="dc-main">
                             <div class="dc-meta"><span class="dc-name">Nina</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
-                            <div class="dc-cmdline"><span class="dc-pill">/rubis trabalhar</span></div>
-                        </div>
-                    </div>
-                    <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
-                        <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
-                            <div class="dc-embed" style="--c:#a78bfa">
-                                <div class="dc-embed-title" data-i18n="demo.work.title">⛏️ Mineração Concluída!</div>
-                                <div class="dc-embed-desc" data-i18n="demo.work.desc">Você minerou com força e encontrou <strong>7,340 💎 Rubis</strong>!</div>
-                                <div class="dc-embed-foot" data-i18n="demo.work.foot">Solicitado por Nina</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- /daily resgatar -->
-                <div class="dc-panel" id="demo-daily">
-                    <div class="dc-msg">
-                        <div class="dc-avatar dc-av-b">R</div>
-                        <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Rafa</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
-                            <div class="dc-cmdline"><span class="dc-pill">/daily resgatar</span></div>
-                        </div>
-                    </div>
-                    <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
-                        <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
-                            <div class="dc-embed" style="--c:#a78bfa">
-                                <div class="dc-embed-title" data-i18n="demo.daily.title">💎 Resgate seu Daily</div>
-                                <div class="dc-embed-desc" data-i18n="demo.daily.desc">Para resgatar sua recompensa diária, clique no botão abaixo e complete a verificação no nosso website!<br><br>🎁 <strong>Recompensas maiores</strong><br>🔥 <strong>Sistema de Streak</strong><br>🛡️ <strong>Segurança Anti-Bot</strong></div>
-                            </div>
-                            <span class="dc-btn">🌐 <span data-i18n="demo.daily.btn">Ir para o Website</span> <i class="fi fi-rr-arrow-up-right-from-square"></i></span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- /mod kick -->
-                <div class="dc-panel" id="demo-kick">
-                    <div class="dc-msg">
-                        <div class="dc-avatar dc-av-b">R</div>
-                        <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Rafa</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
-                            <div class="dc-cmdline">
-                                <span class="dc-pill">/mod kick</span>
-                                <span class="dc-arg">membro:</span><span class="dc-mention">@Visitante</span>
-                                <span class="dc-arg">motivo:</span><span class="dc-val">spam</span>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="dc-msg">
-                        <img class="dc-avatar" src="/crystal.png" alt="Crystal">
-                        <div class="dc-main">
-                            <div class="dc-meta"><span class="dc-name">Crystal</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
-                            <div class="dc-embed" style="--c:#e67e22">
-                                <div class="dc-avatar dc-av-a dc-thumb" style="border-radius:8px;">V</div>
-                                <div class="dc-embed-title" data-i18n="demo.kick.title">👢 Usuário Expulso</div>
-                                <div class="dc-field"><div class="dc-field-name" data-i18n="demo.kick.user">Usuário</div><div class="dc-field-val"><span class="dc-mention">@Visitante</span> (<code>482915730164</code>)</div></div>
-                                <div class="dc-field"><div class="dc-field-name" data-i18n="demo.kick.reason">Motivo</div><div class="dc-field-val">spam</div></div>
-                                <div class="dc-field"><div class="dc-field-name" data-i18n="demo.kick.mod">Moderador</div><div class="dc-field-val"><span class="dc-mention">@Rafa</span></div></div>
-                            </div>
+                            <div class="dc-text" data-i18n="demo.giveaway.nina">Participei! Quero muito esses rubis 🤞</div>
                         </div>
                     </div>
                 </div>
