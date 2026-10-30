@@ -208,25 +208,25 @@
     <div class="cmd-page">
 
         <div class="cmd-header">
-            <div class="badge"><i class="fi fi-rr-book-alt"></i> Referência Completa</div>
-            <h1>Todos os <span class="gradient-text">Comandos</span></h1>
-            <p>Explore todos os comandos da Crystal, organizados por categoria.<br>Use <strong>/</strong> ou o prefixo <strong>*</strong> para executar qualquer comando.</p>
+            <div class="badge"><i class="fi fi-rr-book-alt"></i> <span data-i18n="cmds.badge">Referência Completa</span></div>
+            <h1 data-i18n="cmds.title">Todos os <span class="gradient-text">Comandos</span></h1>
+            <p data-i18n="cmds.desc">Explore todos os comandos da Crystal, organizados por categoria.<br>Use <strong>/</strong> ou o prefixo <strong>*</strong> para executar qualquer comando.</p>
         </div>
 
         <div class="cmd-legend">
-            <span><span class="cmd-badge-premium"><i class="fi fi-rr-crown"></i> Premium</span> Exclusivo para assinantes</span>
-            <span><span class="cmd-badge-admin"><i class="fi fi-rr-shield-check"></i> Admin</span> Requer permissão de Admin</span>
+            <span><span class="cmd-badge-premium"><i class="fi fi-rr-crown"></i> Premium</span> <span data-i18n="cmds.legend.premium">Exclusivo para assinantes</span></span>
+            <span><span class="cmd-badge-admin"><i class="fi fi-rr-shield-check"></i> Admin</span> <span data-i18n="cmds.legend.admin">Requer permissão de Admin</span></span>
         </div>
 
         <div class="cmd-search-wrap">
             <div class="cmd-search-box">
                 <i class="fi fi-rr-search"></i>
-                <input type="text" class="cmd-search" id="searchInput" placeholder="Buscar comando por nome ou descrição...">
+                <input type="text" class="cmd-search" id="searchInput" placeholder="Buscar comando por nome ou descrição..." data-i18n-ph="cmds.search">
             </div>
         </div>
 
         <div class="cmd-filter">
-            <button class="filter-btn active" data-cat="all"><i class="fi fi-rr-globe"></i> Todos</button>
+            <button class="filter-btn active" data-cat="all"><i class="fi fi-rr-globe"></i> <span data-i18n="cmds.all">Todos</span></button>
             {% for key, cat in categorias.items() %}
             <button class="filter-btn" data-cat="{{ key }}">{{ cat.icone }} {{ cat.nome }}</button>
             {% endfor %}
@@ -234,7 +234,7 @@
 
         <div class="cmd-empty" id="emptyState">
             <i class="fi fi-rr-search-alt"></i>
-            <span>Nenhum comando encontrado para essa busca.</span>
+            <span data-i18n="cmds.empty">Nenhum comando encontrado para essa busca.</span>
         </div>
 
         {% for key, cat in categorias.items() %}
@@ -253,7 +253,7 @@
                         {% if cmd.premium %}<span class="cmd-badge-premium"><i class="fi fi-rr-crown"></i> Premium</span>{% endif %}
                     </div>
                     <p class="cmd-desc">{{ cmd.description }}</p>
-                    <div class="cmd-usage"><span class="cmd-usage-label">Uso</span><code>{{ cmd.usage }}</code></div>
+                    <div class="cmd-usage"><span class="cmd-usage-label" data-i18n="cmds.usage">Uso</span><code>{{ cmd.usage }}</code></div>
                     {% if cmd.aliases %}<div class="cmd-aliases">Aliases: {{ cmd.aliases|join(', ') }}</div>{% endif %}
                 </div>
                 {% endfor %}
