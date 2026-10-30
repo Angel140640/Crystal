@@ -150,6 +150,54 @@
             color: var(--purple);
         }
 
+        /* Seletor de idioma (ao lado do tema) */
+        .lang-wrap { position: relative; }
+        .lang-toggle {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 999px;
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .lang-toggle:hover, .lang-toggle[aria-expanded="true"] { border-color: var(--purple); }
+        .lang-toggle img, .lang-menu img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; display: block; box-shadow: 0 0 0 1px rgba(0,0,0,0.15); }
+        .lang-menu {
+            position: absolute;
+            right: 0;
+            top: calc(100% + 10px);
+            min-width: 170px;
+            background: var(--bg-alt);
+            border: 1px solid var(--card-border);
+            border-radius: 14px;
+            padding: 6px;
+            box-shadow: 0 16px 40px rgba(0,0,0,0.35);
+            display: none;
+            z-index: 300;
+        }
+        .lang-menu.open { display: block; }
+        .lang-menu button {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border: 0;
+            border-radius: 10px;
+            background: transparent;
+            color: var(--text);
+            font: inherit;
+            font-size: 0.92rem;
+            font-weight: 500;
+            cursor: pointer;
+            text-align: left;
+        }
+        .lang-menu button:hover { background: var(--card-bg); }
+        .lang-menu button.active { color: var(--purple); font-weight: 700; }
+
         .nav-btn {
             background: var(--gradient);
             color: #fff;
@@ -157,6 +205,7 @@
             border-radius: 999px;
             font-weight: 600;
             font-size: 0.9rem;
+            white-space: nowrap;
             box-shadow: 0 4px 20px rgba(139, 92, 246, 0.35);
             display: inline-flex;
             align-items: center;
@@ -289,9 +338,15 @@
         .footer-copy { color: var(--text-muted); font-size: 0.85rem; }
         footer .fi-rr-heart { color: var(--purple); }
 
-        @media (max-width: 900px) {
+        @media (max-width: 1320px) {
+            nav ul { gap: 18px; font-size: 0.88rem; }
+        }
+        @media (max-width: 1180px) {   /* com o botão de idioma o menu horizontal precisa de mais espaço */
             nav ul { display: none; }
             .hamburger { display: flex; }
+        }
+        @media (max-width: 640px) {
+            .nav-btn { display: none; }   /* o CTA continua disponível no menu */
         }
         @media (max-width: 480px) {
             .drawer-nav { grid-template-columns: 1fr; }
@@ -322,22 +377,32 @@
         </a>
         <ul>
         {% block nav_links %}
-            <li><a href="/#home" class="{% if active_page == 'home' %}nav-active{% endif %}">Início</a></li>
-            <li><a href="https://docs.crystalbot.xyz/docs/intro">Documentação</a></li>
-            <li><a href="/comandos" class="{% if active_page == 'comandos' %}nav-active{% endif %}">Comandos</a></li>
-            <li><a href="/loja" class="{% if active_page == 'loja' %}nav-active{% endif %}">Loja</a></li>
+            <li><a href="/#home" class="{% if active_page == 'home' %}nav-active{% endif %}" data-i18n="nav.home">Início</a></li>
+            <li><a href="https://docs.crystalbot.xyz/docs/intro" data-i18n="nav.docs">Documentação</a></li>
+            <li><a href="/comandos" class="{% if active_page == 'comandos' %}nav-active{% endif %}" data-i18n="nav.cmds">Comandos</a></li>
+            <li><a href="/loja" class="{% if active_page == 'loja' %}nav-active{% endif %}" data-i18n="nav.store">Loja</a></li>
             <li><a href="/dashboard" class="{% if active_page == 'dashboard' %}nav-active{% endif %}">Dashboard</a></li>
-            <li><a href="/contato" class="{% if active_page == 'contato' %}nav-active{% endif %}">Contato</a></li>
-            <li><a href="/#termos">Termos</a></li>
-            <li><a href="/#privacidade">Privacidade</a></li>
+            <li><a href="/contato" class="{% if active_page == 'contato' %}nav-active{% endif %}" data-i18n="nav.contact">Contato</a></li>
+            <li><a href="/termos" class="{% if active_page == 'termos' %}nav-active{% endif %}" data-i18n="nav.terms">Termos</a></li>
+            <li><a href="/privacidade" class="{% if active_page == 'privacidade' %}nav-active{% endif %}" data-i18n="nav.privacy">Privacidade</a></li>
             <li><a href="/daily" class="{% if active_page == 'daily' %}nav-active{% endif %}">Daily</a></li>
         {% endblock %}
         </ul>
         <div class="nav-right">
             {% block nav_extra %}{% endblock %}
+            <div class="lang-wrap" id="langWrap">
+                <button class="lang-toggle" id="langToggle" aria-label="Idioma / Language" aria-haspopup="true" aria-expanded="false">
+                    <img id="langFlag" src="/static/flags/br.svg" alt="" width="22" height="22">
+                </button>
+                <div class="lang-menu" id="langMenu" role="menu">
+                    <button type="button" role="menuitem" data-lang="pt"><img src="/static/flags/br.svg" alt="" width="22" height="22"> Português</button>
+                    <button type="button" role="menuitem" data-lang="en"><img src="/static/flags/us.svg" alt="" width="22" height="22"> English</button>
+                    <button type="button" role="menuitem" data-lang="es"><img src="/static/flags/es.svg" alt="" width="22" height="22"> Español</button>
+                </div>
+            </div>
             <button class="theme-toggle" id="themeToggle" aria-label="Alternar tema"><i class="fi fi-rr-moon"></i></button>
             {% block nav_cta %}
-            <a href="https://discord.com/oauth2/authorize?client_id=1467485433289248952" class="nav-btn"><i class="fi fi-rr-gift"></i> Adicionar ao Discord</a>
+            <a href="https://discord.com/oauth2/authorize?client_id=1467485433289248952" class="nav-btn"><i class="fi fi-rr-gift"></i> <span data-i18n="btn.add">Adicionar ao Discord</span></a>
             {% endblock %}
             <button class="hamburger" id="hamburger" aria-label="Menu"><i class="fi fi-rr-menu-burger"></i></button>
         </div>
@@ -354,19 +419,19 @@
         </div>
         <nav class="drawer-nav">
         {% block drawer_links %}
-            <a href="/#home" class="drawer-link {% if active_page == 'home' %}nav-active{% endif %}"><i class="fi fi-rr-home"></i> Início</a>
-            <a href="https://docs.crystalbot.xyz/docs/intro" class="drawer-link"><i class="fi fi-rr-apps"></i> Documentação</a>
-            <a href="/comandos" class="drawer-link {% if active_page == 'comandos' %}nav-active{% endif %}"><i class="fi fi-rr-terminal"></i> Comandos</a>
-            <a href="/loja" class="drawer-link {% if active_page == 'loja' %}nav-active{% endif %}"><i class="fi fi-rr-shopping-bag"></i> Loja</a>
+            <a href="/#home" class="drawer-link {% if active_page == 'home' %}nav-active{% endif %}"><i class="fi fi-rr-home"></i> <span data-i18n="nav.home">Início</span></a>
+            <a href="https://docs.crystalbot.xyz/docs/intro" class="drawer-link"><i class="fi fi-rr-apps"></i> <span data-i18n="nav.docs">Documentação</span></a>
+            <a href="/comandos" class="drawer-link {% if active_page == 'comandos' %}nav-active{% endif %}"><i class="fi fi-rr-terminal"></i> <span data-i18n="nav.cmds">Comandos</span></a>
+            <a href="/loja" class="drawer-link {% if active_page == 'loja' %}nav-active{% endif %}"><i class="fi fi-rr-shopping-bag"></i> <span data-i18n="nav.store">Loja</span></a>
             <a href="/dashboard" class="drawer-link {% if active_page == 'dashboard' %}nav-active{% endif %}"><i class="fi fi-rr-settings"></i> Dashboard</a>
-            <a href="/contato" class="drawer-link {% if active_page == 'contato' %}nav-active{% endif %}"><i class="fi fi-rr-envelope"></i> Contato</a>
+            <a href="/contato" class="drawer-link {% if active_page == 'contato' %}nav-active{% endif %}"><i class="fi fi-rr-envelope"></i> <span data-i18n="nav.contact">Contato</span></a>
             <a href="/daily" class="drawer-link {% if active_page == 'daily' %}nav-active{% endif %}"><i class="fi fi-rr-calendar-check"></i> Daily</a>
-            <a href="/#termos" class="drawer-link"><i class="fi fi-rr-document-signed"></i> Termos de Uso</a>
-            <a href="/#privacidade" class="drawer-link"><i class="fi fi-rr-shield-check"></i> Privacidade</a>
+            <a href="/termos" class="drawer-link {% if active_page == 'termos' %}nav-active{% endif %}"><i class="fi fi-rr-document-signed"></i> <span data-i18n="nav.terms_full">Termos de Uso</span></a>
+            <a href="/privacidade" class="drawer-link {% if active_page == 'privacidade' %}nav-active{% endif %}"><i class="fi fi-rr-shield-check"></i> <span data-i18n="nav.privacy">Privacidade</span></a>
         {% endblock %}
         </nav>
         {% block drawer_cta %}
-        <a href="https://discord.com/oauth2/authorize?client_id=1467485433289248952" class="btn-primary" style="width: 100%;"><i class="fi fi-rr-gift"></i> Adicionar ao Discord</a>
+        <a href="https://discord.com/oauth2/authorize?client_id=1467485433289248952" class="btn-primary" style="width: 100%;"><i class="fi fi-rr-gift"></i> <span data-i18n="btn.add">Adicionar ao Discord</span></a>
         {% endblock %}
         {% block drawer_extra %}{% endblock %}
     </aside>
@@ -424,11 +489,12 @@
                 <img src="/crystal.png" alt="Crystal" class="logo-img" onerror="this.outerHTML='<i class=\'fi fi-rr-diamond logo-icon\'></i>'">
                 Crystal
             </div>
-            <p>Feito com <i class="fi fi-rr-heart"></i> por <strong>arc4NG3Lane</strong></p>
-            <p class="footer-copy">&copy; 2026 Crystal — Todos os direitos reservados.</p>
+            <p data-i18n="footer.made">Feito com <i class="fi fi-rr-heart"></i> por <strong>arc4NG3Lane</strong></p>
+            <p class="footer-copy" data-i18n="footer.copy">&copy; 2026 Crystal — Todos os direitos reservados.</p>
         </div>
     </footer>
 
+    <script src="/static/i18n.js?v=1"></script>
     {% block extra_script %}{% endblock %}
 </body>
 </html>
