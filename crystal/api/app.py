@@ -168,6 +168,73 @@ def home_stats():
     })
 
 
+# ─── PERFIS PÚBLICOS (bot + desenvolvedor) ────────────────────────────────────
+# Usado pelo site (home → exemplos de comandos) para mostrar nome/avatar reais.
+# Resultado fica em cache por 10 min para não bater no Discord a cada visita.
+# DEV_ID (opcional no .env da api) força qual usuário é o "desenvolvedor"; sem
+# ele, usamos o dono da aplicação (GET /oauth2/applications/@me).
+
+_PERFIS_CACHE = {"ts": 0.0, "data": None}
+_PERFIS_TTL = 600
+
+
+def _avatar_url(user: dict, size: int = 128) -> str:
+    uid = str(user.get("id", "0"))
+    h = user.get("avatar")
+    if h:
+        ext = "gif" if h.startswith("a_") else "png"
+        return f"https://cdn.discordapp.com/avatars/{uid}/{h}.{ext}?size={size}"
+    try:
+        idx = (int(uid) >> 22) % 6
+    except ValueError:
+        idx = 0
+    return f"https://cdn.discordapp.com/embed/avatars/{idx}.png"
+
+
+def _perfil(user: dict) -> dict:
+    return {
+        "id": str(user.get("id", "")),
+        "name": user.get("global_name") or user.get("username") or "",
+        "username": user.get("username") or "",
+        "avatar": _avatar_url(user),
+    }
+
+
+@app.route("/internal/perfis")
+@require_internal_key
+def perfis_publicos():
+    agora = time.time()
+    if _PERFIS_CACHE["data"] and agora - _PERFIS_CACHE["ts"] < _PERFIS_TTL:
+        return jsonify(_PERFIS_CACHE["data"])
+
+    try:
+        r_bot = http_requests.get(f"{DISCORD_API}/users/@me", headers=_bot_headers(), timeout=8)
+        if r_bot.status_code != 200:
+            return jsonify({"ok": False, "error": "discord_bot"}), 502
+        bot_user = r_bot.json()
+
+        dev_id = os.getenv("DEV_ID")
+        dev_user = None
+        if not dev_id:
+            r_app = http_requests.get(f"{DISCORD_API}/oauth2/applications/@me", headers=_bot_headers(), timeout=8)
+            if r_app.status_code == 200:
+                info = r_app.json()
+                owner = info.get("owner") or {}
+                team = info.get("team") or {}
+                dev_id = team.get("owner_user_id") or owner.get("id")
+                dev_user = owner if owner.get("id") == dev_id else None
+        if dev_id and not dev_user:
+            r_dev = http_requests.get(f"{DISCORD_API}/users/{dev_id}", headers=_bot_headers(), timeout=8)
+            if r_dev.status_code == 200:
+                dev_user = r_dev.json()
+    except http_requests.RequestException:
+        return jsonify({"ok": False, "error": "discord_unreachable"}), 502
+
+    data = {"ok": True, "bot": _perfil(bot_user), "dev": _perfil(dev_user) if dev_user else None}
+    _PERFIS_CACHE.update(ts=agora, data=data)
+    return jsonify(data)
+
+
 @app.route("/internal/commands")
 @require_internal_key
 def commands_list():
