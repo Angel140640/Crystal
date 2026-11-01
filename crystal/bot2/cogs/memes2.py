@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from PIL import Image, ImageDraw, ImageFont
+import asyncio
 import io
 import aiohttp
 import re
@@ -115,32 +116,22 @@ class Memes2(commands.Cog):
 
             try:
                 # 2. Processamento com Pillow
-                # Abrir imagem base (meme da Mônica)
-                # Certifique-se de ter o arquivo 'ata-monica.png' na pasta images/
-                try:
+                def _montar_ata():
                     base_image = Image.open("images/ata-mônica.png").convert("RGBA")
+                    input_image = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+                    input_resized = input_image.resize((TELA_LARG, TELA_ALT), Image.Resampling.LANCZOS)
+                    final_image = Image.new("RGBA", base_image.size, (0, 0, 0, 0))
+                    final_image.paste(input_resized, (TELA_X, TELA_Y), input_resized)
+                    final_image = Image.alpha_composite(final_image, base_image)
+                    buf = io.BytesIO()
+                    final_image.save(buf, format="PNG")
+                    buf.seek(0)
+                    return buf
+
+                try:
+                    output_buffer = await asyncio.to_thread(_montar_ata)
                 except FileNotFoundError:
                     return await ctx.send("❌ Erro técnico: Arquivo base 'ata-monica.png' não encontrado no servidor.")
-
-                # Abrir a imagem de entrada (avatar/anexo/url)
-                input_image = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
-
-                # Redimensionar para caber na tela do PC
-                input_resized = input_image.resize((TELA_LARG, TELA_ALT), Image.Resampling.LANCZOS)
-
-                # Criar uma imagem transparente do mesmo tamanho da base
-                final_image = Image.new("RGBA", base_image.size, (0, 0, 0, 0))
-
-                # Colar a imagem redimensionada primeiro (fica embaixo)
-                final_image.paste(input_resized, (TELA_X, TELA_Y), input_resized)
-
-                # Colar a imagem base por cima
-                final_image = Image.alpha_composite(final_image, base_image)
-
-                # 3. Preparar para envio
-                output_buffer = io.BytesIO()
-                final_image.save(output_buffer, format="PNG")
-                output_buffer.seek(0)
 
                 # 4. Enviar
                 file = discord.File(fp=output_buffer, filename="ata_meme.png")
@@ -172,50 +163,54 @@ class Memes2(commands.Cog):
                 return await ctx.send("❌ Erro técnico: O vídeo base não foi encontrado no servidor.")
 
             try:
-                # 2. Abrir e redimensionar a imagem com o Pillow para cobrir a tela inteira do flash
-                input_image = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
-                
-                # O vídeo original geralmente está em 512x512 ou 640x640. 
-                # Vamos ajustar a imagem do usuário para preencher o centro do flash
-                TELA_LARG, TELA_ALT = 470, 470
-                input_image = input_image.resize((TELA_LARG, TELA_ALT), Image.Resampling.LANCZOS)
-                
                 temp_image_path = f"images/temp_avatar_{ctx.author.id}.png"
-                input_image.save(temp_image_path)
-
-                # 3. Processar o Vídeo com o MoviePy
-                video_clip = VideoFileClip(video_base_path)
+                def _renderizar_akira():
+                    # 2. Abrir e redimensionar a imagem com o Pillow para cobrir a tela inteira do flash
+                    input_image = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
                 
-                # Criamos os clipes do avatar para aparecerem nos tempos exatos das telas pretas.
-                # Nota: Ajuste os segundos (ex: de 1.2s até 1.5s) conforme o ritmo exato do seu arquivo de vídeo.
+                    # O vídeo original geralmente está em 512x512 ou 640x640. 
+                    # Vamos ajustar a imagem do usuário para preencher o centro do flash
+                    TELA_LARG, TELA_ALT = 470, 470
+                    input_image = input_image.resize((TELA_LARG, TELA_ALT), Image.Resampling.LANCZOS)
                 
-                # Atualizado para a sintaxe do MoviePy v2.0+ (.with_start, .with_duration e .with_position)
-                flash_1 = (ImageClip(temp_image_path)
-                           .with_start(1.8)
-                           .with_duration(0.5)
-                           .with_position(('center', 'center'))) # Modificado aqui
+                    temp_image_path = f"images/temp_avatar_{ctx.author.id}.png"
+                    input_image.save(temp_image_path)
 
-                flash_2 = (ImageClip(temp_image_path)
-                           .with_start(4.0)
-                           .with_duration(0.9)
-                           .with_position(('center', 'center'))) # Modificado aqui
+                    # 3. Processar o Vídeo com o MoviePy
+                    video_clip = VideoFileClip(video_base_path)
+                
+                    # Criamos os clipes do avatar para aparecerem nos tempos exatos das telas pretas.
+                    # Nota: Ajuste os segundos (ex: de 1.2s até 1.5s) conforme o ritmo exato do seu arquivo de vídeo.
+                
+                    # Atualizado para a sintaxe do MoviePy v2.0+ (.with_start, .with_duration e .with_position)
+                    flash_1 = (ImageClip(temp_image_path)
+                               .with_start(1.8)
+                               .with_duration(0.5)
+                               .with_position(('center', 'center'))) # Modificado aqui
 
-                # Junta o vídeo base com os clipes que "piscam" na tela nos tempos configurados
-                video_final = CompositeVideoClip([video_clip, flash_1, flash_2])
+                    flash_2 = (ImageClip(temp_image_path)
+                               .with_start(4.0)
+                               .with_duration(0.9)
+                               .with_position(('center', 'center'))) # Modificado aqui
 
-                # Renderiza o arquivo final mantendo o áudio original do susto
-                video_final.write_videofile(
-                    output_video_path, 
-                    codec="libx264", 
-                    audio_codec="aac",
-                    logger=None
-                )
+                    # Junta o vídeo base com os clipes que "piscam" na tela nos tempos configurados
+                    video_final = CompositeVideoClip([video_clip, flash_1, flash_2])
 
-                # Fechar os arquivos para liberar a memória do sistema
-                video_clip.close()
-                flash_1.close()
-                flash_2.close()
-                video_final.close()
+                    # Renderiza o arquivo final mantendo o áudio original do susto
+                    video_final.write_videofile(
+                        output_video_path, 
+                        codec="libx264", 
+                        audio_codec="aac",
+                        logger=None
+                    )
+
+                    # Fechar os arquivos para liberar a memória do sistema
+                    video_clip.close()
+                    flash_1.close()
+                    flash_2.close()
+                    video_final.close()
+
+                await asyncio.get_running_loop().run_in_executor(None, _renderizar_akira)
 
                 # 4. Enviar o vídeo renderizado ao Discord
                 file = discord.File(fp=output_video_path, filename="meme_assustado.mp4")
@@ -266,28 +261,32 @@ class Memes2(commands.Cog):
             caminho_out = f"meme_{ctx.message.id}.mp4"
 
             try:
-                # 1. Carrega o vídeo original
-                clip_video = VideoFileClip(self.video_base_path)
+                def _renderizar_surpreso():
+                    # 1. Carrega o vídeo original
+                    clip_video = VideoFileClip(self.video_base_path)
 
-                # Garante que a largura do vídeo base também seja par
-                largura = clip_video.w if clip_video.w % 2 == 0 else clip_video.w - 1
+                    # Garante que a largura do vídeo base também seja par
+                    largura = clip_video.w if clip_video.w % 2 == 0 else clip_video.w - 1
 
-                # 2. Gera a barra superior
-                caminho_barra = self._gerar_imagem_texto(texto, largura)
+                    # 2. Gera a barra superior
+                    caminho_barra = self._gerar_imagem_texto(texto, largura)
 
-                # 3. Monta o clipe
-                clip_texto = ImageClip(caminho_barra).with_duration(clip_video.duration)
-                meme_final = clips_array([[clip_texto], [clip_video]])
+                    # 3. Monta o clipe
+                    clip_texto = ImageClip(caminho_barra).with_duration(clip_video.duration)
+                    meme_final = clips_array([[clip_texto], [clip_video]])
 
-                # 4. Renderiza forçando o formato de pixels padrão (yuv420p) e o FPS original
-                meme_final.write_videofile(
-                    caminho_out, 
-                    codec='libx264', 
-                    audio_codec='aac',
-                    fps=clip_video.fps or 24,
-                    ffmpeg_params=["-pix_fmt", "yuv420p"], # EVITA TELA PRETA NO DISCORD
-                    logger=None
-                )
+                    # 4. Renderiza forçando o formato de pixels padrão (yuv420p) e o FPS original
+                    meme_final.write_videofile(
+                        caminho_out, 
+                        codec='libx264', 
+                        audio_codec='aac',
+                        fps=clip_video.fps or 24,
+                        ffmpeg_params=["-pix_fmt", "yuv420p"], # EVITA TELA PRETA NO DISCORD
+                        logger=None
+                    )
+                    return clip_video, clip_texto, meme_final, caminho_barra
+
+                clip_video, clip_texto, meme_final, caminho_barra = await asyncio.get_running_loop().run_in_executor(None, _renderizar_surpreso)
 
                 # 5. Envia no canal
                 file = discord.File(caminho_out, filename="meme.mp4")
