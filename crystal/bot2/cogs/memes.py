@@ -3,6 +3,7 @@ Cog: Memes com Pillow
 Grupo: /memes <subcomando> [@membro]
 """
 
+import asyncio
 import io
 import math
 import random
@@ -45,7 +46,9 @@ async def _avatar(member: discord.Member | discord.User, size: int = 256) -> Ima
     async with aiohttp.ClientSession() as s:
         async with s.get(url) as r:
             data = await r.read()
-    return Image.open(io.BytesIO(data)).convert("RGBA").resize((size, size), Image.LANCZOS)
+    def _abrir():
+        return Image.open(io.BytesIO(data)).convert("RGBA").resize((size, size), Image.LANCZOS)
+    return await asyncio.to_thread(_abrir)
 
 
 def _file(img: Image.Image, name: str = "meme.png") -> discord.File:
@@ -620,7 +623,7 @@ class Memes(commands.Cog):
                          membro: discord.Member,
                          nome_cmd: str,
                          img: Image.Image) -> None:
-        f = _file(img, f"{nome_cmd}.png")
+        f = await asyncio.to_thread(_file, img, f"{nome_cmd}.png")
         embed = discord.Embed(color=0xFF6B35)
         embed.set_image(url=f"attachment://{nome_cmd}.png")
         embed.set_footer(text=f"Solicitado por {ctx.author.display_name} • /memes {nome_cmd}")
@@ -638,7 +641,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_tomate(av)
+        img  = await asyncio.to_thread(_efeito_tomate, av)
         await self._responder(ctx, alvo, "tomate", img)
 
     @memes.command(name="pixelado", description="「 Memes 」Pixeliza o avatar do membro.")
@@ -649,7 +652,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_pixelado(av)
+        img  = await asyncio.to_thread(_efeito_pixelado, av)
         await self._responder(ctx, alvo, "pixelado", img)
 
     @memes.command(name="deepfry", description="「 Memes 」Deep fry nível 9000 no avatar.")
@@ -660,7 +663,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_deepfry(av)
+        img  = await asyncio.to_thread(_efeito_deepfry, av)
         await self._responder(ctx, alvo, "deepfry", img)
 
     @memes.command(name="rip", description="「 Memes 」Cria uma lápide com o avatar do membro.")
@@ -671,7 +674,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_rip(av)
+        img  = await asyncio.to_thread(_efeito_rip, av)
         await self._responder(ctx, alvo, "rip", img)
 
     @memes.command(name="cadeia", description="「 Memes 」Coloca o membro atrás das grades.")
@@ -682,7 +685,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_cadeia(av)
+        img  = await asyncio.to_thread(_efeito_cadeia, av)
         await self._responder(ctx, alvo, "cadeia", img)
 
     @memes.command(name="espelho", description="「 Memes 」Espelha o avatar horizontalmente.")
@@ -693,7 +696,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_espelho(av)
+        img  = await asyncio.to_thread(_efeito_espelho, av)
         await self._responder(ctx, alvo, "espelho", img)
 
     @memes.command(name="negativo", description="「 Memes 」Inverte as cores do avatar.")
@@ -704,7 +707,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_negativo(av)
+        img  = await asyncio.to_thread(_efeito_negativo, av)
         await self._responder(ctx, alvo, "negativo", img)
 
     @memes.command(name="old", description="「 Memes 」Efeito vintage sépia no avatar.")
@@ -715,7 +718,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_old(av)
+        img  = await asyncio.to_thread(_efeito_old, av)
         await self._responder(ctx, alvo, "old", img)
 
     @memes.command(name="poster", description="「 Memes 」Cria um cartaz de PROCURADO com o membro.")
@@ -726,7 +729,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_poster(av, alvo.display_name)
+        img  = await asyncio.to_thread(_efeito_poster, av, alvo.display_name)
         await self._responder(ctx, alvo, "poster", img)
 
     @memes.command(name="hacker", description="「 Memes 」Matrix hacker mode ativado 💻")
@@ -737,7 +740,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_hacker(av)
+        img  = await asyncio.to_thread(_efeito_hacker, av)
         await self._responder(ctx, alvo, "hacker", img)
 
     @memes.command(name="glitch", description="「 Memes 」Aplica efeito glitch no avatar.")
@@ -748,7 +751,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_glitch(av)
+        img  = await asyncio.to_thread(_efeito_glitch, av)
         await self._responder(ctx, alvo, "glitch", img)
 
     @memes.command(name="blur", description="「 Memes 」Esconde a identidade do membro com blur.")
@@ -759,7 +762,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_blur(av)
+        img  = await asyncio.to_thread(_efeito_blur, av)
         await self._responder(ctx, alvo, "blur", img)
 
     @memes.command(name="arcoiris", description="「 Memes 」Overlay de arco-íris no avatar 🌈")
@@ -770,7 +773,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_arcoiris(av)
+        img  = await asyncio.to_thread(_efeito_arcoiris, av)
         await self._responder(ctx, alvo, "arcoiris", img)
 
     @memes.command(name="cinza", description="「 Memes 」Deixa o avatar em escala de cinza.")
@@ -781,7 +784,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_cinza(av)
+        img  = await asyncio.to_thread(_efeito_cinza, av)
         await self._responder(ctx, alvo, "cinza", img)
 
     @memes.command(name="policia", description="「 Memes 」Foto policial do membro (mugshot).")
@@ -792,7 +795,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_policia(av, alvo.display_name)
+        img  = await asyncio.to_thread(_efeito_policia, av, alvo.display_name)
         await self._responder(ctx, alvo, "policia", img)
 
     @memes.command(name="queimado", description="「 Memes 」O membro está pegando fogo 🔥")
@@ -803,7 +806,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_queimado(av)
+        img  = await asyncio.to_thread(_efeito_queimado, av)
         await self._responder(ctx, alvo, "queimado", img)
 
     @memes.command(name="moldura", description="「 Memes 」Coloca uma moldura dourada no avatar.")
@@ -814,7 +817,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_moldura(av)
+        img  = await asyncio.to_thread(_efeito_moldura, av)
         await self._responder(ctx, alvo, "moldura", img)
 
     @memes.command(name="bobao", description="「 Memes 」Coloca um chapéu de idiota no membro.")
@@ -825,7 +828,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_bobao(av)
+        img  = await asyncio.to_thread(_efeito_bobao, av)
         await self._responder(ctx, alvo, "bobao", img)
 
     @memes.command(name="nuclear", description="「 Memes 」O membro é radioativo ☢️")
@@ -836,7 +839,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_nuclear(av)
+        img  = await asyncio.to_thread(_efeito_nuclear, av)
         await self._responder(ctx, alvo, "nuclear", img)
 
     @memes.command(name="perturbado", description="「 Memes 」Modo creepy ativado 👁️")
@@ -847,7 +850,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_perturbado(av)
+        img  = await asyncio.to_thread(_efeito_perturbado, av)
         await self._responder(ctx, alvo, "perturbado", img)
 
     @memes.command(name="patrao", description="「 Memes 」O membro é O CHEFE aqui 👔")
@@ -858,7 +861,7 @@ class Memes(commands.Cog):
         await ctx.defer()
         alvo = membro or ctx.author
         av   = await _avatar(alvo)
-        img  = _efeito_patrao(av, alvo.display_name)
+        img  = await asyncio.to_thread(_efeito_patrao, av, alvo.display_name)
         await self._responder(ctx, alvo, "patrao", img)
 
 
@@ -868,4 +871,3 @@ class Memes(commands.Cog):
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Memes(bot))
-
