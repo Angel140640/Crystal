@@ -28,6 +28,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from PIL import Image, ImageDraw, ImageFont, ImageChops, ImageOps
+import asyncio
 import aiohttp
 import io
 import random
@@ -241,12 +242,14 @@ def _desenhar_texto(canvas, pos, texto, fonte, fill):
     canvas.alpha_composite(temp, pos)
 
 
-async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, espessura_borda: int = 6) -> Image.Image:
-    """Baixa o avatar, corta em círculo (sem distorcer) e adiciona uma borda colorida."""
+async def _baixar_bytes(url: str) -> bytes:
     async with aiohttp.ClientSession() as session:
         async with session.get(url) as resp:
-            avatar_bytes = await resp.read()
+            return await resp.read()
 
+
+def _avatar_circular_bytes(avatar_bytes: bytes, diametro: int, cor_borda: tuple, espessura_borda: int = 6) -> Image.Image:
+    """Corta o avatar em círculo (sem distorcer) e adiciona uma borda colorida. (síncrono — rode em thread)"""
     avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
     avatar = ImageOps.fit(avatar, (diametro, diametro), Image.LANCZOS)
 
@@ -261,6 +264,12 @@ async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, esp
     ImageDraw.Draw(resultado).ellipse((0, 0, tam_final, tam_final), fill=cor_borda + (255,))
     resultado.paste(avatar_redondo, (espessura_borda, espessura_borda), avatar_redondo)
     return resultado
+
+
+async def _baixar_avatar_circular(url: str, diametro: int, cor_borda: tuple, espessura_borda: int = 6) -> Image.Image:
+    dados = await _baixar_bytes(url)
+    return await asyncio.to_thread(_avatar_circular_bytes, dados, diametro, cor_borda, espessura_borda)
+
 
 def _texto_seguro(texto: str) -> str:
     """A fonte bitmap antiga (load_default_imagefont) só suporta latin-1
@@ -298,6 +307,16 @@ def _quebrar_texto(texto: str, fonte: ImageFont.ImageFont, largura_max: int, dra
 
 
 async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], bio: str, titulo_equipado: str, total_reps: int) -> io.BytesIO:
+    """Baixa o avatar (async) e desenha o card numa thread, para não travar o bot."""
+    try:
+        avatar_bytes = await _baixar_bytes(membro.display_avatar.url)
+    except Exception:
+        avatar_bytes = None
+    nome = membro.display_name
+    return await asyncio.to_thread(_renderizar_card_perfil, nome, avatar_bytes, rgb, banner_arquivo, bio, titulo_equipado, total_reps)
+
+
+def _renderizar_card_perfil(nome_membro: str, avatar_bytes, rgb: tuple, banner_arquivo: Optional[str], bio: str, titulo_equipado: str, total_reps: int) -> io.BytesIO:
     """Monta o card de perfil inteiro (fundo, avatar, nome, título, bio, reputação) em UMA imagem 800x600,
     sem distorcer nenhuma camada. Nada disso vai em campos de embed — é tudo desenhado aqui."""
     CANVAS_W, CANVAS_H = 800, 600
@@ -368,7 +387,9 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     # avatar circular "vazando" por cima do painel
     diametro_avatar = 150
     try:
-        avatar_img = await _baixar_avatar_circular(membro.display_avatar.url, diametro_avatar, rgb)
+        if avatar_bytes is None:
+            raise ValueError('sem avatar')
+        avatar_img = _avatar_circular_bytes(avatar_bytes, diametro_avatar, rgb)
         pos_avatar = (30, CANVAS_H - PAINEL_ALTURA - diametro_avatar // 2)
         canvas.alpha_composite(avatar_img, pos_avatar)
     except Exception:
@@ -391,7 +412,7 @@ async def gerar_card_perfil(membro, rgb: tuple, banner_arquivo: Optional[str], b
     _desenhar_texto(
         canvas,
         (texto_x, y),
-        _texto_seguro(membro.display_name),
+        _texto_seguro(nome_membro),
         fonte_nome,
         (255, 255, 255, 255)
     )
