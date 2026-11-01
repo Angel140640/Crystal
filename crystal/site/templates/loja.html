@@ -44,6 +44,14 @@
         .perks-list { list-style: none; padding: 0; text-align: left; max-width: 600px; margin: 0 auto; }
         .perks-list li { margin-bottom: 14px; display: flex; align-items: center; gap: 10px; color: var(--text); }
         .perks-list i { color: var(--purple); }
+        .cmp-wrap { overflow-x: auto; margin: 0 auto; max-width: 720px; }
+        .cmp-table { width: 100%; border-collapse: collapse; text-align: center; }
+        .cmp-table th, .cmp-table td { padding: 12px 14px; border-bottom: 1px solid var(--card-border); }
+        .cmp-table th:first-child, .cmp-table td:first-child { text-align: left; }
+        .cmp-table th { font-size: 0.85rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+        .cmp-table th.cmp-prem { color: var(--purple); }
+        .cmp-table td.cmp-prem { font-weight: 700; background: rgba(139,92,246,0.08); }
+        .cmp-yes { color: #22c55e; } .cmp-no { color: var(--text-muted); }
         .perks-note { margin-top: 20px; font-size: 0.85rem; color: var(--text-muted); }
         .store-footnote { text-align: center; margin-top: 20px; color: var(--text-muted); font-size: 0.9rem; }
 {% endblock %}
@@ -51,84 +59,91 @@
 {% block content %}
     <div class="store-container">
         <div class="section-title">
-            <h2>Loja de <span class="gradient-text">Rubis!</span></h2>
-            <p>Compre Rubis de forma segura e prática por aqui na lojinha de Rubis da <strong>Crystal</strong>!</p>
+            <h2 data-i18n="store.title">Loja de <span class="gradient-text">Rubis!</span></h2>
+            <p data-i18n="store.desc">Compre Rubis de forma segura e prática por aqui na lojinha de Rubis da <strong>Crystal</strong>!</p>
         </div>
 
         <div class="store-grid">
             <div class="store-card">
-                <h3>10k Rubis</h3>
-                <span class="price">R$ 1,99</span>
-                <span class="stock">Entrega Imediata</span>
-                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+                <h3>10k <span data-i18n="store.rubis">Rubis</span></h3>
+                <span class="price">R$ 1.00</span>
+                <span class="stock" data-i18n="store.instant">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn" data-i18n="store.ticket">Abrir Ticket</a>
             </div>
             <div class="store-card">
-                <h3>30k Rubis</h3>
-                <span class="price">R$ 4,99</span>
-                <span class="stock">Entrega Imediata</span>
-                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+                <h3>30k <span data-i18n="store.rubis">Rubis</span></h3>
+                <span class="price">R$ 2.99</span>
+                <span class="stock" data-i18n="store.instant">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn" data-i18n="store.ticket">Abrir Ticket</a>
             </div>
             <div class="store-card">
-                <h3>50k Rubis</h3>
-                <span class="price">R$ 7,99</span>
-                <span class="stock">Entrega Imediata</span>
-                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+                <h3>50k <span data-i18n="store.rubis">Rubis</span></h3>
+                <span class="price">R$ 6.49</span>
+                <span class="stock" data-i18n="store.instant">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn" data-i18n="store.ticket">Abrir Ticket</a>
             </div>
             <div class="store-card">
-                <h3>75k Rubis</h3>
-                <span class="price">R$ 11,99</span>
-                <span class="stock">Entrega Imediata</span>
-                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+                <h3>75k <span data-i18n="store.rubis">Rubis</span></h3>
+                <span class="price">R$ 9.90</span>
+                <span class="stock" data-i18n="store.instant">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn" data-i18n="store.ticket">Abrir Ticket</a>
             </div>
             <div class="store-card">
-                <h3>100k Rubis</h3>
-                <span class="price">R$ 14,99</span>
-                <span class="stock">Entrega Imediata</span>
-                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Abrir Ticket</a>
+                <h3>100k <span data-i18n="store.rubis">Rubis</span></h3>
+                <span class="price">R$ 11.99</span>
+                <span class="stock" data-i18n="store.instant">Entrega Imediata</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn" data-i18n="store.ticket">Abrir Ticket</a>
             </div>
         </div>
 
         <div class="store-footnote">
-            <p>Lembrando que isto pode sofrer alterações com o tempo!</p>
-            <p>Além de ser uma forma segura de comprar seus Rubis, também ajuda a <strong>Crystal ★</strong> a ficar online!</p>
-            <p><strong>Caso tenha interesse em comprar abra ticket no servidor!</strong></p>
+            <p data-i18n="store.note1">Lembrando que isto pode sofrer alterações com o tempo!</p>
+            <p data-i18n="store.note2">Além de ser uma forma segura de comprar seus Rubis, também ajuda a <strong>Crystal ★</strong> a ficar online!</p>
+            <p data-i18n="store.note3"><strong>Caso tenha interesse em comprar abra ticket no servidor!</strong></p>
         </div>
 
         <div style="margin-top: 90px;" class="section-title">
-            <h2>Torne-se <span class="gradient-text">Premium</span></h2>
-            <p>Ajude a manter a Crystal funcionando e ganhe vantagens exclusivas!</p>
+            <h2 data-i18n="store.prem.title">Torne-se <span class="gradient-text">Premium</span></h2>
+            <p data-i18n="store.prem.desc">Ajude a manter a Crystal funcionando e ganhe vantagens exclusivas!</p>
         </div>
 
         <div class="perks-card">
-            <h3>Vantagens:</h3>
-            <ul class="perks-list">
-                <li><i class="fi fi-rr-bolt"></i> Multiplicador em comandos como /daily e /trabalhar</li>
-                <li><i class="fi fi-rr-time-fast"></i> Sem cooldowns em geral</li>
-                <li><i class="fi fi-rr-calendar-star"></i> Novos comandos como /weekly (um daily semanal)</li>
-                <li><i class="fi fi-rr-medal"></i> Um Título especial aqui no servidor</li>
-                <li><i class="fi fi-rr-shield-check"></i> Um cargo especial aqui no servidor</li>
-                <li><i class="fi fi-rr-sparkles"></i> E muito mais vantagens!</li>
-            </ul>
-            <p class="perks-note">Por enquanto é isso! Mas futuramente pode haver novas mudanças</p>
-            <p style="margin-top: 20px; font-weight: 700;">Então não perca tempo! Já compre seu plano agora!</p>
+            <h3 data-i18n="store.perks">Vantagens:</h3>
+<div class="cmp-wrap"><table class="cmp-table">
+                <thead><tr><th data-i18n="store.cmp.feature">Recurso</th><th data-i18n="store.cmp.free">Grátis</th><th class="cmp-prem" data-i18n="store.cmp.premium">Premium</th></tr></thead>
+                <tbody>
+                    <tr><td data-i18n="store.cmp.mult">Multiplicador em /daily e /trabalhar</td><td><span class="cmp-no">—</span></td><td class="cmp-prem"><span class="cmp-yes">✓</span></td></tr>
+                    <tr><td data-i18n="store.cmp.cd">Cooldowns</td><td><span data-i18n="store.cmp.normal">Normais</span></td><td class="cmp-prem"><span data-i18n="store.cmp.nocd">Sem cooldowns</span></td></tr>
+                    <tr><td data-i18n="store.cmp.weekly">Comando /weekly (daily semanal)</td><td><span class="cmp-no">—</span></td><td class="cmp-prem"><span class="cmp-yes">✓</span></td></tr>
+                    <tr><td data-i18n="store.cmp.title">Título especial no servidor</td><td><span class="cmp-no">—</span></td><td class="cmp-prem"><span class="cmp-yes">✓</span></td></tr>
+                    <tr><td data-i18n="store.cmp.role">Cargo especial no servidor</td><td><span class="cmp-no">—</span></td><td class="cmp-prem"><span class="cmp-yes">✓</span></td></tr>
+                    <tr><td data-i18n="store.cmp.panels">Painéis de ticket por servidor</td><td>3</td><td class="cmp-prem">7</td></tr>
+                    <tr><td data-i18n="store.cmp.cmds">Comandos personalizados por servidor</td><td>20</td><td class="cmp-prem">30</td></tr>
+                    <tr><td data-i18n="store.cmp.auto">Mensagens automáticas por servidor</td><td>5</td><td class="cmp-prem">15</td></tr>
+                </tbody>
+            </table></div>
+            <p class="perks-note" data-i18n="store.cmp.note">Com o Premium pessoal você ainda pode ativar os limites maiores em servidores pelo Dashboard.</p>
+            <p class="perks-note" data-i18n="store.cmp.more">E muito mais vantagens!</p>
+            <p class="perks-note" data-i18n="store.perks_note">Por enquanto é isso! Mas futuramente pode haver novas mudanças</p>
+            <p style="margin-top: 20px; font-weight: 700;" data-i18n="store.perks_cta">Então não perca tempo! Já compre seu plano agora!</p>
         </div>
 
         <div class="section-title">
-            <h3>Tabela de Preços:</h3>
+            <h3 data-i18n="store.prices">Tabela de Preços:</h3>
         </div>
 
         <div class="store-grid">
             <div class="store-card">
-                <h3>Plano Semanal</h3>
-                <span class="price">R$ 9,99</span>
-                <span class="stock">7 Dias de Vantagens</span>
-                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Comprar Agora</a>
+                <h3 data-i18n="store.weekly">Plano Semanal</h3>
+                <span class="price">R$ 3,99</span>
+                <span class="stock" data-i18n="store.weekly.d">7 Dias de Vantagens</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn" data-i18n="store.buy">Comprar Agora</a>
             </div>
             <div class="store-card">
-                <h3>Plano Mensal</h3>
-                <span class="price">R$ 21,90</span>
-                <span class="stock">30 Dias de Vantagens</span>
-                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn">Comprar Agora</a>
+                <h3 data-i18n="store.monthly">Plano Mensal</h3>
+                <span class="price">R$ 12,90</span>
+                <span class="stock" data-i18n="store.monthly.d">30 Dias de Vantagens</span>
+                <a href="https://discord.gg/jDnAzZhtDx" class="buy-btn" data-i18n="store.buy">Comprar Agora</a>
             </div>
         </div>
     </div>
