@@ -7,6 +7,7 @@ O processo `bot` publica seu estado (guilds/commands) no Mongo (bot_status),
 e essa API lê de lá.
 """
 import os
+import json
 import re
 import time
 import random
@@ -18,7 +19,7 @@ from functools import wraps
 from zoneinfo import ZoneInfo
 
 import requests as http_requests
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, make_response, redirect
 from dotenv import load_dotenv
 
 from db import (
@@ -39,7 +40,13 @@ from db import (
     banned_users, banned_servers, devs, logs, known_users,
     # NOVO: notificações de vídeo novo do YouTube (dashboard + /youtube no bot).
     youtube_config,
+    # NOVO: sistema de verificação.
+    verificacao,
 )
+import hmac
+import html as _html
+import urllib.parse
+from verif_util import normalizar_mensagem, montar_payload, MENSAGEM_PADRAO as VERIF_MSG_PADRAO
 
 load_dotenv()
 
@@ -652,6 +659,35 @@ def _resolve_youtube_channel(raw: str):
     }, None
 
 
+# ─── VERIFICAÇÃO (dashboard + OAuth /verify) ──────────────────────────────────
+# Mesma doc `verificacao` usada pela cog do bot (bot*/cogs/verificacao.py).
+
+VERIFY_REDIRECT_URI = os.getenv("VERIFY_REDIRECT_URI", "https://api.crystalbot.xyz/verify/callback")
+
+
+def _verif_cfg_dashboard(guild_id: int) -> dict:
+    v = verificacao.find_one({"guild_id": guild_id}) or {}
+    msg = v.get("mensagem") or VERIF_MSG_PADRAO
+    tipo = msg.get("tipo", "embed")
+    e = (msg.get("embeds") or [{}])[0] if tipo == "embed" else {}
+    painel = v.get("painel") or {}
+    return {
+        "verif_ativo": bool(v.get("ativo")),
+        "verif_modo": v.get("modo", "botao"),
+        "verif_canal": str(v["canal_id"]) if v.get("canal_id") else "",
+        "verif_cargo": str(v["cargo_id"]) if v.get("cargo_id") else "",
+        "verif_cargo_remover": str(v["cargo_remover_id"]) if v.get("cargo_remover_id") else "",
+        "verif_tipo": tipo,
+        "verif_embed": {
+            "title": e.get("title", ""), "description": e.get("description", ""),
+            "color": e.get("color") or "#5865F2", "footer": e.get("footer", ""), "image": e.get("image", ""),
+        },
+        "verif_json": json.dumps({"containers": msg["containers"]} if tipo == "container" else {"embeds": msg.get("embeds", [])}, ensure_ascii=False, indent=2),
+        "verif_painel": bool(painel.get("message_id")),
+        "verif_total": int(v.get("total_verificados") or 0),
+    }
+
+
 @app.route("/internal/guild/<int:guild_id>/config")
 @require_internal_key
 def guild_config(guild_id):
@@ -789,6 +825,8 @@ def guild_config(guild_id):
             }
             for t in traps
         ],
+        # ── Verificação ──
+        **_verif_cfg_dashboard(guild_id),
         # ── Comandos personalizados ──
         "custom_commands": [
             {
@@ -907,6 +945,37 @@ def guild_config_save(guild_id):
                 }},
                 upsert=True,
             )
+
+        elif section == "verificacao":
+            modo = data.get("modo") if data.get("modo") in ("botao", "palavra", "app") else "botao"
+            ch = int(data["channel"]) if data.get("channel") else None
+            cargo = int(data["role"]) if data.get("role") else None
+            cargo_rem = int(data["remove_role"]) if data.get("remove_role") else None
+            ativo = bool(data.get("enabled"))
+            if ativo and not cargo:
+                return jsonify({"ok": False, "error": "Escolha o cargo dado ao se verificar antes de ativar."}), 400
+            if cargo and cargo == cargo_rem:
+                return jsonify({"ok": False, "error": "O cargo dado e o cargo removido não podem ser o mesmo."}), 400
+            texto_json = (data.get("json") or "").strip()
+            if data.get("use_json") and texto_json:
+                msg, erro = normalizar_mensagem(texto_json)
+                if erro:
+                    return jsonify({"ok": False, "error": erro}), 400
+            else:
+                emb = data.get("embed") or {}
+                msg, _ = normalizar_mensagem({"embeds": [{
+                    "title": str(emb.get("title", ""))[:256], "description": str(emb.get("description", ""))[:4000],
+                    "color": emb.get("color") or "#5865F2", "footer": str(emb.get("footer", ""))[:2048],
+                    "image": str(emb.get("image", ""))[:500],
+                }]})
+            doc = {"ativo": ativo, "modo": modo, "canal_id": ch, "cargo_id": cargo, "mensagem": msg}
+            unset = {} if cargo_rem else {"cargo_remover_id": ""}
+            if cargo_rem:
+                doc["cargo_remover_id"] = cargo_rem
+            upd = {"$set": doc}
+            if unset:
+                upd["$unset"] = unset
+            verificacao.update_one({"guild_id": guild_id}, upd, upsert=True)
 
         elif section == "youtube":
             ch = int(data["channel"]) if data.get("channel") else None
@@ -1242,6 +1311,139 @@ def custom_command_delete(guild_id, name):
     uid, uname = _dash_user({})
     registrar_log_dashboard("custom_command", uname, uid, f"apagou o comando {DEFAULT_PREFIX}{name.strip().lower()}", guild_id)
     return jsonify({"ok": True})
+
+
+@app.route("/internal/guild/<int:guild_id>/verificacao/enviar", methods=["POST"])
+@require_internal_key
+def verificacao_enviar(guild_id):
+    """Envia (ou atualiza) a mensagem do painel de verificação no canal configurado."""
+    data = request.get_json(force=True) or {}
+    cfg = verificacao.find_one({"guild_id": guild_id}) or {}
+    canal = cfg.get("canal_id")
+    if not canal:
+        return jsonify({"ok": False, "error": "Escolha o canal do painel e salve antes de enviar."}), 400
+    payload = montar_payload(cfg.get("mensagem") or VERIF_MSG_PADRAO, cfg.get("modo", "botao"), guild_id)
+    antigo = cfg.get("painel") or {}
+    resp = None
+    if antigo.get("message_id") and antigo.get("channel_id") == canal:
+        corpo = dict(payload)
+        if "embeds" in corpo:
+            corpo["content"] = None
+        resp = http_requests.patch(f"{DISCORD_API}/channels/{canal}/messages/{antigo['message_id']}",
+                                   headers=_bot_headers(), json=corpo, timeout=8)
+        if resp.status_code not in (200, 201):
+            resp = None
+    if resp is None:
+        resp = http_requests.post(f"{DISCORD_API}/channels/{canal}/messages", headers=_bot_headers(), json=payload, timeout=8)
+        if resp.status_code not in (200, 201):
+            return jsonify({"ok": False, "error": f"Discord recusou o envio: {resp.text[:200]}"}), 400
+        if antigo.get("message_id") and antigo.get("channel_id"):
+            http_requests.delete(f"{DISCORD_API}/channels/{antigo['channel_id']}/messages/{antigo['message_id']}",
+                                 headers=_bot_headers(), timeout=8)
+    msg = resp.json()
+    verificacao.update_one({"guild_id": guild_id},
+                           {"$set": {"painel": {"channel_id": int(canal), "message_id": int(msg["id"])}}}, upsert=True)
+    uid, uname = _dash_user(data)
+    registrar_log_dashboard("verificacao", uname, uid, f"enviou/atualizou o painel de verificação em #{canal}", guild_id)
+    return jsonify({"ok": True})
+
+
+# ─── VERIFICAÇÃO POR APP (OAuth2) — rotas PÚBLICAS ───────────────────────────
+# /verify?guild=<id> → autoriza o app (scope identify) → /verify/callback dá o
+# cargo via API do Discord. Registre VERIFY_REDIRECT_URI nos Redirects do app.
+
+def _verif_chave() -> bytes:
+    return (CLIENT_SECRET or INTERNAL_API_KEY or "crystal").encode()
+
+
+def _verif_assinar(txt: str) -> str:
+    return hmac.new(_verif_chave(), txt.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _verif_pagina(titulo: str, texto: str, ok: bool, status: int = 200):
+    cor = "#22c55e" if ok else "#ef4444"
+    icone = "✅" if ok else "❌"
+    corpo = f"""<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{_html.escape(titulo)} • Crystal</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0f17;color:#e5e7eb;font-family:system-ui,sans-serif;padding:16px}}
+.c{{max-width:440px;width:100%;background:#17172a;border:1px solid #2a2a45;border-radius:20px;padding:36px 28px;text-align:center}}
+.i{{font-size:3rem}} h1{{margin:12px 0 8px;font-size:1.4rem;color:{cor}}} p{{color:#9ca3af;line-height:1.6;margin:0}}</style></head>
+<body><div class="c"><div class="i">{icone}</div><h1>{_html.escape(titulo)}</h1><p>{_html.escape(texto)}</p>
+<p style="margin-top:18px;font-size:.85rem">Você já pode fechar esta aba e voltar ao Discord.</p></div></body></html>"""
+    r = make_response(corpo, status)
+    r.headers["Content-Type"] = "text/html; charset=utf-8"
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.route("/verify")
+def verify_start():
+    gid = request.args.get("guild", "")
+    if not gid.isdigit():
+        return _verif_pagina("Link inválido", "Use o botão do painel de verificação do servidor.", False, 400)
+    cfg = verificacao.find_one({"guild_id": int(gid)}) or {}
+    if not cfg.get("ativo") or cfg.get("modo") != "app":
+        return _verif_pagina("Verificação indisponível", "A verificação por aplicativo não está ativada neste servidor.", False, 400)
+    base = f"{gid}.{int(time.time())}.{secrets.token_hex(8)}"
+    state = f"{base}.{_verif_assinar(base)}"
+    url = "https://discord.com/oauth2/authorize?" + urllib.parse.urlencode({
+        "client_id": CLIENT_ID, "response_type": "code", "scope": "identify",
+        "redirect_uri": VERIFY_REDIRECT_URI, "state": state, "prompt": "none",
+    })
+    r = redirect(url)
+    r.set_cookie("verif_state", state, max_age=600, httponly=True, secure=True, samesite="Lax")
+    return r
+
+
+@app.route("/verify/callback")
+def verify_callback():
+    state = request.args.get("state", "")
+    code = request.args.get("code")
+    if request.args.get("error") or not code:
+        return _verif_pagina("Autorização cancelada", "Você não autorizou o aplicativo, então não foi verificado.", False, 400)
+    partes = state.split(".")
+    if len(partes) != 4 or not hmac.compare_digest(_verif_assinar(".".join(partes[:3])), partes[3]) \
+            or request.cookies.get("verif_state") != state:
+        return _verif_pagina("Sessão inválida", "Volte ao Discord e clique no botão de verificação de novo.", False, 400)
+    try:
+        if time.time() - int(partes[1]) > 600:
+            return _verif_pagina("Link expirado", "Volte ao Discord e clique no botão de verificação de novo.", False, 400)
+        gid = int(partes[0])
+    except ValueError:
+        return _verif_pagina("Sessão inválida", "Tente novamente.", False, 400)
+
+    tk = http_requests.post(f"{DISCORD_API}/oauth2/token", data={
+        "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET, "grant_type": "authorization_code",
+        "code": code, "redirect_uri": VERIFY_REDIRECT_URI}, timeout=8)
+    if tk.status_code != 200:
+        return _verif_pagina("Falha na autorização", "O Discord recusou o código. Tente novamente.", False, 400)
+    me = http_requests.get(f"{DISCORD_API}/users/@me", headers={"Authorization": f"Bearer {tk.json().get('access_token')}"}, timeout=8)
+    if me.status_code != 200:
+        return _verif_pagina("Falha na autorização", "Não consegui ler o seu perfil.", False, 400)
+    uid = int(me.json()["id"])
+    if _ban_reason(user_id=uid, guild_id=gid):
+        return _verif_pagina("Acesso negado", "Esta conta não pode usar a Crystal.", False, 403)
+
+    cfg = verificacao.find_one({"guild_id": gid}) or {}
+    if not cfg.get("ativo") or cfg.get("modo") != "app" or not cfg.get("cargo_id"):
+        return _verif_pagina("Verificação indisponível", "A verificação por aplicativo não está ativa neste servidor.", False, 400)
+
+    hdr = dict(_bot_headers())
+    hdr["X-Audit-Log-Reason"] = urllib.parse.quote("Crystal • verificação por app")
+    mb = http_requests.get(f"{DISCORD_API}/guilds/{gid}/members/{uid}", headers=_bot_headers(), timeout=8)
+    if mb.status_code == 404:
+        return _verif_pagina("Entre no servidor primeiro", "Você precisa estar no servidor para se verificar.", False, 400)
+    if mb.status_code == 200 and str(cfg["cargo_id"]) in (mb.json().get("roles") or []):
+        return _verif_pagina("Você já está verificado", "Nada a fazer — o cargo já é seu.", True)
+    r = http_requests.put(f"{DISCORD_API}/guilds/{gid}/members/{uid}/roles/{cfg['cargo_id']}", headers=hdr, timeout=8)
+    if r.status_code not in (200, 204):
+        return _verif_pagina("Não consegui te verificar", "Não consegui dar o cargo (hierarquia/permissão). Avise a staff do servidor.", False, 500)
+    if cfg.get("cargo_remover_id"):
+        http_requests.delete(f"{DISCORD_API}/guilds/{gid}/members/{uid}/roles/{cfg['cargo_remover_id']}", headers=hdr, timeout=8)
+    verificacao.update_one({"guild_id": gid}, {"$inc": {"total_verificados": 1}})
+    resp = _verif_pagina("Verificação concluída!", "Pronto! O cargo de verificado já foi liberado para você.", True)
+    resp.delete_cookie("verif_state")
+    return resp
 
 
 @app.route("/internal/guild/<int:guild_id>/youtube", methods=["DELETE"])
