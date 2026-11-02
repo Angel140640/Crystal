@@ -49,6 +49,7 @@ publicacao_auto   = db["publicacao_auto"]  # canais de anúncios com publicaçã
 idiomas_usuarios  = db["idiomas_usuarios"]  # idioma escolhido por usuário (/linguagem)
 traducoes_cache   = db["traducoes_cache"]   # cache das traduções automáticas (cogs/lang.py)
 sapinhos          = db["sapinhos"]
+verificacao       = db["verificacao"]  # sistema de verificação (cogs/verificacao.py + dashboard)
 
 class MensagemRepository:
     @staticmethod
