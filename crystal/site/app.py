@@ -875,6 +875,23 @@ def api_ticket_painel_delete(guild_id, panel_id):
 
 
 
+
+# ─── VERIFICAÇÃO ─────────────────────────────────────────────────────────────
+# A configuração é salva pela rota genérica /api/dashboard/<id>/save
+# (section="verificacao"); aqui só o envio/atualização do painel no Discord.
+
+
+@app.route("/api/dashboard/<int:guild_id>/verificacao/enviar", methods=["POST"])
+@require_auth
+@require_guild_admin
+def api_verificacao_enviar(guild_id):
+    r = api_post(
+        f"/internal/guild/{guild_id}/verificacao/enviar",
+        {"_user_id": session["user"]["id"], "_user_name": session["user"]["username"]},
+    )
+    return jsonify(r.json()), r.status_code
+
+
 # ─── NOTIFICAÇÕES DO YOUTUBE ──────────────────────────────────────────────────
 # A configuração em si (canal, mensagem, ativo/inativo) é salva pela rota
 # genérica /api/dashboard/<guild_id>/save (section="youtube"), igual ao
