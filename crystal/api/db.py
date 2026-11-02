@@ -70,3 +70,6 @@ crystal_codes_files = db["crystal_codes_files"]
 
 # Notificações de vídeos novos do YouTube (dashboard + /youtube no bot)
 youtube_config = db["youtube_config"]
+
+# Sistema de verificação (cogs/verificacao.py + dashboard + /verify)
+verificacao = db["verificacao"]
