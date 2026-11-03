@@ -9,6 +9,7 @@ import re
 import json
 import time
 import asyncio
+from utils.http import sessao_http
 import aiohttp
 from collections import deque
 from datetime import datetime, timezone, timedelta
@@ -20,6 +21,7 @@ from discord import app_commands
 from utils.ban_decorator import not_banned
 from utils.base_view import CrystalView
 from utils.vip_decorator import is_server_premium
+from utils.cache import cached_find_one, invalidate
 from utils.db import (
     ia_mod_config,
     ia_mod_warns,
@@ -99,7 +101,7 @@ async def _chamar_ia(mensagens_api: list[dict]) -> dict:
     }
 
     try:
-        async with aiohttp.ClientSession() as session:
+        async with sessao_http() as session:
             async with session.post(base_url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
                 if resp.status != 200:
                     return {"safe": True, "reason": "Erro na API de IA.", "score": 0.0, "erro": True}
@@ -1404,7 +1406,7 @@ class IAModeracao(commands.Cog):
 
         resumo_data = {}
         try:
-            async with aiohttp.ClientSession() as session:
+            async with sessao_http() as session:
                 async with session.post(base_url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as resp:
                     if resp.status == 200:
                         data = await resp.json()
@@ -1510,8 +1512,8 @@ class IAModeracao(commands.Cog):
         guild_id = message.guild.id
 
         # ── 1. Canal armadilha ────────────────────────────────────────────────
-        trap = await ia_mod_traps.find_one(
-            {"guild_id": guild_id, "channel_id": message.channel.id, "ativo": True}
+        trap = await cached_find_one(
+            ia_mod_traps, {"guild_id": guild_id, "channel_id": message.channel.id, "ativo": True}, ttl=15
         )
         if trap:
             deve_punir = True
@@ -1550,7 +1552,7 @@ class IAModeracao(commands.Cog):
                 return  # Não continuar com as outras verificações
 
         # ── 2. Verificar se mod IA está ativa ────────────────────────────────
-        config = await ia_mod_config.find_one({"guild_id": guild_id})
+        config = await cached_find_one(ia_mod_config, {"guild_id": guild_id}, ttl=15)
         if not config or not config.get("ativo", False):
             return
 
