@@ -8,6 +8,8 @@ import os
 import asyncio
 import time
 
+from utils.cache import cached_find_one, invalidate
+from utils.http import sessao_http
 import discord
 import aiohttp
 from discord.ext import commands, tasks
@@ -61,13 +63,15 @@ COGS_VISIVEIS = {
     "IAChat":                   ("🧠", "IA Chat"),
     "Temps":                    ("⏳", "Temporários"),
     "YoutubeNotify":            ("📺", "YouTube"),
+    "Verificacao":              ("✅", "Verificação"),
+    "Linguagem":                ("🌐", "Idioma"),
 }
 
 
 async def get_prefix(bot, message):
     if not message.guild:
         return DEFAULT_PREFIX
-    data = await prefixes.find_one({"guild_id": message.guild.id})
+    data = await cached_find_one(prefixes, {"guild_id": message.guild.id}, ttl=30)
     if data:
         return data.get("prefix", DEFAULT_PREFIX)
     return DEFAULT_PREFIX
@@ -314,7 +318,7 @@ async def load_cogs():
                         print(f"❌ Erro em {modulo}: {e}")
 
 async def main():
-    async with aiohttp.ClientSession() as session:
+    async with sessao_http() as session:
         bot.session = session
         async with bot:
             await load_cogs()
