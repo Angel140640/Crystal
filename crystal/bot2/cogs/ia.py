@@ -41,6 +41,7 @@ from collections import deque
 from datetime import timedelta
 
 import aiohttp
+from utils.http import sessao_http
 import discord
 from discord.ext import commands, tasks
 
@@ -225,7 +226,7 @@ async def _chamar_ia(mensagens: list[dict], extra: dict | None = None,
 
     for tentativa in range(2):
         try:
-            async with aiohttp.ClientSession() as session:
+            async with sessao_http() as session:
                 async with session.post(GROQ_URL, json=payload, headers=headers,
                                         timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
                     corpo = await resp.text()
@@ -865,7 +866,7 @@ async def _groq_transcrever(dados: bytes, nome: str, mime: str, idioma: str | No
     if idioma:
         form.add_field("language", idioma)
     try:
-        async with aiohttp.ClientSession() as session:
+        async with sessao_http() as session:
             async with session.post(GROQ_AUDIO_URL, data=form, headers={"Authorization": f"Bearer {key}"},
                                     timeout=aiohttp.ClientTimeout(total=180)) as resp:
                 corpo = await resp.text()
@@ -941,7 +942,7 @@ async def _tool_gerar_imagem(channel: discord.TextChannel, arg: str, ctx: dict):
             url = modelo_url.replace("{prompt}", prompt)
             url += ("&" if "?" in url else "?") + params
             try:
-                async with aiohttp.ClientSession() as session:
+                async with sessao_http() as session:
                     async with session.get(url, timeout=aiohttp.ClientTimeout(total=90)) as resp:
                         tipo = resp.headers.get("Content-Type", "")
                         if resp.status != 200 or not tipo.startswith("image/"):
