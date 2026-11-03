@@ -15,7 +15,7 @@ Alterações feitas por OUTRO processo (dashboard/API, outro bot) aparecem em at
 """
 import time
 
-MAX_ENTRADAS = 20000
+MAX_ENTRADAS = 2000
 _dados: dict = {}
 
 
