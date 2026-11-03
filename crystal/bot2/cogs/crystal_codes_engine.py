@@ -40,6 +40,7 @@ import hashlib
 import shlex
 import time
 
+from utils.cache import cached_find_one, invalidate
 import discord
 from discord.ext import commands, tasks
 
@@ -100,7 +101,7 @@ class CrystalCodesEngine(commands.Cog):
         return enabled
 
     async def _get_prefix(self, guild_id: int) -> str:
-        doc = await prefixes.find_one({"guild_id": guild_id})
+        doc = await cached_find_one(prefixes, {"guild_id": guild_id}, ttl=30)
         return (doc or {}).get("prefix", DEFAULT_PREFIX)
 
     def _get_lock(self, guild_id: int) -> asyncio.Lock:
