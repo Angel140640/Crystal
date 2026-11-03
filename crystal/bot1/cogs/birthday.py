@@ -249,7 +249,7 @@ class Birthday(commands.Cog):
         if not gids:
             return
         try:
-            candidatos = await self.col_users.find({"$or": self.datas_candidatas()}).to_list(None)
+            candidatos = await self.col_users.find({"$or": self.datas_candidatas()}).to_list(2000)
             if not candidatos:
                 return
             cfgs = {d["_id"]: d.get("channel_id")
