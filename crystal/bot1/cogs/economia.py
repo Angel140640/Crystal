@@ -6,6 +6,7 @@ import time
 import io
 import math
 import asyncio
+from utils.http import sessao_http
 import aiohttp
 from PIL import Image, ImageDraw, ImageFont
 from utils.db import economy
@@ -224,7 +225,7 @@ async def _rank_enriquecer(bot: commands.Bot, docs: list) -> list:
         if user:
             try:
                 url = user.display_avatar.replace(size=64).url
-                async with aiohttp.ClientSession() as s:
+                async with sessao_http() as s:
                     async with s.get(url, timeout=aiohttp.ClientTimeout(total=5)) as r:
                         if r.status == 200:
                             avatar = Image.open(io.BytesIO(await r.read())).convert("RGBA")
