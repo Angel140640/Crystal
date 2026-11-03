@@ -1,3 +1,4 @@
+from utils.cache import cached_find_one, invalidate
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -293,7 +294,7 @@ class Parcerias(commands.Cog):
         if message.author.bot or not message.guild or not message.content.strip():
             return
 
-        data = await parcerias_col.find_one({"guild_id": message.guild.id})
+        data = await cached_find_one(parcerias_col, {"guild_id": message.guild.id}, ttl=20)
         if not data or not data.get("status") or not data.get("canal_id"):
             return
 
