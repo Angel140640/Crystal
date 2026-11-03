@@ -1,3 +1,4 @@
+from utils.cache import cached_find_one, invalidate
 import discord
 from discord.ext import commands
 from discord.ui import Button
@@ -187,7 +188,7 @@ class Counting(commands.Cog):
             return
 
         guild_id = str(message.guild.id)
-        data = await counting_collection.find_one({"guild_id": guild_id})
+        data = await cached_find_one(counting_collection, {"guild_id": guild_id}, ttl=5)
         if not data or message.channel.id != data.get("channel_id"):
             return
 
