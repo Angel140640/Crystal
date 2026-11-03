@@ -1,3 +1,4 @@
+from utils.http import sessao_http
 import discord
 from discord import app_commands
 import discord
@@ -9,7 +10,6 @@ import io
 import aiohttp
 import re
 import os
-from moviepy import VideoFileClip, ImageClip, CompositeVideoClip, clips_array
 from utils.ban_decorator import not_banned
 import textwrap
 
@@ -20,6 +20,9 @@ TELA_ALT = 630   # Altura que a imagem deve ter na tela
 
 
 # --- Função Auxiliar para Obter Bytes da Imagem ---
+_SEM_VIDEO = asyncio.Semaphore(1)
+
+
 async def obter_bytes_imagem(ctx, member: discord.Member, url: str):
     """
     Tenta obter os bytes de uma imagem seguindo a prioridade:
@@ -47,7 +50,7 @@ async def obter_bytes_imagem(ctx, member: discord.Member, url: str):
             await ctx.send("⚠️ A URL fornecida parece inválida. Certifique-se de que começa com http:// ou https://")
             return None
 
-        async with aiohttp.ClientSession() as session:
+        async with sessao_http() as session:
             try:
                 async with session.get(url) as response:
                     if response.status == 200:
@@ -223,6 +226,7 @@ class Memes2(commands.Cog):
             try:
                 temp_image_path = f"images/temp_avatar_{ctx.author.id}.png"
                 def _renderizar_akira():
+                    from moviepy import VideoFileClip, ImageClip, CompositeVideoClip
                     # 2. Abrir e redimensionar a imagem com o Pillow para cobrir a tela inteira do flash
                     input_image = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
                 
@@ -268,7 +272,8 @@ class Memes2(commands.Cog):
                     flash_2.close()
                     video_final.close()
 
-                await asyncio.get_running_loop().run_in_executor(None, _renderizar_akira)
+                async with _SEM_VIDEO:
+                    await asyncio.get_running_loop().run_in_executor(None, _renderizar_akira)
 
                 # 4. Enviar o vídeo renderizado ao Discord
                 file = discord.File(fp=output_video_path, filename="meme_assustado.mp4")
@@ -320,6 +325,7 @@ class Memes2(commands.Cog):
 
             try:
                 def _renderizar_surpreso():
+                    from moviepy import VideoFileClip, ImageClip, clips_array
                     # 1. Carrega o vídeo original
                     clip_video = VideoFileClip(self.video_base_path)
 
@@ -344,7 +350,8 @@ class Memes2(commands.Cog):
                     )
                     return clip_video, clip_texto, meme_final, caminho_barra
 
-                clip_video, clip_texto, meme_final, caminho_barra = await asyncio.get_running_loop().run_in_executor(None, _renderizar_surpreso)
+                async with _SEM_VIDEO:
+                    clip_video, clip_texto, meme_final, caminho_barra = await asyncio.get_running_loop().run_in_executor(None, _renderizar_surpreso)
 
                 # 5. Envia no canal
                 file = discord.File(caminho_out, filename="meme.mp4")
