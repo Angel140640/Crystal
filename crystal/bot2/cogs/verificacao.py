@@ -746,6 +746,11 @@ class Verificacao(commands.Cog):
         if agora - _ULTIMO.get(chave, 0) < COOLDOWN_SEG:
             return await interaction.response.send_message("⏳ Calma! Espere alguns segundos para tentar de novo.", ephemeral=True)
         _ULTIMO[chave] = agora
+        if len(_ULTIMO) > 2000 or len(_DESAFIOS) > 2000:
+            for k in [k for k, t in _ULTIMO.items() if agora - t > 60]:
+                _ULTIMO.pop(k, None)
+            for k in [k for k, d in _DESAFIOS.items() if d.get("exp", 0) < agora]:
+                _DESAFIOS.pop(k, None)
 
         modo = cfg.get("modo", "botao")
         if modo == "palavra":
@@ -755,7 +760,7 @@ class Verificacao(commands.Cog):
             buf = await asyncio.to_thread(gerar_captcha, codigo)
             arquivo = discord.File(buf, filename="captcha.png")
             await interaction.followup.send(
-                "🔐 Digite o código que aparece na imagem. "
+                "🔐 Digite o código que aparece na imagem (não diferencia maiúsculas). "
                 f"Você tem **{MAX_TENTATIVAS} tentativas** e **{EXPIRA_SEG // 60} min**.",
                 file=arquivo, view=DesafioPalavraView(interaction.user.id, cfg), ephemeral=True)
         elif modo == "app":
