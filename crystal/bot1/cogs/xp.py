@@ -5,6 +5,7 @@ import time
 import io
 import math
 import asyncio
+from utils.http import sessao_http
 import aiohttp
 from PIL import Image, ImageDraw, ImageFont
 from typing import Literal
@@ -12,6 +13,7 @@ from utils.ban_decorator import not_banned
 from utils.db import xp_users, xp_level_roles, xp_config
 from utils.base_view import CrystalView
 from discord import app_commands
+from utils.cache import cached_find_one, invalidate
 
 COR_XP = discord.Color.from_str("#f59e0b")
 
@@ -221,7 +223,7 @@ async def _xp_rank_enriquecer(bot: commands.Bot, docs: list) -> list:
         if user:
             try:
                 url = user.display_avatar.replace(size=64).url
-                async with aiohttp.ClientSession() as s:
+                async with sessao_http() as s:
                     async with s.get(url, timeout=aiohttp.ClientTimeout(total=5)) as r:
                         if r.status == 200:
                             avatar = Image.open(io.BytesIO(await r.read())).convert("RGBA")
@@ -300,7 +302,7 @@ class XP(commands.Cog):
             return
 
         guild_id = message.guild.id
-        cfg = await xp_config.find_one({"guild_id": guild_id})
+        cfg = await cached_find_one(xp_config, {"guild_id": guild_id}, ttl=20)
 
         if cfg and cfg.get("system_enabled") is False:
             return
