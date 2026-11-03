@@ -11,6 +11,7 @@ from discord.ext import commands, tasks
 
 from utils.db import custom_commands, prefixes
 from utils.ban_decorator import _is_user_banned, _is_server_banned
+from utils.cache import cached_find_one, invalidate
 
 DEFAULT_PREFIX = "*"  # precisa bater com DEFAULT_PREFIX em app.py
 
@@ -110,7 +111,7 @@ class CustomCommands(commands.Cog):
         self.sync_loop.cancel()
 
     async def _get_prefix(self, guild_id: int) -> str:
-        doc = await prefixes.find_one({"guild_id": guild_id})
+        doc = await cached_find_one(prefixes, {"guild_id": guild_id}, ttl=30)
         return (doc or {}).get("prefix", DEFAULT_PREFIX)
 
     async def _executar(self, message: discord.Message, doc: dict):
