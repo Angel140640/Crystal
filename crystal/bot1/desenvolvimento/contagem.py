@@ -5,6 +5,7 @@ from discord import app_commands
 from utils.ban_decorator import not_banned
 from utils.base_view import CrystalView
 from utils.db import economy, counting_collection
+from utils.cache import cached_find_one, invalidate
 
 
 class PayFineView(CrystalView):
@@ -187,7 +188,7 @@ class Counting(commands.Cog):
             return
 
         guild_id = str(message.guild.id)
-        data = await counting_collection.find_one({"guild_id": guild_id})
+        data = await cached_find_one(counting_collection, {"guild_id": guild_id}, ttl=5)
         if not data or message.channel.id != data.get("channel_id"):
             return
 
