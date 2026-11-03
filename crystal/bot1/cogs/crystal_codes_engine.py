@@ -50,6 +50,7 @@ from utils.db import (
 from utils.ban_decorator import _is_user_banned, _is_server_banned
 from crystalcodes import compile_program, Interpreter, Environment, CrystalCodesRuntimeError
 from crystalcodes.compiler import GuildProgram, meta_literal
+from utils.cache import cached_find_one, invalidate
 from crystalcodes.runtime import (
     MembroObj, CanalObj, CargoObj, ServidorObj, CtxObj, MensagemObj, TicketObj,
 )
@@ -100,7 +101,7 @@ class CrystalCodesEngine(commands.Cog):
         return enabled
 
     async def _get_prefix(self, guild_id: int) -> str:
-        doc = await prefixes.find_one({"guild_id": guild_id})
+        doc = await cached_find_one(prefixes, {"guild_id": guild_id}, ttl=30)
         return (doc or {}).get("prefix", DEFAULT_PREFIX)
 
     def _get_lock(self, guild_id: int) -> asyncio.Lock:
