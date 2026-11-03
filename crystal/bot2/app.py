@@ -82,6 +82,7 @@ bot = commands.AutoShardedBot(
     intents=intents,
     help_command=None,
     shard_count=4,
+    max_messages=200,  # padrão 1000: menos mensagens em cache = menos RAM
     shard_ids=[2, 3]
 )
                
@@ -317,7 +318,20 @@ async def load_cogs():
                     except Exception as e:
                         print(f"❌ Erro em {modulo}: {e}")
 
+async def _liberar_memoria():
+    """A cada 5 min: coleta lixo e devolve páginas livres ao sistema."""
+    import gc, ctypes
+    while True:
+        await asyncio.sleep(300)
+        gc.collect()
+        try:
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+
+
 async def main():
+    asyncio.create_task(_liberar_memoria())
     async with sessao_http() as session:
         bot.session = session
         async with bot:
