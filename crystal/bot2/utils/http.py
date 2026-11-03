@@ -16,6 +16,6 @@ def sessao_http(**kwargs) -> aiohttp.ClientSession:
     global _conector, _loop
     loop = asyncio.get_running_loop()
     if _conector is None or _conector.closed or _loop is not loop:
-        _conector = aiohttp.TCPConnector(limit=100, limit_per_host=20, ttl_dns_cache=300, keepalive_timeout=30)
+        _conector = aiohttp.TCPConnector(limit=30, limit_per_host=10, ttl_dns_cache=300, keepalive_timeout=15)
         _loop = loop
     return aiohttp.ClientSession(connector=_conector, connector_owner=False, **kwargs)
