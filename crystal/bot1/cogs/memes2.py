@@ -1,3 +1,4 @@
+from utils.http import sessao_http
 import discord
 from discord import app_commands
 import discord
@@ -6,7 +7,6 @@ from discord.ext import commands
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 import asyncio
 import io
-from utils.http import sessao_http
 import aiohttp
 import re
 import os
@@ -20,7 +20,15 @@ TELA_ALT = 630   # Altura que a imagem deve ter na tela
 
 
 # --- Função Auxiliar para Obter Bytes da Imagem ---
-_SEM_VIDEO = asyncio.Semaphore(1)  # só 1 render de vídeo por vez (RAM/CPU)
+def _liberar_moviepy():
+    """Descarrega o moviepy da RAM depois de um render (ele é pesado)."""
+    import gc, sys
+    for nome in [n for n in sys.modules if n == "moviepy" or n.startswith("moviepy.")]:
+        sys.modules.pop(nome, None)
+    gc.collect()
+
+
+_SEM_VIDEO = asyncio.Semaphore(1)
 
 
 async def obter_bytes_imagem(ctx, member: discord.Member, url: str):
@@ -274,6 +282,7 @@ class Memes2(commands.Cog):
 
                 async with _SEM_VIDEO:
                     await asyncio.get_running_loop().run_in_executor(None, _renderizar_akira)
+                _liberar_moviepy()
 
                 # 4. Enviar o vídeo renderizado ao Discord
                 file = discord.File(fp=output_video_path, filename="meme_assustado.mp4")
@@ -363,6 +372,7 @@ class Memes2(commands.Cog):
                 meme_final.close()
                 os.remove(caminho_barra)
                 os.remove(caminho_out)
+                _liberar_moviepy()
 
             except Exception as e:
                 await ctx.send(f"⚠️ Ocorreu um erro ao gerar o meme: `{e}`")
