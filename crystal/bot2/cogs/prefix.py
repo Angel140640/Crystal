@@ -18,6 +18,7 @@ import unicodedata
 from typing import Optional
 
 import aiohttp
+from utils.http import sessao_http
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -146,7 +147,7 @@ async def _chamar_ia_json(system_prompt: str, user_prompt: str, max_tokens: int 
 
     for tentativa in range(2):  # 1 tentativa original + 1 retry automático em rate limit curto (RPM)
         try:
-            async with aiohttp.ClientSession() as session:
+            async with sessao_http() as session:
                 async with session.post(base_url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=45)) as resp:
                     texto_resp = await resp.text()
                     if resp.status != 200:
@@ -633,6 +634,7 @@ class Servidor(commands.Cog, name="Servidor"):
             {"$set": {"prefix": novo_prefixo}},
             upsert=True,
         )
+        invalidate(prefixes, {"guild_id": ctx.guild.id})
         await ctx.reply(f"✅ Prefixo alterado para `{novo_prefixo}`", mention_author=False)
 
     # =========================
