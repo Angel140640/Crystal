@@ -1,3 +1,4 @@
+from utils.cache import cached_find_one, invalidate
 import discord
 from discord.ext import commands, tasks
 import aiohttp 
@@ -25,7 +26,7 @@ class Eventos(commands.Cog):
         # =========================
         for user in message.mentions:
             # CORREÇÃO: Usamos 'afk_users' direto, SEM 'self.bot.db'
-            data = await afk_users.find_one({"user_id": user.id})
+            data = await cached_find_one(afk_users, {"user_id": user.id}, ttl=12)
 
             if data:
                 await message.reply(f"<:zzz:1486951569600811130> {user.name} está AFK: {data['motivo']}")
@@ -34,10 +35,11 @@ class Eventos(commands.Cog):
         # REMOVER AFK DE QUEM FALOU
         # =========================
         # CORREÇÃO: Usamos 'afk_users' direto
-        data = await afk_users.find_one({"user_id": message.author.id})
+        data = await cached_find_one(afk_users, {"user_id": message.author.id}, ttl=12)
 
         if data:
             await afk_users.delete_one({"user_id": message.author.id})
+            invalidate(afk_users, {"user_id": message.author.id})
             await message.reply("<:acenando:1487106441369223198> | Bem-vindo de volta! Você saiu do AFK.")
 
         # =========================
@@ -46,7 +48,7 @@ class Eventos(commands.Cog):
         if message.content.strip() in [f"<@{self.bot.user.id}>", f"<@!{self.bot.user.id}>"] and not message.reference:
             
             # CORREÇÃO: Usamos 'prefixes' direto
-            data = await prefixes.find_one({"guild_id": message.guild.id})
+            data = await cached_find_one(prefixes, {"guild_id": message.guild.id}, ttl=30)
             
             server_prefix = data["prefix"] if data and "prefix" in data else DEFAULT_PREFIX
 
@@ -73,7 +75,7 @@ class Eventos(commands.Cog):
         status_list = [
             f" {DEFAULT_PREFIX}crystal | Crystal ★",
             " Desenvolvido por arc4NG3Lane",
-            f" A Janja quer me colocar no Vasco 😭"
+            f" +200 Servidores!"
         ]
 
         activity = discord.ActivityType(name=status_list[self.index])
