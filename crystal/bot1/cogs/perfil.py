@@ -29,6 +29,7 @@ from discord.ext import commands
 from discord import app_commands
 from PIL import Image, ImageDraw, ImageFont, ImageChops, ImageOps
 import asyncio
+from utils.http import sessao_http
 import aiohttp
 import io
 import random
@@ -243,7 +244,7 @@ def _desenhar_texto(canvas, pos, texto, fonte, fill):
 
 
 async def _baixar_bytes(url: str) -> bytes:
-    async with aiohttp.ClientSession() as session:
+    async with sessao_http() as session:
         async with session.get(url) as resp:
             return await resp.read()
 
