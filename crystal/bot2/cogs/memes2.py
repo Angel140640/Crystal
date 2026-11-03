@@ -3,7 +3,7 @@ from discord import app_commands
 import discord
 from discord import app_commands
 from discord.ext import commands
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 import asyncio
 import io
 import aiohttp
@@ -68,6 +68,40 @@ async def obter_bytes_imagem(ctx, member: discord.Member, url: str):
     return await ctx.author.display_avatar.with_format("png").with_size(256).read()
 
 
+# --- Meme "pedra": o rosto do cara vira a foto de perfil ---
+PEDRA_BASE = "images/pedra.jpg"
+PEDRA_CENTRO = (506, 454)      # centro da cabeça no meme
+PEDRA_RAIOS = (168, 194)       # meia-largura / meia-altura da elipse
+PEDRA_ANGULO = 18              # inclinação da cabeça (graus, horário)
+
+
+def _montar_pedra(image_bytes: bytes) -> io.BytesIO:
+    """Cola a imagem do usuário (elipse inclinada) sobre o rosto do meme. (síncrono — rode em thread)"""
+    base = Image.open(PEDRA_BASE).convert("RGBA")
+    W, H = base.size
+    cx, cy = PEDRA_CENTRO
+    rx, ry = PEDRA_RAIOS
+
+    rosto = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+    rosto = ImageOps.fit(rosto, (rx * 2, ry * 2), Image.LANCZOS)
+    rosto = rosto.rotate(-PEDRA_ANGULO, expand=True, resample=Image.BICUBIC)
+
+    # máscara elíptica (supersampling 2x + leve desfoque = borda suave)
+    mascara = Image.new("L", (W * 2, H * 2), 0)
+    ImageDraw.Draw(mascara).ellipse(((cx - rx) * 2, (cy - ry) * 2, (cx + rx) * 2, (cy + ry) * 2), fill=255)
+    mascara = mascara.rotate(-PEDRA_ANGULO, center=(cx * 2, cy * 2)).resize((W, H), Image.LANCZOS)
+    mascara = mascara.filter(ImageFilter.GaussianBlur(1.2))
+
+    camada = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    camada.paste(rosto, (int(cx - rosto.width / 2), int(cy - rosto.height / 2)), rosto)
+    base.paste(camada, (0, 0), mascara)
+
+    buf = io.BytesIO()
+    base.convert("RGB").save(buf, format="PNG")
+    buf.seek(0)
+    return buf
+
+
 class Memes2(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -87,7 +121,8 @@ class Memes2(commands.Cog):
             title="2° Lista de memes:",
             description=(
                 "/memes2 ata — Gere um meme da Mônica 'ATA'\n"
-                "/memes2 akira — Gere um meme onde o Kaneda se assusta!\n\n"
+                "/memes2 akira — Gere um meme onde o Kaneda se assusta!\n"
+                "/memes2 pedra — Coloque a sua cara no meme da pedra\n\n"
             ),
             color=discord.Color.blurple(),
         )
@@ -140,6 +175,29 @@ class Memes2(commands.Cog):
             except Exception as e:
                 await ctx.send(f"❌ Ocorreu um erro interno ao processar a imagem: {e}")
                 print(f"[ERRO] comando_ata: {e}")  # Para debug no console
+
+
+    # --- Comando PEDRA ---
+    @memes2.command(
+        name="pedra",
+        description="Coloque a sua cara (ou a de outro membro) no meme da pedra",
+    )
+    @not_banned()
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def comando_pedra(self, ctx, member: discord.User = None, *, url: str = None):
+        async with ctx.typing():
+            image_bytes = await obter_bytes_imagem(ctx, member, url)
+            if not image_bytes:
+                return
+            if not os.path.exists(PEDRA_BASE):
+                return await ctx.send("❌ Erro técnico: a imagem base 'pedra.jpg' não foi encontrada no servidor.")
+            try:
+                # Pillow roda numa thread: o bot continua respondendo enquanto a imagem é montada
+                buf = await asyncio.to_thread(_montar_pedra, image_bytes)
+                await ctx.reply(file=discord.File(buf, filename="pedra.png"), mention_author=False)
+            except Exception as e:
+                await ctx.send(f"❌ Ocorreu um erro interno ao processar a imagem: {e}")
+                print(f"[ERRO] comando_pedra: {e}")
 
 
     @memes2.command(
