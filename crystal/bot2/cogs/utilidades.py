@@ -1,3 +1,5 @@
+from utils.cache import cached_find_one, invalidate
+from utils.http import sessao_http
 import discord
 from discord.ext import commands, tasks
 from discord import app_commands
@@ -431,7 +433,7 @@ class Utilidades(commands.Cog):
         }
         extras_resultado = {}
         try:
-            async with aiohttp.ClientSession() as session:
+            async with sessao_http() as session:
                 for chave, (label, url) in extras_urls.items():
                     inicio = time.perf_counter()
                     try:
@@ -793,6 +795,7 @@ class Utilidades(commands.Cog):
             {"$set": {"motivo": motivo, "timestamp": int(time.time())}},
             upsert=True
         )
+        invalidate(afk_users, {"user_id": ctx.author.id})
         await ctx.reply(f"😴 {ctx.author.mention} entrou em AFK: **{motivo}**")
 
     @commands.hybrid_command(name="lembrete", description="「 Utilitário 」Criar um lembrete", aliases=["post_it", "criar_lembrete"])
@@ -1117,7 +1120,7 @@ class Utilidades(commands.Cog):
             return
         if message.flags.crossposted:
             return
-        if not await publicacao_auto.find_one({"guild_id": message.guild.id, "channel_id": canal.id}):
+        if not await cached_find_one(publicacao_auto, {"guild_id": message.guild.id, "channel_id": canal.id}, ttl=20):
             return
         if not canal.permissions_for(message.guild.me).manage_messages and message.author.id != self.bot.user.id:
             return
