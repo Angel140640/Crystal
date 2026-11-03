@@ -765,7 +765,7 @@ class Temps(commands.Cog):
         if not interaction.user.guild_permissions.manage_roles:
             return await erro(interaction, "Você precisa da permissão **Gerenciar Cargos**.")
         itens = await self.col_roles.find(
-            {"guild_id": interaction.guild_id, "user_id": usuario.id}).to_list(None)
+            {"guild_id": interaction.guild_id, "user_id": usuario.id}).to_list(500)
         if not itens:
             return await erro(interaction, f"{usuario.mention} não tem nenhum cargo temporário.")
         await interaction.response.defer()
