@@ -7,6 +7,7 @@ import re
 from utils.ban_decorator import not_banned
 from utils.base_view import CrystalView
 from utils.db import parcerias_col, logs_parcerias_col
+from utils.cache import cached_find_one, invalidate
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -293,7 +294,7 @@ class Parcerias(commands.Cog):
         if message.author.bot or not message.guild or not message.content.strip():
             return
 
-        data = await parcerias_col.find_one({"guild_id": message.guild.id})
+        data = await cached_find_one(parcerias_col, {"guild_id": message.guild.id}, ttl=20)
         if not data or not data.get("status") or not data.get("canal_id"):
             return
 
