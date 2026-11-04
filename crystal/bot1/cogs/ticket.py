@@ -122,7 +122,9 @@ class _PersistentPanelView(CrystalView):
         super().__init__(timeout=None)
 
 
-def _build_panel_view(panel_data: dict, guild_id: int, panel_id: str = "legacy") -> discord.ui.View:
+def _build_panel_view(panel_data: dict, guild_id: int, panel_id: str = "legacy", idv: int = 1) -> discord.ui.View:
+    """idv=1: custom_id baseado no label (painéis antigos). idv=2: baseado na posição,
+    sempre único e estável (painéis novos)."""
     panel_type = panel_data.get("panel_type", "buttons")
     if panel_type == "select":
         view = _PersistentPanelView()
@@ -132,12 +134,14 @@ def _build_panel_view(panel_data: dict, guild_id: int, panel_id: str = "legacy")
         return view
     else:
         view = _PersistentPanelView()
-        for btn_data in panel_data.get("buttons", []):
+        for pos, btn_data in enumerate(panel_data.get("buttons", [])[:25]):
+            cid = (f"ticket_btn_{guild_id}_{panel_id}_{pos}" if idv >= 2
+                   else f"ticket_btn_{guild_id}_{panel_id}_{btn_data['label'][:20]}")
             btn = discord.ui.Button(
                 label=btn_data["label"][:80],
                 style=discord.ButtonStyle.blurple,
                 emoji=btn_data.get("emoji") or None,
-                custom_id=f"ticket_btn_{guild_id}_{panel_id}_{btn_data['label'][:20]}",
+                custom_id=cid[:100],
             )
 
             async def _cb(interaction: discord.Interaction, _cat=btn_data.get("categoria"), _label=btn_data["label"]):
@@ -151,10 +155,20 @@ def _build_panel_view(panel_data: dict, guild_id: int, panel_id: str = "legacy")
 class _TicketPanelSelect(discord.ui.Select):
     def __init__(self, options: list[dict], guild_id: int, panel_id: str = "legacy"):
         self.guild_id = guild_id
+        usados: set = set()
+
+        def _valor_unico(rotulo: str) -> str:
+            v, i = rotulo[:100], 2
+            while v in usados:
+                sufixo = f" ({i})"
+                v, i = rotulo[:100 - len(sufixo)] + sufixo, i + 1
+            usados.add(v)
+            return v
+
         opts = [
             discord.SelectOption(
                 label=o["label"][:100],
-                value=o["label"][:100],
+                value=_valor_unico(o["label"]),
                 emoji=o.get("emoji") or "🎫",
                 description=(o.get("description") or "")[:100] or None,
             )
@@ -446,13 +460,14 @@ class PanelBuilderView(CrystalView):
 
         panel_data = self.state.to_dict()
         panel_id = secrets.token_hex(4)
-        pv = _build_panel_view(panel_data, interaction.guild_id, panel_id)
+        pv = _build_panel_view(panel_data, interaction.guild_id, panel_id, idv=2)
         msg = await interaction.channel.send(embed=self.state.to_embed(), view=pv)
 
         await ticket_config.update_one(
             {"guild_id": interaction.guild_id},
             {"$push": {"paineis": {
                 "id": panel_id,
+                "idv": 2,
                 "panel": panel_data,
                 "channel_id": interaction.channel_id,
                 "message_id": msg.id,
@@ -778,12 +793,14 @@ class Tickets(commands.Cog):
         cfg = await ticket_config.find_one({"guild_id": interaction.guild_id}) or {}
         panel = None
         panel_id = "legacy"
+        eh_novo = False
 
         # Procura primeiro nos painéis novos (múltiplos), casando pelo message_id.
         for entrada in cfg.get("paineis", []):
             if entrada.get("message_id") == message.id:
                 panel = entrada.get("panel")
                 panel_id = entrada.get("id", "legacy")
+                eh_novo = True
                 break
 
         # Se não achou ali, tenta o painel legado (só existe 1 por servidor).
@@ -798,7 +815,9 @@ class Tickets(commands.Cog):
                 ephemeral=True,
             )
 
-        new_view = _build_panel_view(panel, interaction.guild_id, panel_id)
+        # Reconstrói já com custom_ids novos (idv=2: por posição, sempre únicos)
+        # e grava isso, assim o painel não precisa mais ser corrigido depois.
+        new_view = _build_panel_view(panel, interaction.guild_id, panel_id, idv=2 if eh_novo else 1)
         try:
             await message.edit(view=new_view)
         except discord.Forbidden:
@@ -807,6 +826,11 @@ class Tickets(commands.Cog):
             return await interaction.followup.send(f"❌ Erro ao editar a mensagem: {e}", ephemeral=True)
 
         self.bot.add_view(new_view, message_id=message.id)
+        if eh_novo:
+            await ticket_config.update_one(
+                {"guild_id": interaction.guild_id, "paineis.id": panel_id},
+                {"$set": {"paineis.$.idv": 2}},
+            )
 
         # Aproveita e grava channel_id/message_id do painel legado, se ainda
         # não estiverem salvos — assim remoções futuras já acham a mensagem.
@@ -832,7 +856,7 @@ class Tickets(commands.Cog):
                     panel = entrada.get("panel")
                     if panel:
                         panel_id = entrada.get("id", "legacy")
-                        view = _build_panel_view(panel, guild_id, panel_id)
+                        view = _build_panel_view(panel, guild_id, panel_id, entrada.get("idv", 1))
                         self.bot.add_view(view)
                         registrados += 1
                         custom_ids = [i.custom_id for i in view.children]
