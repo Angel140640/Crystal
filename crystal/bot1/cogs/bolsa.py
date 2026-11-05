@@ -313,7 +313,7 @@ def indice(precos: dict) -> float:
 # PARSE / FORMATAÇÃO
 # ─────────────────────────────────────────────────────────────────────────────
 _TUDO = {"tudo", "all", "max", "maximo", "máximo", "todas", "todos"}
-_SUFIXOS = {"k": 1000, "mil": 1000, "m": 1_000_000, "mi": 1_000_000}
+from utils.valor import SUFIXOS as _SUFIXOS, SUFIXOS_RE as _SUF_RE
 _ERRO_QTD = "❌ Quantidade inválida. Exemplos: `10`, `1k`, `50%`, `tudo`."
 
 
@@ -335,7 +335,7 @@ def parse_qtd(texto: str, maximo: int) -> int:
         if not (0 < pct <= 100):
             raise BolsaErro("❌ A porcentagem precisa estar entre 0 e 100.")
         return int(maximo * pct / 100)
-    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)(k|mil|mi|m)?", t) or re.fullmatch(r"(\d{1,3}(?:\.\d{3})+)()", t)
+    m = re.fullmatch(rf"(\d+(?:[.,]\d+)?)({_SUF_RE})?", t) or re.fullmatch(r"(\d{1,3}(?:\.\d{3})+)()", t)
     if not m:
         raise BolsaErro(_ERRO_QTD)
     num, suf = m.group(1), m.group(2)
