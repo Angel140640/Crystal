@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from utils.valor import Valor, ValorT, parse_valor, SUFIXOS, SUFIXOS_RE
 import discord
 from discord.ext import commands, tasks
 from utils.db import (
@@ -734,8 +735,12 @@ class AdminCommands(commands.Cog):
     # RUBI
     # =========================
     @cmdadmin.command(name="rubi")
-    async def cmdadmin_rubi(self, ctx: commands.Context, user_id: int, modo: str, quantidade: int):
+    async def cmdadmin_rubi(self, ctx: commands.Context, user_id: int, modo: str, quantidade: str):
         modo = modo.lower()
+        _q = parse_valor(quantidade, minimo=0)
+        if _q is None:
+            return await ctx.reply("❌ Quantidade inválida. Exemplos: `500`, `1k`, `1kk`, `1m`, `1bi`.", mention_author=False)
+        quantidade = _q
 
         user = await economy.find_one({"user_id": user_id})
         if not user:
