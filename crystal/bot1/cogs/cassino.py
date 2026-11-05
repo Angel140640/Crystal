@@ -9,6 +9,7 @@ import random
 import asyncio
 import io
 
+from utils.valor import Valor, ValorT, parse_valor, SUFIXOS, SUFIXOS_RE
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -774,7 +775,7 @@ class Cassino(commands.Cog):
     @not_banned()
     @commands.cooldown(1, CASSINO_COOLDOWN_SEGUNDOS, commands.BucketType.user)
     @app_commands.describe(aposta="Quantidade de Rubis para apostar")
-    async def cassino_blackjack(self, ctx: commands.Context, aposta: int):
+    async def cassino_blackjack(self, ctx: commands.Context, aposta: Valor):
         if not await _validar_aposta(ctx, aposta):
             return
         if not await _deduzir_aposta(ctx.author.id, aposta):
@@ -840,7 +841,7 @@ class Cassino(commands.Cog):
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @commands.cooldown(1, CASSINO_COOLDOWN_SEGUNDOS, commands.BucketType.user)
     @app_commands.describe(aposta="Quantidade de Rubis para apostar")
-    async def cassino_coinflip(self, ctx: commands.Context, aposta: int):
+    async def cassino_coinflip(self, ctx: commands.Context, aposta: Valor):
         if not await _validar_aposta(ctx, aposta):
             return
         if not await _deduzir_aposta(ctx.author.id, aposta):
@@ -884,7 +885,7 @@ class Cassino(commands.Cog):
     async def cassino_mines(
         self,
         ctx: commands.Context,
-        aposta: int,
+        aposta: Valor,
         minas: int = 3,
     ):
         if not 1 <= minas <= 16:
@@ -922,7 +923,7 @@ class Cassino(commands.Cog):
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @commands.cooldown(1, CASSINO_COOLDOWN_SEGUNDOS, commands.BucketType.user)
     @app_commands.describe(aposta="Quantidade de Rubis para apostar")
-    async def cassino_slot(self, ctx: commands.Context, aposta: int):
+    async def cassino_slot(self, ctx: commands.Context, aposta: Valor):
         if not await _validar_aposta(ctx, aposta):
             return
         if not await _deduzir_aposta(ctx.author.id, aposta):
