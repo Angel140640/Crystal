@@ -1,8 +1,6 @@
 import discord
 from discord.ext import commands
-from discord import app_commands
 from utils.db import welcome_db, leave_db
-from utils.ban_decorator import not_banned
 
 
 def _apply(text: str, member: discord.Member) -> str:
@@ -111,129 +109,6 @@ class Entrada(commands.Cog):
                     await channel.send(content=text, embed=embed)
                 except Exception:
                     pass
-
-    # =========================
-    # PLACEHOLDERS (standalone)
-    # =========================
-    @commands.hybrid_command(name="placeholders", description="「 W&L 」Mostra as variáveis disponíveis para mensagens", aliases=["variavel", "variaveis", "placeholder"])
-    @not_banned()
-    async def placeholders(self, ctx: commands.Context):
-        embed = discord.Embed(
-            title="📋 Variáveis (Placeholders)",
-            description=(
-                "Use estas variáveis nas mensagens de boas-vindas, saída e level-up:\n\n"
-                "`{user}` → Menção do usuário\n"
-                "`{user.name}` → Nome do usuário\n"
-                "`{user.id}` → ID do usuário\n"
-                "`{user.tag}` → Tag completa (Nome#0000)\n"
-                "`{guild}` → Nome do servidor\n"
-                "`{guild.id}` → ID do servidor\n"
-                "`{guild.size}` → Quantidade de membros\n"
-                "`{members}` → Quantidade de membros\n"
-                "`{level}` → Nível atingido *(somente para XP)*"
-            ),
-            color=discord.Color.blurple(),
-        )
-        await ctx.reply(embed=embed, ephemeral=True)
-
-    # =========================
-    # GRUPO: ENTRADA
-    # =========================
-    @commands.hybrid_group(
-        name="entrada",
-        description="「 W&L 」Comandos de boas-vindas",
-        aliases=["welcome", "boasvindas", "bv"],
-        invoke_without_command=True
-    )
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def entrada(self, ctx: commands.Context):
-        embed = discord.Embed(
-            title="👋 Comandos de Entrada",
-            description=(
-                "`/entrada configurar` — Configura o sistema de boas-vindas\n"
-                "`/entrada remover` — Remove a configuração de boas-vindas\n"
-            ),
-            color=discord.Color.green()
-        )
-        await ctx.reply(embed=embed, mention_author=False)
-
-    @entrada.command(name="configurar", description="「 W&L 」Configura o sistema de boas-vindas", aliases=["set", "config", "setup"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(canal="Canal onde a mensagem será enviada", mensagem="Mensagem de boas-vindas")
-    async def entrada_configurar(self, ctx: commands.Context, canal: discord.TextChannel, *, mensagem: str = "Bem-vindo ao **{guild}**, {user}! 🎉 Você é o membro #{members}."):
-        await welcome_db.update_one(
-            {"guild_id": ctx.guild.id},
-            {"$set": {"enabled": True, "channel_id": canal.id, "message": mensagem, "mode": "text"}},
-            upsert=True,
-        )
-        embed = discord.Embed(
-            title="✅ Boas-vindas configuradas",
-            description=f"**Canal:** {canal.mention}\n**Mensagem:** {mensagem}\n\nUse `/placeholders` para ver as variáveis disponíveis.",
-            color=discord.Color.green()
-        )
-        await ctx.reply(embed=embed, ephemeral=True)
-
-    @entrada.command(name="remover", description="「 W&L 」Remove a configuração de boas-vindas", aliases=["remove", "delete", "deletar"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def entrada_remover(self, ctx: commands.Context):
-        result = await welcome_db.delete_one({"guild_id": ctx.guild.id})
-        if result.deleted_count:
-            await ctx.reply("✅ Sistema de boas-vindas removido.", ephemeral=True)
-        else:
-            await ctx.reply("❌ Nenhuma configuração encontrada.", ephemeral=True)
-
-    # =========================
-    # GRUPO: SAIDA
-    # =========================
-    @commands.hybrid_group(
-        name="saida",
-        description="「 W&L 」Comandos de saída",
-        aliases=["leave", "tchau"],
-        invoke_without_command=True
-    )
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def saida(self, ctx: commands.Context):
-        embed = discord.Embed(
-            title="🚪 Comandos de Saída",
-            description=(
-                "`/saida configurar` — Configura a mensagem de saída\n"
-                "`/saida remover` — Remove a configuração de saída\n"
-            ),
-            color=discord.Color.orange()
-        )
-        await ctx.reply(embed=embed, mention_author=False)
-
-    @saida.command(name="configurar", description="「 W&L 」Configura a mensagem de saída", aliases=["set", "config", "setup"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(canal="Canal onde a mensagem será enviada", mensagem="Mensagem de saída")
-    async def saida_configurar(self, ctx: commands.Context, canal: discord.TextChannel, *, mensagem: str = "**{user.name}** saiu do servidor. Ficamos com {members} membros."):
-        await leave_db.update_one(
-            {"guild_id": ctx.guild.id},
-            {"$set": {"enabled": True, "channel_id": canal.id, "message": mensagem, "mode": "text"}},
-            upsert=True,
-        )
-        embed = discord.Embed(
-            title="✅ Mensagem de saída configurada",
-            description=f"**Canal:** {canal.mention}\n**Mensagem:** {mensagem}",
-            color=discord.Color.green()
-        )
-        await ctx.reply(embed=embed, ephemeral=True)
-
-    @saida.command(name="remover", description="「 W&L 」Remove a configuração de saída", aliases=["remove", "delete", "deletar"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def saida_remover(self, ctx: commands.Context):
-        result = await leave_db.delete_one({"guild_id": ctx.guild.id})
-        if result.deleted_count:
-            await ctx.reply("✅ Sistema de saída removido.", ephemeral=True)
-        else:
-            await ctx.reply("❌ Nenhuma configuração encontrada.", ephemeral=True)
-
 
 async def setup(bot):
     await bot.add_cog(Entrada(bot))
