@@ -13,7 +13,6 @@ import re
 import json
 import time
 import asyncio
-import secrets
 import unicodedata
 from typing import Optional
 
@@ -28,7 +27,6 @@ from utils.db import prefixes, server_backups_col
 from utils.vip_decorator import is_server_premium
 from utils.base_view import CrystalView
 from utils import evento as ev
-from utils.cache import cached_find_one, invalidate
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONSTANTES
@@ -609,7 +607,7 @@ class Servidor(commands.Cog, name="Servidor"):
                 f"**Prefixo atual:** `{atual}`\n"
                 f"**Premium de servidor:** {'✅ Ativo' if premium else '❌ Inativo'}\n"
                 f"**Backups:** `{qtd_backups}/{limite_backup}`\n\n"
-                "Use `/servidor prefixo <novo>` para trocar o prefixo.\n"
+                "Troque o prefixo em **crystalbot.xyz/dashboard**.\n"
                 "Use `/servidor criar` para gerar canais/cargos com IA.\n"
                 "Use `/servidor backup` para gerenciar backups.\n"
                 "Use `/servidor ícone` e `/servidor banner` para ver ou trocar a identidade visual.\n"
@@ -622,21 +620,6 @@ class Servidor(commands.Cog, name="Servidor"):
     # =========================
     # /servidor prefixo
     # =========================
-    @servidor.command(name="prefixo", description="「 Configurações 」Altera o prefixo do bot neste servidor", aliases=["prefix", "configurar", "set"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(novo_prefixo="Selecione o novo prefixo do seu servidor!")
-    async def servidor_prefixo(self, ctx: commands.Context, novo_prefixo: str):
-        if len(novo_prefixo) > 5:
-            return await ctx.reply("❌ O prefixo não pode ter mais de 5 caracteres.", mention_author=False)
-
-        await prefixes.update_one(
-            {"guild_id": ctx.guild.id},
-            {"$set": {"prefix": novo_prefixo}},
-            upsert=True,
-        )
-        invalidate(prefixes, {"guild_id": ctx.guild.id})
-        await ctx.reply(f"✅ Prefixo alterado para `{novo_prefixo}`", mention_author=False)
 
     # =========================
     # /servidor ícone  |  /servidor banner
