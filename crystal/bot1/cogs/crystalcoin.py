@@ -242,7 +242,7 @@ def proximo_estado(m: dict, rnd: random.Random, log_ret_forcado: Optional[float]
 # PARSE / FORMATAÇÃO
 # ─────────────────────────────────────────────────────────────────────────────
 _TUDO = {"tudo", "all", "max", "maximo", "máximo", "todos", "todas"}
-_SUFIXOS = {"k": 10 ** 3, "mil": 10 ** 3, "m": 10 ** 6, "mi": 10 ** 6, "b": 10 ** 9, "bi": 10 ** 9}
+from utils.valor import SUFIXOS as _SUFIXOS, SUFIXOS_RE as _SUF_RE
 
 
 _ERRO_VALOR = "❌ Valor inválido. Exemplos: `5000`, `5k`, `50%`, `tudo`."
@@ -285,7 +285,7 @@ def parse_quantia(texto: str, maximo: int, casas: int) -> int:
                 raise MercadoErro("❌ A porcentagem precisa estar entre 0 e 100.")
             return int(Decimal(maximo) * pct / 100)
 
-        m = re.fullmatch(r"([\d.,]+?)(k|mil|mi|m|bi|b)?", t)
+        m = re.fullmatch(rf"([\d.,]+?)({_SUF_RE})?", t)
         if not m:
             raise MercadoErro("❌ Valor inválido. Exemplos: `5000`, `5k`, `50%`, `tudo`.")
         num, suf = m.group(1), m.group(2)
