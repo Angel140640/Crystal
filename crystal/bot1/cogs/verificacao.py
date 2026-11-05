@@ -22,13 +22,11 @@ Doc `verificacao`:
 
 import asyncio
 import io
-import json
 import os
 import random
 import time
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -75,54 +73,6 @@ def _cor_int(valor, fallback=COR) -> int:
         return int(h, 16) if len(h) == 6 else fallback
     except ValueError:
         return fallback
-
-
-def normalizar_mensagem(dados):
-    """Aceita o JSON do /criar embed (`{"embeds":[...]}`), do /criar container
-    (`{"containers":[...]}`) ou um embed solto. Retorna (mensagem, erro)."""
-    if isinstance(dados, str):
-        try:
-            dados = json.loads(dados)
-        except json.JSONDecodeError as e:
-            return None, f"JSON inválido: {e}"
-    if not isinstance(dados, dict):
-        return None, "O JSON precisa ser um objeto."
-
-    if isinstance(dados.get("containers"), list) and dados["containers"]:
-        containers = []
-        for c in dados["containers"][:3]:
-            if not isinstance(c, dict):
-                continue
-            blocos = [b for b in (c.get("blocks") or []) if isinstance(b, dict)][:20]
-            containers.append({"accent_color": c.get("accent_color", "#5865F2"), "blocks": blocos})
-        if not containers:
-            return None, "Nenhum container válido no JSON."
-        return {"tipo": "container", "containers": containers}, None
-
-    itens = dados.get("embeds") if isinstance(dados.get("embeds"), list) else None
-    if itens is None and any(k in dados for k in ("title", "description", "fields", "image")):
-        itens = [dados]
-    if not itens:
-        return None, "Não achei `embeds` nem `containers` nesse JSON."
-    embeds = []
-    for e in itens[:3]:
-        if not isinstance(e, dict):
-            continue
-        embeds.append({
-            "title": str(e.get("title", ""))[:256],
-            "description": str(e.get("description", ""))[:4000],
-            "color": e.get("color") or "#5865F2",
-            "footer": str(e.get("footer", ""))[:2048],
-            "footer_icon": str(e.get("footer_icon", "")),
-            "thumbnail": str(e.get("thumbnail", "")),
-            "image": str(e.get("image", "")),
-            "author_name": str(e.get("author_name", ""))[:256],
-            "author_icon": str(e.get("author_icon", "")),
-            "fields": [f for f in (e.get("fields") or []) if isinstance(f, dict)][:25],
-        })
-    if not embeds:
-        return None, "Nenhum embed válido no JSON."
-    return {"tipo": "embed", "embeds": embeds}, None
 
 
 def _embed_rest(e: dict) -> dict:
@@ -419,171 +369,6 @@ def _papel_ok(guild: discord.Guild, role: discord.Role):
     return None
 
 
-class _ModoSelect(discord.ui.Select):
-    def __init__(self, atual: str):
-        super().__init__(
-            placeholder="Modo de verificação",
-            row=0,
-            options=[discord.SelectOption(label=n, value=k, emoji=e, description=d[:100], default=(k == atual))
-                     for k, (e, n, d) in MODOS.items()],
-        )
-
-    async def callback(self, interaction: discord.Interaction):
-        await verificacao.update_one({"guild_id": interaction.guild_id}, {"$set": {"modo": self.values[0]}}, upsert=True)
-        await self.view.atualizar(interaction)
-
-
-class _CanalSelect(discord.ui.ChannelSelect):
-    def __init__(self):
-        super().__init__(placeholder="Canal onde o painel será enviado", row=1,
-                         channel_types=[discord.ChannelType.text, discord.ChannelType.news])
-
-    async def callback(self, interaction: discord.Interaction):
-        await verificacao.update_one({"guild_id": interaction.guild_id}, {"$set": {"canal_id": self.values[0].id}}, upsert=True)
-        await self.view.atualizar(interaction)
-
-
-class _CargoSelect(discord.ui.RoleSelect):
-    def __init__(self):
-        super().__init__(placeholder="Cargo dado ao se verificar", row=2)
-
-    async def callback(self, interaction: discord.Interaction):
-        role = self.values[0]
-        motivo = _papel_ok(interaction.guild, role)
-        if motivo:
-            return await interaction.response.send_message(f"❌ {motivo}", ephemeral=True)
-        await verificacao.update_one({"guild_id": interaction.guild_id}, {"$set": {"cargo_id": role.id}}, upsert=True)
-        await self.view.atualizar(interaction)
-
-
-class _CargoRemoverSelect(discord.ui.RoleSelect):
-    def __init__(self):
-        super().__init__(placeholder="Cargo removido ao se verificar (opcional)", row=3, min_values=0, max_values=1)
-
-    async def callback(self, interaction: discord.Interaction):
-        if not self.values:
-            await verificacao.update_one({"guild_id": interaction.guild_id}, {"$unset": {"cargo_remover_id": ""}}, upsert=True)
-        else:
-            role = self.values[0]
-            motivo = _papel_ok(interaction.guild, role)
-            if motivo:
-                return await interaction.response.send_message(f"❌ {motivo}", ephemeral=True)
-            await verificacao.update_one({"guild_id": interaction.guild_id}, {"$set": {"cargo_remover_id": role.id}}, upsert=True)
-        await self.view.atualizar(interaction)
-
-
-class MensagemModal(discord.ui.Modal, title="📝 Mensagem do painel"):
-    titulo = discord.ui.TextInput(label="Título", max_length=256, required=False)
-    descricao = discord.ui.TextInput(label="Descrição", style=discord.TextStyle.paragraph, max_length=2000, required=False)
-    cor = discord.ui.TextInput(label="Cor (hex)", placeholder="#5865F2", max_length=7, required=False)
-    imagem = discord.ui.TextInput(label="Imagem (URL, opcional)", max_length=500, required=False)
-    rodape = discord.ui.TextInput(label="Rodapé (opcional)", max_length=200, required=False)
-
-    def __init__(self, painel: "PainelView", cfg: dict):
-        super().__init__()
-        self.painel = painel
-        msg = cfg.get("mensagem") or MENSAGEM_PADRAO
-        e = (msg.get("embeds") or [{}])[0] if msg.get("tipo") == "embed" else {}
-        self.titulo.default = e.get("title", "")[:256] or None
-        self.descricao.default = e.get("description", "")[:2000] or None
-        self.cor.default = e.get("color", "#5865F2")
-        self.imagem.default = e.get("image", "") or None
-        self.rodape.default = e.get("footer", "") or None
-
-    async def on_submit(self, interaction: discord.Interaction):
-        img = self.imagem.value.strip()
-        if img and not img.startswith(("http://", "https://")):
-            return await interaction.response.send_message("❌ A imagem precisa ser uma URL http(s).", ephemeral=True)
-        msg = {"tipo": "embed", "embeds": [{
-            "title": self.titulo.value, "description": self.descricao.value,
-            "color": self.cor.value.strip() or "#5865F2", "image": img, "footer": self.rodape.value,
-        }]}
-        await verificacao.update_one({"guild_id": interaction.guild_id}, {"$set": {"mensagem": msg}}, upsert=True)
-        await self.painel.atualizar(interaction)
-
-
-class JsonModal(discord.ui.Modal, title="📥 Importar JSON do /criar"):
-    dados = discord.ui.TextInput(label="JSON de embed ou container", style=discord.TextStyle.paragraph, max_length=4000)
-
-    def __init__(self, painel: "PainelView"):
-        super().__init__()
-        self.painel = painel
-
-    async def on_submit(self, interaction: discord.Interaction):
-        msg, erro = normalizar_mensagem(self.dados.value)
-        if erro:
-            return await interaction.response.send_message(f"❌ {erro}", ephemeral=True)
-        await verificacao.update_one({"guild_id": interaction.guild_id}, {"$set": {"mensagem": msg}}, upsert=True)
-        await self.painel.atualizar(interaction)
-
-
-class PainelView(CrystalView):
-    def __init__(self, cog: "Verificacao", owner_id: int, cfg: dict):
-        super().__init__(timeout=900)
-        self.cog, self.owner_id, self.cfg = cog, owner_id, cfg
-        self.add_item(_ModoSelect(cfg.get("modo", "botao")))
-        self.add_item(_CanalSelect())
-        self.add_item(_CargoSelect())
-        self.add_item(_CargoRemoverSelect())
-        self._ajustar_toggle()
-
-    def _ajustar_toggle(self):
-        if self.cfg.get("ativo"):
-            self.btn_toggle.label, self.btn_toggle.style, self.btn_toggle.emoji = "Desativar", discord.ButtonStyle.danger, "⏹️"
-        else:
-            self.btn_toggle.label, self.btn_toggle.style, self.btn_toggle.emoji = "Ativar", discord.ButtonStyle.success, "▶️"
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.owner_id:
-            await interaction.response.send_message("❌ Só quem abriu o painel pode usá-lo.", ephemeral=True)
-            return False
-        return await super().interaction_check(interaction)
-
-    async def atualizar(self, interaction: discord.Interaction):
-        self.cfg = await verificacao.find_one({"guild_id": interaction.guild_id}) or {}
-        self.clear_items()
-        self.add_item(_ModoSelect(self.cfg.get("modo", "botao")))
-        self.add_item(_CanalSelect())
-        self.add_item(_CargoSelect())
-        self.add_item(_CargoRemoverSelect())
-        for b in (self.btn_msg, self.btn_json, self.btn_toggle, self.btn_enviar):
-            self.add_item(b)
-        self._ajustar_toggle()
-        self.message = interaction.message
-        await interaction.response.edit_message(embed=embed_status(self.cfg, interaction.guild), view=self)
-
-    @discord.ui.button(label="Mensagem", emoji="📝", style=discord.ButtonStyle.secondary, row=4)
-    async def btn_msg(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(MensagemModal(self, self.cfg))
-
-    @discord.ui.button(label="Importar JSON", emoji="📥", style=discord.ButtonStyle.secondary, row=4)
-    async def btn_json(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(JsonModal(self))
-
-    @discord.ui.button(label="Ativar", emoji="▶️", style=discord.ButtonStyle.success, row=4)
-    async def btn_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
-        cfg = await verificacao.find_one({"guild_id": interaction.guild_id}) or {}
-        if not cfg.get("ativo"):
-            erro = self.cog.pode_ativar(interaction.guild, cfg)
-            if erro:
-                return await interaction.response.send_message(f"❌ {erro}", ephemeral=True)
-        await verificacao.update_one({"guild_id": interaction.guild_id}, {"$set": {"ativo": not cfg.get("ativo")}}, upsert=True)
-        await self.atualizar(interaction)
-
-    @discord.ui.button(label="Enviar painel", emoji="📤", style=discord.ButtonStyle.primary, row=4)
-    async def btn_enviar(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer(ephemeral=True)
-        cfg = await verificacao.find_one({"guild_id": interaction.guild_id}) or {}
-        ok, texto = await self.cog.enviar_painel(interaction.guild, cfg)
-        await interaction.followup.send(("✅ " if ok else "❌ ") + texto, ephemeral=True)
-        if ok:
-            self.cfg = await verificacao.find_one({"guild_id": interaction.guild_id}) or {}
-            try:
-                await interaction.message.edit(embed=embed_status(self.cfg, interaction.guild), view=self)
-            except discord.HTTPException:
-                pass
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Cog
 # ─────────────────────────────────────────────────────────────────────────────
@@ -658,53 +443,13 @@ class Verificacao(commands.Cog):
         e = discord.Embed(
             title="🛡️ Verificação",
             description=(
-                "`/verificação painel` — abre o painel de configuração\n"
-                "`/verificação ativar` — ativa o sistema\n"
-                "`/verificação desativar` — desativa o sistema\n"
-                "`/verificação status` — mostra o estado atual"
+                "`/verificação status` — mostra o estado atual\n"
+                "⚙️ Configure, ative e envie o painel em **crystalbot.xyz/dashboard**"
             ),
             color=COR,
         )
         await ctx.reply(embed=e, ephemeral=True, mention_author=False)
 
-    @verificacao_grupo.command(name="painel", description="「 Segurança 」Abre o painel de configuração da verificação.")
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    async def verificacao_painel(self, ctx: commands.Context):
-        cfg = await verificacao.find_one({"guild_id": ctx.guild.id}) or {}
-        view = PainelView(self, ctx.author.id, cfg)
-        msg = await ctx.reply(embed=embed_status(cfg, ctx.guild), view=view, ephemeral=True, mention_author=False)
-        try:
-            view.message = msg
-        except Exception:
-            pass
-
-    @verificacao_grupo.command(name="ativar", description="「 Segurança 」Ativa o sistema de verificação.")
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    async def verificacao_ativar(self, ctx: commands.Context):
-        cfg = await verificacao.find_one({"guild_id": ctx.guild.id}) or {}
-        if cfg.get("ativo"):
-            return await ctx.reply("ℹ️ A verificação já está **ativada**.", ephemeral=True, mention_author=False)
-        erro = self.pode_ativar(ctx.guild, cfg)
-        if erro:
-            return await ctx.reply(f"❌ {erro}\nUse `/verificação painel` para configurar.", ephemeral=True, mention_author=False)
-        await verificacao.update_one({"guild_id": ctx.guild.id}, {"$set": {"ativo": True}}, upsert=True)
-        aviso = "" if (cfg.get("painel") or {}).get("message_id") else "\n⚠️ O painel ainda não foi enviado — use `/verificação painel` → **📤 Enviar painel**."
-        await ctx.reply(f"🟢 Verificação **ativada**.{aviso}", ephemeral=True, mention_author=False)
-
-    @verificacao_grupo.command(name="desativar", description="「 Segurança 」Desativa o sistema de verificação.")
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    async def verificacao_desativar(self, ctx: commands.Context):
-        cfg = await verificacao.find_one({"guild_id": ctx.guild.id}) or {}
-        if not cfg.get("ativo"):
-            return await ctx.reply("ℹ️ A verificação já está **desativada**.", ephemeral=True, mention_author=False)
-        await verificacao.update_one({"guild_id": ctx.guild.id}, {"$set": {"ativo": False}})
-        await ctx.reply("🔴 Verificação **desativada**. O painel continua no canal, mas os cliques serão recusados.", ephemeral=True, mention_author=False)
 
     @verificacao_grupo.command(name="status", description="「 Segurança 」Mostra o estado do sistema de verificação.")
     @not_banned()
