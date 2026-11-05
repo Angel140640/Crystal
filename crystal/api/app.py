@@ -25,7 +25,7 @@ from dotenv import load_dotenv
 from db import (
     prefixes, mod_config, welcome_db, leave_db, ticket_config, xp_config,
     economy, bot_status, parcerias_col, ia_mod_config, ia_mod_traps,
-    custom_commands, shards, crystal_keys, xp_users,
+    custom_commands, shards, crystal_keys, xp_users, xp_level_roles, logs_parcerias_col,
     # NOVO: usados pelo sistema de Premium (pessoal + servidor). `users` e
     # `config_servidores` já existem no Mongo (usados pelo bot em
     # utils/db.py) — se o db.py deste serviço `api` ainda não os exporta,
@@ -698,6 +698,8 @@ def guild_config(guild_id):
     tick = ticket_config.find_one({"guild_id": guild_id}) or {}
     xp = xp_config.find_one({"guild_id": guild_id}) or {}
     parceria = parcerias_col.find_one({"guild_id": guild_id}) or {}
+    parc_logs = logs_parcerias_col.find_one({"guild_id": guild_id}) or {}
+    niveis = sorted(xp_level_roles.find({"guild_id": guild_id}), key=lambda d: d.get("level", 0))
     yt = youtube_config.find_one({"guild_id": guild_id}) or {}
     iamod = ia_mod_config.find_one({"guild_id": guild_id}) or {}
     traps = list(ia_mod_traps.find({"guild_id": guild_id}))
@@ -785,9 +787,11 @@ def guild_config(guild_id):
         "xp_embed": xp.get("embed") or _DEF_XP_EMBED,
         "xp_levelup_enabled": xp.get("levelup_enabled", True),
         "xp_system_enabled": xp.get("system_enabled", True),
+        "xp_level_roles": [{"level": int(d.get("level", 0)), "role_id": str(d.get("role_id") or "")} for d in niveis],
         # ── Parcerias ──
         "parceria_channel": str(parceria.get("canal_id") or ""),
         "parceria_status": parceria.get("status", False),
+        "parceria_logs_channel": str(parc_logs.get("canal_logs_id") or ""),
         "parceria_titulo": parceria.get("titulo", ""),
         "parceria_descricao": parceria.get("descricao", "{texto}"),
         "parceria_footer": parceria.get("footer", ""),
@@ -924,6 +928,18 @@ def guild_config_save(guild_id):
                 }},
                 upsert=True,
             )
+            if isinstance(data.get("level_roles"), list):
+                novos = {}
+                for item in data["level_roles"][:100]:
+                    try:
+                        lvl, rid = int(item.get("level")), int(item.get("role_id"))
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                    if lvl >= 1 and rid:
+                        novos[lvl] = rid
+                xp_level_roles.delete_many({"guild_id": guild_id})
+                for lvl, rid in novos.items():
+                    xp_level_roles.insert_one({"guild_id": guild_id, "level": lvl, "role_id": rid})
 
         elif section == "parcerias":
             ch = int(data["channel"]) if data.get("channel") else None
@@ -945,6 +961,10 @@ def guild_config_save(guild_id):
                 }},
                 upsert=True,
             )
+            if "logs_channel" in data:
+                logs_ch = int(data["logs_channel"]) if data.get("logs_channel") else None
+                logs_parcerias_col.update_one(
+                    {"guild_id": guild_id}, {"$set": {"canal_logs_id": logs_ch}}, upsert=True)
 
         elif section == "verificacao":
             modo = data.get("modo") if data.get("modo") in ("botao", "palavra", "app") else "botao"
