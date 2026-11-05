@@ -1,3 +1,4 @@
+from utils.valor import Valor, ValorT, parse_valor, SUFIXOS, SUFIXOS_RE
 import discord
 from discord.ext import commands, tasks
 from discord import app_commands
@@ -637,7 +638,7 @@ class Economia(commands.Cog):
     @not_banned()
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @app_commands.describe(membro="Selecione o membro que deseja transferir seus Rubis!", valor="Escolha a quantidade que deseja pagar!")
-    async def rubis_pagar(self, ctx, membro: discord.User, valor: int):
+    async def rubis_pagar(self, ctx, membro: discord.User, valor: Valor):
         if membro.bot:
             return await ctx.reply("❌ Você não pode pagar bots.", mention_author=False)
 
