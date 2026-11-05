@@ -46,8 +46,8 @@ DROP_PADRAO = {"chance": 8.0, "cooldown": 20, "duracao": 60}
 # Números / dinheiro
 # ─────────────────────────────────────────────────────────────────────────────
 
-_SUFIXOS = {"k": 10**3, "kk": 10**6, "m": 10**6, "mi": 10**6, "b": 10**9, "bi": 10**9}
-_NUM_SUF_RE = re.compile(r"^(\d[\d.,]*)\s*(kk|mi|bi|k|m|b)?$")
+from utils.valor import SUFIXOS as _SUFIXOS, SUFIXOS_RE as _SUF_RE
+_NUM_SUF_RE = re.compile(rf"^(\d[\d.,]*)\s*({_SUF_RE})?$")
 _PCT_RE = re.compile(r"^(\d[\d.,]*)\s*%$")
 
 
