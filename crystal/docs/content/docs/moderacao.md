@@ -9,16 +9,12 @@ Os comandos de moderação exigem as permissões correspondentes do Discord
 (ex: `Banir Membros` para `/ban`) — a Crystal nunca dá acesso além do que o
 próprio Discord já concede ao seu cargo.
 
-## Configurar o canal de logs
+## Logs de moderação (pela dashboard)
 
-```
-/setlogs <canal>
-```
-
-Toda ação de moderação (ban, kick, mute) é registrada nesse canal com o
-autor, o alvo e o motivo. Requer permissão de **Administrador**. Você
-também pode configurar isso direto pela
-**[dashboard](https://site.crystalbot.xyz/dashboard)**, na aba **Geral**.
+Em **[dashboard](https://site.crystalbot.xyz/dashboard) → Logs** você define
+o canal e **quais categorias** de log recebe (mensagens, membros, cargos,
+canais, voz, moderação...). Toda ação de moderação (ban, kick, mute) é
+registrada com autor, alvo e motivo. Requer **Administrador**.
 
 ## Ações de moderação
 
