@@ -26,6 +26,7 @@ from db import (
     prefixes, mod_config, welcome_db, leave_db, ticket_config, xp_config,
     economy, bot_status, parcerias_col, ia_mod_config, ia_mod_traps,
     custom_commands, shards, crystal_keys, xp_users, xp_level_roles, logs_parcerias_col,
+    starboard_config, server_backups_col, dashboard_jobs, mensagens_auto, config_servidores,
     # NOVO: usados pelo sistema de Premium (pessoal + servidor). `users` e
     # `config_servidores` já existem no Mongo (usados pelo bot em
     # utils/db.py) — se o db.py deste serviço `api` ainda não os exporta,
@@ -34,7 +35,7 @@ from db import (
     # que as outras coleções acima.
     users, config_servidores,
     # NOVO: tokens e arquivos .cc da linguagem Crystal Codes (por servidor).
-    crystal_codes_tokens, crystal_codes_files,
+    crystal_codes_tokens, crystal_codes_files, crystal_codes_globals, crystal_codes_console,
     # NOVO: usados pelo painel admin.crystalbot.xyz (bans, devs, logs e o
     # cache de usuários conhecidos gravado pelo bot em cogs/logs.py).
     banned_users, banned_servers, devs, logs, known_users,
@@ -699,6 +700,8 @@ def guild_config(guild_id):
     xp = xp_config.find_one({"guild_id": guild_id}) or {}
     parceria = parcerias_col.find_one({"guild_id": guild_id}) or {}
     parc_logs = logs_parcerias_col.find_one({"guild_id": guild_id}) or {}
+    srv_cfg = config_servidores.find_one({"guild_id": guild_id}) or {}
+    star = starboard_config.find_one({"_id": guild_id}) or {}
     niveis = sorted(xp_level_roles.find({"guild_id": guild_id}), key=lambda d: d.get("level", 0))
     yt = youtube_config.find_one({"guild_id": guild_id}) or {}
     iamod = ia_mod_config.find_one({"guild_id": guild_id}) or {}
@@ -758,6 +761,14 @@ def guild_config(guild_id):
         "server_premium_ativo": _is_guild_premium(guild_id),
         "prefix": pref.get("prefix", "*"),
         "log_channel": str(mod.get("log_channel") or ""),
+        "logs_tipos": [{"key": k, "nome": v[0], "descricao": v[1]} for k, v in LOG_TIPOS.items()],
+        "logs_ativos": list(mod.get("logs_ativos", [])),
+        "autorole_id": str(srv_cfg.get("auto_role_id") or ""),
+        "eventos_ativo": srv_cfg.get("eventos_ativo", True) is not False,
+        "starboard_channel": str(star.get("channel_id") or ""),
+        "starboard_emoji": star.get("emoji", "⭐"),
+        "starboard_enabled": bool(star.get("enabled", False)),
+        "starboard_min": int(star.get("min") or 5),
         "welcome_enabled": welc.get("enabled", False),
         "welcome_channel": str(welc.get("channel_id") or ""),
         "welcome_mode": welc.get("mode", "text"),
@@ -859,7 +870,26 @@ def guild_config_save(guild_id):
 
         elif section == "logs":
             ch = int(data["channel"]) if data.get("channel") else None
-            mod_config.update_one({"guild_id": guild_id}, {"$set": {"log_channel": ch}}, upsert=True)
+            upd = {"log_channel": ch}
+            if isinstance(data.get("tipos"), list):
+                upd["logs_ativos"] = [t for t in data["tipos"] if t in LOG_TIPOS]
+            mod_config.update_one({"guild_id": guild_id}, {"$set": upd}, upsert=True)
+
+        elif section == "autorole":
+            rid = int(data["role_id"]) if data.get("role_id") else None
+            config_servidores.update_one({"guild_id": guild_id}, {"$set": {"auto_role_id": rid}}, upsert=True)
+
+        elif section == "starboard":
+            ch = int(data["channel"]) if data.get("channel") else None
+            minimo = max(1, min(int(data.get("min") or 5), 100))
+            upd = {"emoji": _parse_emoji_starboard(data.get("emoji")), "enabled": bool(data.get("enabled")) and bool(ch), "min": minimo}
+            if ch:
+                upd["channel_id"] = ch
+            starboard_config.update_one({"_id": guild_id}, {"$set": upd}, upsert=True)
+
+        elif section == "servidor":
+            config_servidores.update_one(
+                {"guild_id": guild_id}, {"$set": {"eventos_ativo": bool(data.get("eventos_ativo", True))}}, upsert=True)
 
         elif section == "welcome":
             ch = int(data["channel"]) if data.get("channel") else None
@@ -1131,6 +1161,36 @@ def _dash_user(data: dict) -> tuple:
     uid = data.get("_user_id") or request.args.get("_user_id")
     uname = data.get("_user_name") or request.args.get("_user_name")
     return uid, uname
+
+
+LOG_TIPOS = {
+    "moderacao":         ("🔨 Ações de Moderação", "ban, kick, mute, warn, clear, lock..."),
+    "mensagem_editada":  ("📝 Mensagem Editada", "quando alguém edita uma mensagem"),
+    "mensagem_excluida": ("🗑️ Mensagem Excluída", "quando uma mensagem é apagada"),
+    "avatar_alterado":   ("🖼️ Trocou de Foto de Perfil", "avatar global do usuário mudou"),
+    "username_alterado": ("🔤 Trocou de Nome de Usuário", "username/nome global do Discord mudou"),
+    "nickname_alterado": ("✏️ Trocou de Apelido no Servidor", "apelido local do servidor mudou"),
+    "cargo_alterado":    ("🎭 Cargos Alterados", "um cargo foi adicionado ou removido de alguém"),
+    "membro_entrou":     ("📥 Membro Entrou", "alguém entrou no servidor"),
+    "membro_saiu":       ("📤 Membro Saiu", "alguém saiu do servidor"),
+    "canal_criado":      ("➕ Canal Criado", "um canal novo foi criado"),
+    "canal_excluido":    ("➖ Canal Excluído", "um canal foi apagado"),
+}
+MAX_AUTOMSG_FREE = 5
+MAX_AUTOMSG_PREMIUM = 15
+MAX_BACKUPS_FREE = 1
+MAX_BACKUPS_PREMIUM = 3
+
+
+def _parse_emoji_starboard(raw: str) -> str:
+    """Id (custom) como string ou o unicode sem variation selector."""
+    raw = (raw or "").strip()
+    m = re.fullmatch(r"<a?:\w+:(\d+)>", raw)
+    if m:
+        return m.group(1)
+    if raw.isdigit():
+        return raw
+    return raw.replace("\ufe0f", "")[:16] or "⭐"
 
 
 MAX_CUSTOM_COMMANDS_PER_GUILD_FREE = 20
@@ -1790,6 +1850,7 @@ def crystal_codes_status_set(guild_id):
         "crystal_codes_status", uname, uid,
         f"{'ligou' if enabled else 'desligou'} a Crystal Codes", guild_id,
     )
+    _cc_console(guild_id, "info", f"{'▶ Iniciar' if enabled else '■ Parar'} solicitado por {uname} pelo painel.")
     return jsonify({"ok": True, "enabled": enabled})
 
 
@@ -2398,19 +2459,4 @@ def admin_servers_list():
     clusters = []
     for doc in bot_status.find({"_id": {"$regex": "^status:"}}):
         instance_id = doc["_id"].replace("status:", "")
-        guilds = doc.get("guilds", [])
-        filtrados = (
-            [g for g in guilds if q == str(g["id"]) or q in g["name"].lower()]
-            if q else guilds
-        )
-        clusters.append({
-            "cluster": instance_id,
-            "total": len(guilds),
-            "servidores": filtrados,
-        })
-    return jsonify({"ok": True, "clusters": clusters})
-
-
-if __name__ == "__main__":
-    port = int(os.getenv("PORT", "8001"))
-    app.run(host="0.0.0.0", port=port, use_reloader=False, threaded=True)
+       
