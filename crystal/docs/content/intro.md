@@ -19,6 +19,8 @@ máximo proveito do bot. Comece pelos guias no menu ao lado:
 - **[Moderação](/docs/moderacao)** — `/ban`, `/mute`, `/warn` e logs
 - **[Tickets](/docs/tickets)** — atendimento organizado por canais privados
 - **[Sistema de XP](/docs/xp)** — níveis, ranking e cargos por nível
+- **[Dashboard](/docs/dashboard)** — onde configurar autorole, logs, starboard, backups, mensagens automáticas e mais
+- **[Crystal Codes](/docs/crystal-codes)** — scripts em português, com painel estilo console
 
 > Esta documentação cobre uma seleção dos sistemas da Crystal, com foco em
 > profundidade e clareza. Novos guias são adicionados aos poucos.
