@@ -1,4 +1,5 @@
 from utils.http import sessao_http
+from utils.valor import Valor, ValorT, parse_valor, SUFIXOS, SUFIXOS_RE
 import discord
 from discord.ext import commands, tasks
 from discord import app_commands
@@ -464,8 +465,17 @@ class Economia(commands.Cog):
                 }
             })
 
+            hoje = now.strftime("%Y-%m-%d")
             async for user_data in cursor:
                 user_id = user_data["user_id"]
+                # Reivindica o lembrete de hoje de forma atômica: se o outro bot (ou uma
+                # reinicialização no mesmo minuto) já mandou, pula — evita DM duplicada.
+                claim = await economy.update_one(
+                    {"user_id": user_id, "daily_reminder_dia": {"$ne": hoje}},
+                    {"$set": {"daily_reminder_dia": hoje}},
+                )
+                if claim.modified_count == 0:
+                    continue
                 try:
                     user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
                     if user:
@@ -637,7 +647,7 @@ class Economia(commands.Cog):
     @not_banned()
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @app_commands.describe(membro="Selecione o membro que deseja transferir seus Rubis!", valor="Escolha a quantidade que deseja pagar!")
-    async def rubis_pagar(self, ctx, membro: discord.User, valor: int):
+    async def rubis_pagar(self, ctx, membro: discord.User, valor: Valor):
         if membro.bot:
             return await ctx.reply("❌ Você não pode pagar bots.", mention_author=False)
 
