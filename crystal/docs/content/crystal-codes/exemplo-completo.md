@@ -8,7 +8,7 @@ description: "Um arquivo .cc completo combinando eventos, comando de prefixo, va
 Um arquivo `.cc` único, `sistema-de-suporte.cc`, combinando vários Módulos,
 um comando, uma variável global e uma lapidação reutilizável. Copie, adapte
 os nomes de canais/cargos pro seu servidor, e suba na aba **Crystal Codes →
-Arquivos** do Dashboard.
+Arquivos** do [Painel](/docs/crystal-codes/painel) no Dashboard.
 
 ```cc
 // sistema-de-suporte.cc
