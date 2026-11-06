@@ -137,7 +137,7 @@ quando ticket_aberto(ticket) {
 
 | Função | Descrição |
 |---|---|
-| `registrar_log(texto)` | Escreve uma linha nos Logs de Moderação do Dashboard, marcada com o nome do Módulo. |
+| `registrar_log(texto)` | Escreve uma linha no **Console** do painel e no canal de logs do servidor, marcada com o nome do Módulo. |
 
 ## Próximo passo
 
