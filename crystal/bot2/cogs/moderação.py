@@ -267,7 +267,7 @@ class Moderação(commands.Cog):
                 "`/mod mute` `/mod unmute`\n"
                 "`/mod warn` `/mod unwarn` `/mod warnlista`\n"
                 "`/mod clear` `/mod slowmode` `/mod lock` `/mod unlock`\n"
-                "`/mod logs configurar` `/mod logs ativar` `/mod logs desativar` `/mod logs listar`"
+                "⚙️ Canal e tipos de log: **crystalbot.xyz/dashboard**"
             ),
             color=discord.Color.blurple(),
         )
@@ -522,101 +522,6 @@ class Moderação(commands.Cog):
     # ═════════════════════════════════════════════════════════════════
     # GRUPO: /mod logs
     # ═════════════════════════════════════════════════════════════════
-    @mod.group(name="logs", description="「 Moderação 」Configura os logs do servidor", invoke_without_command=True)
-    @not_banned()
-    async def logs(self, ctx: commands.Context):
-        embed = discord.Embed(
-            title="📋 Logs de Moderação",
-            description=(
-                "`/mod logs configurar <canal>` — define onde os logs são enviados\n"
-                "`/mod logs ativar <tipo>` — liga um tipo de log\n"
-                "`/mod logs desativar <tipo>` — desliga um tipo de log\n"
-                "`/mod logs listar` — vê o que está ativo agora"
-            ),
-            color=discord.Color.blurple(),
-        )
-        await ctx.reply(embed=embed, mention_author=False)
-
-    @logs.command(name="configurar", description="「 Moderação 」Define o canal de logs", aliases=["canal", "setlogs"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(canal="Canal onde os logs ativados serão enviados")
-    async def logs_configurar(self, ctx: commands.Context, canal: discord.TextChannel):
-        await mod_config.update_one(
-            {"guild_id": ctx.guild.id},
-            {"$set": {"log_channel": canal.id}},
-            upsert=True
-        )
-        embed = discord.Embed(
-            title="✅ Canal de Logs Definido",
-            description=(
-                f"Os logs ativados serão enviados para {canal.mention}.\n"
-                f"Use `/mod logs ativar` pra escolher quais tipos de log você quer receber."
-            ),
-            color=discord.Color.green()
-        )
-        await ctx.reply(embed=embed, ephemeral=True)
-
-    @logs.command(name="ativar", description="「 Moderação 」Ativa um tipo de log", aliases=["ligar"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(tipo="Qual tipo de log você quer ativar")
-    @app_commands.choices(tipo=_CHOICES_LOG_TIPOS)
-    async def logs_ativar(self, ctx: commands.Context, tipo: str):
-        data = await mod_config.find_one({"guild_id": ctx.guild.id})
-        if not data or "log_channel" not in data:
-            return await ctx.reply(
-                "❌ Configure um canal de logs primeiro com `/mod logs configurar`.",
-                ephemeral=True,
-            )
-        await mod_config.update_one(
-            {"guild_id": ctx.guild.id},
-            {"$addToSet": {"logs_ativos": tipo}},
-            upsert=True,
-        )
-        embed = discord.Embed(
-            title="🔔 Log Ativado",
-            description=f"**{LOG_TIPOS[tipo]['nome']}** agora vai ser registrado.",
-            color=discord.Color.green(),
-        )
-        await ctx.reply(embed=embed, ephemeral=True)
-
-    @logs.command(name="desativar", description="「 Moderação 」Desativa um tipo de log", aliases=["desligar"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(tipo="Qual tipo de log você quer desativar")
-    @app_commands.choices(tipo=_CHOICES_LOG_TIPOS)
-    async def logs_desativar(self, ctx: commands.Context, tipo: str):
-        await mod_config.update_one(
-            {"guild_id": ctx.guild.id},
-            {"$pull": {"logs_ativos": tipo}},
-            upsert=True,
-        )
-        embed = discord.Embed(
-            title="🔕 Log Desativado",
-            description=f"**{LOG_TIPOS[tipo]['nome']}** não vai mais ser registrado.",
-            color=discord.Color.orange(),
-        )
-        await ctx.reply(embed=embed, ephemeral=True)
-
-    @logs.command(name="listar", description="「 Moderação 」Vê quais logs estão ativos", aliases=["status"])
-    @not_banned()
-    async def logs_listar(self, ctx: commands.Context):
-        data = await mod_config.find_one({"guild_id": ctx.guild.id})
-        canal_id = data.get("log_channel") if data else None
-        ativos = set(data.get("logs_ativos", [])) if data else set()
-
-        canal_texto = f"<#{canal_id}>" if canal_id else "*não configurado*"
-        embed = discord.Embed(title="📋 Configuração de Logs", color=discord.Color.blurple())
-        embed.add_field(name="Canal", value=canal_texto, inline=False)
-
-        linhas = []
-        for chave, info in LOG_TIPOS.items():
-            marcador = "✅" if chave in ativos else "❌"
-            linhas.append(f"{marcador} {info['nome']}")
-        embed.add_field(name="Tipos de log", value="\n".join(linhas), inline=False)
-
-        await ctx.reply(embed=embed, ephemeral=True)
 
 
 async def setup(bot):
