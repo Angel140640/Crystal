@@ -8,36 +8,15 @@ description: Sistema de atendimento por canais privados.
 O sistema de tickets cria canais privados para atendimento — suporte,
 denúncias, dúvidas — entre um membro e a equipe (staff) do servidor.
 
-## Configuração rápida
+## Configuração (pela dashboard)
 
-```
-/ticket setup
-```
+Tudo é configurado em **[dashboard](https://site.crystalbot.xyz/dashboard) → Tickets**:
+categoria, cargo de staff, canal de logs e o **painel** (título, descrição,
+cor, botões ou menu suspenso). Use o botão de envio da aba para publicar o painel no canal
+escolhido — não há mais `/ticket painel`, `/ticket setup` etc.
 
-Faz a configuração inicial (categoria, cargo de staff, canal de logs) em
-um único fluxo guiado. Para ajustar cada parte separadamente:
-
-```
-/ticket setstaff <cargo>       # define o cargo de staff
-/ticket setlogs <canal>        # canal onde os transcripts são enviados
-/ticket setcategoria <nome>    # categoria onde os tickets são criados
-```
-
-Tudo isso também pode ser configurado visualmente pela
-**[dashboard](https://site.crystalbot.xyz/dashboard)**, na aba **Tickets**
-— incluindo o texto e a cor do painel, e se ele usa botões ou um menu
-suspenso.
-
-## Painel de tickets
-
-```
-/ticket painel
-```
-
-Abre um construtor interativo para montar o painel que os membros vão
-clicar para abrir um ticket (título, descrição, cor, botões ou menu). O
-painel configurado pela dashboard já vem carregado aqui — é só clicar em
-**Enviar Painel** quando estiver pronto.
+Se um painel antigo parar de responder, use o menu de contexto
+**Corrigir Painel** (botão direito na mensagem do painel → Apps).
 
 ## Dentro de um ticket
 
