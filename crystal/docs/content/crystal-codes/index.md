@@ -28,9 +28,9 @@ modulo "boas_vindas_extra" {
 ```
 
 Esse trecho já é um arquivo `.cc` completo e válido. Salve como
-`boas-vindas-extra.cc`, suba ele na aba **Crystal Codes → Arquivos** do
-[Dashboard](/../dashboard) do seu servidor, gere um **token** na aba ao
-lado, ligue o interruptor da Crystal Codes — e pronto, está rodando.
+`boas-vindas-extra.cc`, suba ele na aba **Arquivos** do [Painel](/docs/crystal-codes/painel)
+no Dashboard do seu servidor, gere um **token** na aba **Tokens**, clique em
+**Iniciar** — e pronto, está rodando.
 
 ## Por que "Codes" e não só "Crystal Script"?
 
@@ -67,7 +67,7 @@ precisar hospedar nada.
 Por segurança, cada arquivo `.cc` roda num ambiente restrito: sem acesso a
 rede externa, sem acesso a arquivos do sistema, com limites de tempo de
 execução por evento. Se um script tentar passar desses limites, ele é
-interrompido e o erro aparece nos **Logs de Moderação** do seu servidor.
+interrompido e o erro aparece no **Console** do painel (e no canal de logs, se configurado).
 
 ## Próximo passo
 
