@@ -74,39 +74,6 @@ class RolesCog(commands.Cog, name="Gerenciamento de Cargos"):
     # GRUPO: AUTOROLE
     # ==========================================
 
-    @commands.hybrid_group(
-        name="autorole",
-        description="「 Cargos 」Configura o cargo automático para novos membros",
-        aliases=["auto_role", "cargo_auto"],
-        invoke_without_command=True
-    )
-    @commands.has_permissions(administrator=True)
-    @not_banned()
-    async def autorole(self, ctx: commands.Context):
-        embed = discord.Embed(
-            title="🤖 AutoRole",
-            description="`/autorole configurar <cargo>` — Define o cargo automático\n`/autorole configurar` (sem cargo) — Desativa o auto-role",
-            color=discord.Color.blurple()
-        )
-        await ctx.reply(embed=embed, mention_author=False)
-
-    @autorole.command(name="configurar", description="「 Cargos 」Configura o cargo que novos membros ganharão ao entrar.", aliases=["set", "config", "setup"])
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(cargo="O cargo automático (deixe em branco para desativar)")
-    @not_banned()
-    async def autorole_configurar(self, ctx, cargo: discord.Role = None):
-        if cargo is None:
-            await config_servidores.update_one({"guild_id": ctx.guild.id}, {"$set": {"auto_role_id": None}}, upsert=True)
-            embed = discord.Embed(description="✅ Auto-role desativado.", color=discord.Color.orange())
-            return await ctx.reply(embed=embed)
-
-        await config_servidores.update_one({"guild_id": ctx.guild.id}, {"$set": {"auto_role_id": cargo.id}}, upsert=True)
-        embed = discord.Embed(
-            title="✅ Auto-Role Configurado",
-            description=f"O cargo {cargo.mention} será entregue a todos que entrarem no servidor.",
-            color=discord.Color.green()
-        )
-        await ctx.reply(embed=embed)
 
     # ==========================================
     # GRUPO: REACTIONROLE
