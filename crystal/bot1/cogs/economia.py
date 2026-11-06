@@ -465,8 +465,17 @@ class Economia(commands.Cog):
                 }
             })
 
+            hoje = now.strftime("%Y-%m-%d")
             async for user_data in cursor:
                 user_id = user_data["user_id"]
+                # Reivindica o lembrete de hoje de forma atômica: se o outro bot (ou uma
+                # reinicialização no mesmo minuto) já mandou, pula — evita DM duplicada.
+                claim = await economy.update_one(
+                    {"user_id": user_id, "daily_reminder_dia": {"$ne": hoje}},
+                    {"$set": {"daily_reminder_dia": hoje}},
+                )
+                if claim.modified_count == 0:
+                    continue
                 try:
                     user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
                     if user:
