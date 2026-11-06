@@ -99,7 +99,10 @@ shards = db["shards"]
 # usa pra atender o dashboard) e as variáveis `var global` persistidas.
 crystal_codes_files = db["crystal_codes_files"]
 crystal_codes_globals = db["crystal_codes_globals"]
+crystal_codes_console = db["crystal_codes_console"]
 server_backups_col = db["server_backups_col"]
+# Jobs pedidos pela dashboard e executados pelo bot (cogs/dashboard_jobs.py)
+dashboard_jobs = db["dashboard_jobs"]
 # Embeds e Containers salvos (/criar embed | /criar container) — compartilhado com a dashboard
 embeds_col = db["embeds_col"]
 containers_col = db["containers_col"]
@@ -140,6 +143,4 @@ bolsa_dividendos  = db["bolsa_dividendos"]
 empresas_logs = db["empresas_logs"]
 empresas = db["empresas"]
 
-# Bolsa Jegue
-drops_state = db["drops_state"]
 cidade_dorme_config = db["cidade_dorme_config"]
