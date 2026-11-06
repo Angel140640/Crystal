@@ -11,6 +11,7 @@ DOCS_NAV = [
     {"slug": "moderacao", "title": "Moderação", "icon": "🛡️", "file": "docs/moderacao.md"},
     {"slug": "tickets", "title": "Tickets", "icon": "🎫", "file": "docs/tickets.md"},
     {"slug": "xp", "title": "Sistema de XP", "icon": "⭐", "file": "docs/xp.md"},
+    {"slug": "dashboard", "title": "Dashboard (configuração)", "icon": "🖥️", "file": "docs/dashboard.md"},
 ]
 
 # ── Parte 2: documentação para desenvolvedores (API) ────────────────────────
@@ -25,6 +26,7 @@ DEVS_NAV = [
 CRYSTAL_CODES_NAV = [
     {"slug": "crystal-codes", "title": "Visão geral", "icon": "💠", "file": "crystal-codes/index.md"},
     {"slug": "crystal-codes/comecando", "title": "Começando", "icon": "🚀", "file": "crystal-codes/comecando.md"},
+    {"slug": "crystal-codes/painel", "title": "Painel (Console)", "icon": "🖥️", "file": "crystal-codes/painel.md"},
     {"slug": "crystal-codes/sintaxe", "title": "Sintaxe da linguagem", "icon": "✍️", "file": "crystal-codes/sintaxe.md"},
     {"slug": "crystal-codes/modulos", "title": "Módulos", "icon": "🧩", "file": "crystal-codes/modulos.md"},
     {"slug": "crystal-codes/eventos", "title": "Eventos", "icon": "⚡", "file": "crystal-codes/eventos.md"},
