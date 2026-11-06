@@ -186,7 +186,7 @@ class EventoCog(commands.Cog, name="Evento"):
 
         aviso_off = ""
         if ctx.guild and not await ev.eventos_habilitados(ctx.guild.id):
-            aviso_off = "\n-# ⚠️ Os eventos estão **desativados neste servidor** (`/servidor eventos ativar`) — as reações só vão cair em servidores com eventos ligados."
+            aviso_off = "\n-# ⚠️ Os eventos estão **desativados neste servidor** (aba Servidor em crystalbot.xyz/dashboard) — as reações só vão cair em servidores com eventos ligados."
 
         novo = await ev.entrar_no_evento(cfg, ctx.author.id)
         if not novo:
@@ -305,7 +305,7 @@ class EventoCog(commands.Cog, name="Evento"):
                 e.add_field(name="🙋 Você", value="Ainda não entrou — use `/evento entrar`!", inline=False)
             glob = await ev.config_cache("global")
             if ctx.guild and not await ev.eventos_habilitados(ctx.guild.id):
-                e.set_footer(text="⚠️ Eventos desativados neste servidor — as reações não caem aqui (um admin pode usar /servidor eventos ativar).")
+                e.set_footer(text="⚠️ Eventos desativados neste servidor — as reações não caem aqui (um admin pode ligar em crystalbot.xyz/dashboard).")
             elif cfg.get("tipo") != "global" and glob and glob.get("ativo"):
                 e.set_footer(text="ℹ️ Há um evento global ativo, mas neste servidor o evento do servidor tem prioridade.")
 
