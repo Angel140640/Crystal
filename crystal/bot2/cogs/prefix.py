@@ -16,8 +16,8 @@ import asyncio
 import unicodedata
 from typing import Optional
 
-import aiohttp
 from utils.http import sessao_http
+import aiohttp
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -609,9 +609,9 @@ class Servidor(commands.Cog, name="Servidor"):
                 f"**Backups:** `{qtd_backups}/{limite_backup}`\n\n"
                 "Troque o prefixo em **crystalbot.xyz/dashboard**.\n"
                 "Use `/servidor criar` para gerar canais/cargos com IA.\n"
-                "Use `/servidor backup` para gerenciar backups.\n"
+                "Backups e eventos do bot: **crystalbot.xyz/dashboard**.\n"
                 "Use `/servidor ícone` e `/servidor banner` para ver ou trocar a identidade visual.\n"
-                f"Use `/servidor eventos ativar|desativar` para os eventos do bot neste servidor (hoje: **{'ligados' if eventos_on else 'desligados'}**)."
+                f"Eventos do bot neste servidor: **{'ligados' if eventos_on else 'desligados'}**."
             ),
             color=discord.Color.blurple(),
         )
@@ -686,42 +686,6 @@ class Servidor(commands.Cog, name="Servidor"):
     async def servidor_banner(self, ctx: commands.Context, imagem: Optional[discord.Attachment] = None):
         await self._midia_servidor(ctx, "banner", imagem)
 
-    # =========================
-    # GRUPO: /servidor eventos
-    # =========================
-    @servidor.group(name="eventos", description="「 Configurações 」Liga ou desliga os eventos do bot neste servidor", invoke_without_command=True)
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def servidor_eventos(self, ctx: commands.Context):
-        on = await ev.eventos_habilitados(ctx.guild.id)
-        await ctx.reply(
-            f"🎉 Eventos do bot neste servidor: **{'✅ ligados' if on else '⛔ desligados'}**\n"
-            "Use `/servidor eventos ativar` ou `/servidor eventos desativar`.",
-            mention_author=False)
-
-    @servidor_eventos.command(name="ativar", description="「 Configurações 」Ativa os eventos do bot (reações com recompensa) neste servidor", aliases=["ligar", "on"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def servidor_eventos_ativar(self, ctx: commands.Context):
-        if await ev.eventos_habilitados(ctx.guild.id):
-            return await ctx.reply("✅ Os eventos já estão **ativados** neste servidor.", mention_author=False)
-        await ev.definir_eventos_servidor(ctx.guild.id, True)
-        await ctx.reply(
-            "✅ Eventos **ativados**! Quando houver um evento rodando (global ou deste servidor), "
-            "as reações vão aparecer nas mensagens daqui. Veja com `/evento info`.",
-            mention_author=False)
-
-    @servidor_eventos.command(name="desativar", description="「 Configurações 」Desativa os eventos do bot neste servidor", aliases=["desligar", "off"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def servidor_eventos_desativar(self, ctx: commands.Context):
-        if not await ev.eventos_habilitados(ctx.guild.id):
-            return await ctx.reply("⛔ Os eventos já estão **desativados** neste servidor.", mention_author=False)
-        await ev.definir_eventos_servidor(ctx.guild.id, False)
-        await ctx.reply(
-            "⛔ Eventos **desativados**. Nenhuma reação de evento vai cair neste servidor "
-            "(a carteira dos membros continua guardada e eles podem sacar normalmente).",
-            mention_author=False)
 
     # =========================
     # /servidor criar (IA)
@@ -793,7 +757,7 @@ class Servidor(commands.Cog, name="Servidor"):
                 f"**{MAX_CANAIS_TOTAL_IA} canais**{' e **cargos**' if cargos else ''})\n\n"
                 "**Essa ação NÃO pode ser desfeita diretamente**, mas um backup automático da "
                 "estrutura atual é salvo antes de apagar qualquer coisa — se algo der errado, dá "
-                "pra restaurar com `/servidor backup restaurar`.\n\n"
+                "pra restaurar pela dashboard (aba Servidor).\n\n"
                 "Nada é apagado se a geração com IA falhar. Deseja continuar?"
             ),
             color=discord.Color.red(),
@@ -920,195 +884,6 @@ class Servidor(commands.Cog, name="Servidor"):
             await _apagar_backup_automatico(ctx.guild.id, nome_backup_auto)
         finally:
             self.guilds_processando.discard(ctx.guild.id)
-
-    # =========================
-    # GRUPO: /servidor backup
-    # =========================
-    @servidor.group(name="backup", description="「 Configurações 」Gerencia backups do servidor", invoke_without_command=True)
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def servidor_backup(self, ctx: commands.Context):
-        await self.servidor_backup_lista(ctx)
-
-    @servidor_backup.command(name="criar", description="「 Configurações 」Cria um backup (categorias, canais e cargos) do servidor", aliases=["salvar"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(nome="Nome para identificar este backup")
-    async def servidor_backup_criar(self, ctx: commands.Context, nome: str):
-        nome = nome.strip()[:50]
-        if not nome:
-            return await ctx.reply("❌ Informe um nome válido para o backup.", mention_author=False)
-
-        existente = await server_backups_col.find_one({"guild_id": ctx.guild.id, "nome": nome})
-        premium = await is_server_premium(ctx.guild.id)
-        limite = MAX_BACKUPS_PREMIUM if premium else MAX_BACKUPS_FREE
-        # backups automáticos (criados antes de /servidor criar ou backup restaurar) não contam
-        # no limite do usuário — são um mecanismo de segurança, não um backup pedido por ele.
-        qtd = await server_backups_col.count_documents({"guild_id": ctx.guild.id, "automatico": {"$ne": True}})
-
-        if not existente and qtd >= limite:
-            dica = "" if premium else f" Ative o **Premium de Servidor** (`/vip servidor ativar`) para subir o limite para **{MAX_BACKUPS_PREMIUM}**."
-            return await ctx.reply(
-                f"❌ Este servidor já atingiu o limite de **{limite} backup(s)** (`{qtd}/{limite}`).{dica}",
-                mention_author=False,
-            )
-
-        aguarde = await ctx.reply(embed=discord.Embed(title="💾 Criando backup...", color=discord.Color.blurple()), mention_author=False)
-        snap = _snapshot_guild(ctx.guild)
-
-        await server_backups_col.update_one(
-            {"guild_id": ctx.guild.id, "nome": nome},
-            {"$set": {
-                "guild_id": ctx.guild.id,
-                "nome": nome,
-                "data": snap,
-                "criado_em": int(time.time()),
-                "criado_por": ctx.author.id,
-            }},
-            upsert=True,
-        )
-
-        total_canais = len(snap["canais_sem_categoria"]) + sum(len(c["canais"]) for c in snap["categorias"])
-        embed = discord.Embed(
-            title="✅ Backup criado!",
-            description=(
-                f"**Nome:** `{nome}`\n"
-                f"**Categorias:** {len(snap['categorias'])}\n"
-                f"**Canais:** {total_canais}\n"
-                f"**Cargos:** {len(snap['cargos'])}"
-            ),
-            color=discord.Color.green(),
-        )
-        await aguarde.edit(embed=embed)
-
-    @servidor_backup.command(name="restaurar", description="「 Configurações 」Restaura um backup salvo (apaga tudo e recria)", aliases=["restore"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(nome="Nome do backup a restaurar")
-    async def servidor_backup_restaurar(self, ctx: commands.Context, nome: str):
-        backup = await server_backups_col.find_one({"guild_id": ctx.guild.id, "nome": nome.strip()[:50]})
-        if not backup:
-            return await ctx.reply(f"❌ Nenhum backup chamado `{nome}` encontrado.", mention_author=False)
-
-        if ctx.guild.id in self.guilds_processando:
-            return await ctx.reply("⏳ Já existe uma criação ou restauração em andamento neste servidor. Aguarde terminar antes de rodar de novo.", mention_author=False)
-
-        aviso = discord.Embed(
-            title="⚠️⚠️ ATENÇÃO — ISSO É DESTRUTIVO ⚠️⚠️",
-            description=(
-                f"Restaurar o backup `{backup['nome']}` vai:\n\n"
-                "🗑️ **Apagar TODOS os canais, categorias e cargos atuais** deste servidor\n"
-                "🔁 Recriar exatamente a estrutura salva no backup\n\n"
-                "**Essa ação NÃO pode ser desfeita diretamente**, mas um backup automático da "
-                "estrutura ATUAL (antes dessa restauração) é salvo antes de apagar qualquer coisa — "
-                "se você errou o nome do backup ou se arrependeu, dá pra restaurar esse também.\n\n"
-                "Tem certeza que deseja continuar?"
-            ),
-            color=discord.Color.red(),
-        )
-        view = ConfirmView(ctx.author.id)
-        msg = await ctx.reply(embed=aviso, view=view, mention_author=False)
-        await view.wait()
-        if not view.value:
-            aviso.description = "❌ Restauração cancelada."
-            aviso.color = discord.Color.red()
-            return await msg.edit(embed=aviso, view=None)
-
-        self.guilds_processando.add(ctx.guild.id)
-        try:
-            try:
-                await msg.edit(embed=discord.Embed(title="💾 Salvando backup de segurança...", description="Guardando a estrutura atual antes de apagar qualquer coisa.", color=discord.Color.orange()), view=None)
-            except discord.HTTPException:
-                pass
-
-            nome_backup_auto = f"auto_antes_restaurar_{int(time.time())}"
-            try:
-                await _criar_backup_automatico(ctx.guild, ctx.author.id, nome_backup_auto)
-            except Exception as e:
-                print(f"[servidor backup restaurar] Falha ao salvar backup automático: {e!r}", flush=True)
-
-            try:
-                canal_log = await ctx.guild.create_text_channel("📋restauracao-backup", reason=f"/servidor backup restaurar por {ctx.author}")
-            except discord.HTTPException as e:
-                erro = discord.Embed(title="❌ Não foi possível criar o canal de log", description=f"`{e}`\n\nNada foi apagado do servidor.", color=discord.Color.red())
-                return await msg.edit(embed=erro)
-
-            canal_log_id = canal_log.id
-            try:
-                log_msg = await canal_log.send(embed=discord.Embed(
-                    title="🗑️ Apagando canais e cargos atuais...",
-                    description="Backup temporário de segurança salvo (será apagado automaticamente quando a restauração terminar).",
-                    color=discord.Color.orange(),
-                ))
-            except discord.HTTPException:
-                log_msg = None
-            canais_apagados, cargos_apagados = await _apagar_tudo(ctx.guild, canal_preservar_id=canal_log_id)
-
-            log_msg = await _log_progresso(ctx.guild, canal_log_id, log_msg, discord.Embed(
-                title="🛠️ Restaurando backup...",
-                description=f"Apagados: **{canais_apagados}** canais, **{cargos_apagados}** cargos.\nRecriando estrutura de `{backup['nome']}`...",
-                color=discord.Color.blurple(),
-            ))
-
-            cats, chs, roles = await _restaurar_snapshot(ctx.guild, backup["data"])
-
-            final = discord.Embed(
-                title="✅ Backup restaurado!",
-                description=(
-                    f"**Apagados:** {canais_apagados} canais, {cargos_apagados} cargos\n"
-                    f"**Recriados:** {cats} categorias, {chs} canais, {roles} cargos\n\n"
-                    "O backup automático de segurança foi apagado ao final. Este canal de log pode ser apagado manualmente."
-                ),
-                color=discord.Color.green(),
-            )
-            await _relatorio_final(ctx.guild, canal_log_id, log_msg, "📋restauracao-backup", final, reason=f"/servidor backup restaurar por {ctx.author} — relatório final")
-            await _apagar_backup_automatico(ctx.guild.id, nome_backup_auto)
-        finally:
-            self.guilds_processando.discard(ctx.guild.id)
-
-    @servidor_backup.command(name="lista", description="「 Configurações 」Lista os backups salvos deste servidor", aliases=["listar", "list"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    async def servidor_backup_lista(self, ctx: commands.Context):
-        backups = await server_backups_col.find({"guild_id": ctx.guild.id}).to_list(length=20)
-        premium = await is_server_premium(ctx.guild.id)
-        limite = MAX_BACKUPS_PREMIUM if premium else MAX_BACKUPS_FREE
-        qtd_manuais = sum(1 for b in backups if not b.get("automatico"))
-
-        if not backups:
-            embed = discord.Embed(
-                title="📦 Backups do Servidor",
-                description=f"Nenhum backup salvo ainda (`0/{limite}`).\nUse `/servidor backup criar <nome>` para criar um.",
-                color=discord.Color.blurple(),
-            )
-            return await ctx.reply(embed=embed, mention_author=False)
-
-        linhas = []
-        for b in backups:
-            total_canais = len(b["data"].get("canais_sem_categoria", [])) + sum(len(c["canais"]) for c in b["data"].get("categorias", []))
-            selo = "🤖 *(automático)* " if b.get("automatico") else ""
-            linhas.append(
-                f"**`{b['nome']}`** {selo}— {len(b['data'].get('categorias', []))} categorias, "
-                f"{total_canais} canais, {len(b['data'].get('cargos', []))} cargos "
-                f"— <t:{b.get('criado_em', 0)}:R>"
-            )
-
-        embed = discord.Embed(
-            title="📦 Backups do Servidor",
-            description=f"`{qtd_manuais}/{limite}` backups manuais salvos (automáticos não contam no limite):\n\n" + "\n".join(linhas),
-            color=discord.Color.blurple(),
-        )
-        await ctx.reply(embed=embed, mention_author=False)
-
-    @servidor_backup.command(name="excluir", description="「 Configurações 」Exclui um backup salvo", aliases=["deletar", "delete", "remover"])
-    @not_banned()
-    @commands.has_permissions(administrator=True)
-    @app_commands.describe(nome="Nome do backup a excluir")
-    async def servidor_backup_excluir(self, ctx: commands.Context, nome: str):
-        resultado = await server_backups_col.delete_one({"guild_id": ctx.guild.id, "nome": nome.strip()[:50]})
-        if resultado.deleted_count == 0:
-            return await ctx.reply(f"❌ Nenhum backup chamado `{nome}` encontrado.", mention_author=False)
-        await ctx.reply(f"🗑️ Backup `{nome}` excluído com sucesso.", mention_author=False)
 
 
 async def setup(bot):
