@@ -62,11 +62,16 @@ custom_commands = db["custom_commands"]
 shards = db["shards"]
 crystal_keys = db["crystal_keys"]
 xp_users = db["xp_users"]
+starboard_config = db["starboard_config"]
+server_backups_col = db["server_backups_col"]
+dashboard_jobs = db["dashboard_jobs"]
 config_servidores = db["config_servidores"]
 
 # Crystal Codes — linguagem de scripting em português pra automações do bot
 crystal_codes_tokens = db["crystal_codes_tokens"]
 crystal_codes_files = db["crystal_codes_files"]
+crystal_codes_globals = db["crystal_codes_globals"]
+crystal_codes_console = db["crystal_codes_console"]
 
 # Notificações de vídeos novos do YouTube (dashboard + /youtube no bot)
 youtube_config = db["youtube_config"]
