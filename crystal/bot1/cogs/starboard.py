@@ -3,12 +3,10 @@ import re
 from typing import Optional
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 # Collections MongoDB (Motor) vindas do utils/db.py central
 from utils.db import starboard_config, starboard_posts
-from utils.ban_decorator import not_banned
 
 MIN_REACOES = 5
 EMOJI_PADRAO = "⭐"
@@ -76,88 +74,7 @@ class Starboard(commands.Cog):
         return str(emoji.id) if getattr(emoji, "id", None) else norm(emoji.name)
 
     # ---------- comandos ----------
-    @commands.hybrid_group(
-        name="starboard",
-        description="Configura o starboard do servidor",
-        invoke_without_command=True,
-    )
-    @commands.guild_only()
-    @not_banned()
-    async def starboard(self, ctx: commands.Context):
-        await ctx.send(
-            "Use `/starboard configurar`, `/starboard ativar` ou `/starboard desativar`.",
-            ephemeral=True,
-        )
 
-    @starboard.command(name="configurar", description="Configura canal e emoji do starboard")
-    @app_commands.describe(
-        canal="Canal onde as mensagens destacadas serão enviadas",
-        emoji="Emoji padrão do Discord ou personalizado (ID ou <:nome:id>). Padrão: ⭐",
-    )
-    @commands.has_permissions(manage_guild=True)
-    @commands.guild_only()
-    @not_banned()
-    async def configurar(
-        self,
-        ctx: commands.Context,
-        canal: discord.TextChannel,
-        emoji: Optional[str] = EMOJI_PADRAO,
-    ):
-        key = self.parse_emoji(emoji or EMOJI_PADRAO)
-        if key is None:
-            return await ctx.send(
-                "❌ Emoji inválido. Use um emoji padrão, um emoji personalizado "
-                "(`<:nome:id>`) ou o **ID** de um emoji que o bot consiga ver.",
-                ephemeral=True,
-            )
-
-        perms = canal.permissions_for(ctx.guild.me)
-        if not (perms.send_messages and perms.embed_links):
-            return await ctx.send(
-                f"❌ Preciso de **Enviar mensagens** e **Inserir links** em {canal.mention}.",
-                ephemeral=True,
-            )
-
-        # $setOnInsert mantém "enabled" se já existir config
-        await starboard_config.update_one(
-            {"_id": ctx.guild.id},
-            {
-                "$set": {"channel_id": canal.id, "emoji": key},
-                "$setOnInsert": {"enabled": False},
-            },
-            upsert=True,
-        )
-        await ctx.send(
-            f"✅ Starboard configurado: {canal.mention} com {self.display_emoji(key)} "
-            f"(mínimo de **{MIN_REACOES}** reações).\nUse `/starboard ativar` para ligar.",
-            ephemeral=True,
-        )
-
-    @starboard.command(name="ativar", description="Ativa o starboard")
-    @commands.has_permissions(manage_guild=True)
-    @commands.guild_only()
-    @not_banned()
-    async def ativar(self, ctx: commands.Context):
-        if not await self.get_config(ctx.guild.id):
-            return await ctx.send(
-                "❌ Configure primeiro com `/starboard configurar`.", ephemeral=True
-            )
-        await starboard_config.update_one(
-            {"_id": ctx.guild.id}, {"$set": {"enabled": True}}
-        )
-        await ctx.send("✅ Starboard **ativado**.", ephemeral=True)
-
-    @starboard.command(name="desativar", description="Desativa o starboard")
-    @commands.has_permissions(manage_guild=True)
-    @commands.guild_only()
-    @not_banned()
-    async def desativar(self, ctx: commands.Context):
-        if not await self.get_config(ctx.guild.id):
-            return await ctx.send("❌ O starboard não está configurado.", ephemeral=True)
-        await starboard_config.update_one(
-            {"_id": ctx.guild.id}, {"$set": {"enabled": False}}
-        )
-        await ctx.send("✅ Starboard **desativado**.", ephemeral=True)
 
     # ---------- construção do embed ----------
     def build_embed(self, message: discord.Message):
@@ -231,6 +148,7 @@ class Starboard(commands.Cog):
         if not payload.guild_id:
             return
         cfg = await self.get_config(payload.guild_id)
+        minimo = int((cfg or {}).get("min") or MIN_REACOES)
         if not cfg or not cfg.get("enabled"):
             return
         key = cfg["emoji"]
@@ -273,14 +191,14 @@ class Starboard(commands.Cog):
                     await self.delete_post(payload.guild_id, message.id)
                     star_id = None
                 else:
-                    if count < MIN_REACOES:
+                    if count < minimo:
                         await star_msg.delete()
                         await self.delete_post(payload.guild_id, message.id)
                     else:
                         await star_msg.edit(content=content)
                     return
 
-            if count >= MIN_REACOES:
+            if count >= minimo:
                 star_msg = await star_channel.send(
                     content=content,
                     embed=self.build_embed(message),
