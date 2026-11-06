@@ -5,9 +5,10 @@ description: "Como gerar seu token, escrever seu primeiro arquivo .cc e ligar a 
 
 # 🚀 Começando
 
-Tudo o que envolve a Crystal Codes fica dentro do **Dashboard do seu
-servidor**, no menu ☰ (o hambúrguer no topo da página), nas duas seções
-novas: **🔑 Crystal Codes — Tokens** e **📁 Crystal Codes — Arquivos**.
+Tudo o que envolve a Crystal Codes fica no **Dashboard do seu servidor**,
+no menu ☰, na seção **💠 Crystal Codes (Painel)** — um painel estilo console
+com abas **Console**, **Arquivos**, **Tokens** e **Variáveis**. Veja o
+[guia do Painel](/docs/crystal-codes/painel) para todos os detalhes.
 
 ## 1. Gere um token
 
@@ -15,7 +16,7 @@ Um token autoriza a execução de scripts `.cc` **naquele servidor
 específico**. Ele não dá acesso a nenhum outro servidor, mesmo que você seja
 admin em vários.
 
-1. Abra o Dashboard do servidor → menu ☰ → **🔑 Crystal Codes — Tokens**.
+1. Abra o Dashboard do servidor → menu ☰ → **💠 Crystal Codes (Painel)** → aba **Tokens**.
 2. Dê um nome pro token (ex: `producao`, `testes`) e clique em **Gerar
    token**.
 3. Copie o valor mostrado — ele só aparece **uma vez**. Se perder, é só
@@ -25,8 +26,8 @@ admin em vários.
 
 > O token, por si só, não faz nada rodar. Ele só existe pra identificar
 > "esse conjunto de arquivos pertence a este servidor". Quem efetivamente
-> roda são os arquivos `.cc` que você sobe na aba de Arquivos — o toggle
-> **ligado/desligado** é o que decide se eles executam ou não.
+> roda são os arquivos `.cc` que você sobe na aba de Arquivos — o botão
+> **Iniciar/Parar** é o que decide se eles executam ou não.
 
 ## 2. Escreva seu primeiro arquivo `.cc`
 
@@ -46,7 +47,7 @@ modulo "ola_mundo" {
 
 ## 3. Suba o arquivo
 
-Na aba **📁 Crystal Codes — Arquivos** você tem três formas de trabalhar:
+Na aba **📁 Arquivos** do painel você tem três formas de trabalhar:
 
 - **Novo arquivo**: abre um editor de texto simples direto no navegador —
   escreva o código, clique em **Salvar arquivo**.
@@ -60,21 +61,23 @@ Na aba **📁 Crystal Codes — Arquivos** você tem três formas de trabalhar:
 Cada servidor pode ter até **25 arquivos `.cc`** salvos, com até ~60KB cada
 — de sobra pra dezenas de Módulos.
 
-## 4. Ligue o motor
+## 4. Inicie
 
-De volta na aba **🔑 Tokens**, ative o interruptor **"Execução da Crystal
-Codes neste servidor"**. Sem isso ligado, nenhum arquivo roda — mesmo que
-existam e estejam salvos, mesmo com token válido. É o freio de mão geral,
-pra você poder desligar tudo rapidamente se algo se comportar de um jeito
-inesperado, sem precisar apagar arquivo por arquivo.
+No topo do painel, clique em **Iniciar** (azul). Sem isso, nenhum arquivo
+roda — mesmo que existam e tenham token válido. **Parar** (vermelho) é o
+freio de mão: desliga tudo na hora, sem apagar nada. **Reiniciar** (cinza)
+relê os arquivos e variáveis imediatamente.
+
+Antes de iniciar, vale clicar em **Validar arquivos** na aba **Console**:
+ele compila tudo e mostra erros de sintaxe com arquivo e linha.
 
 ## 5. Teste
 
 Provoque o evento que você programou (nesse exemplo, entre com uma conta de
-teste no servidor, ou peça pra alguém entrar) e veja a mensagem aparecer.
-Se algo não funcionar, confira os **Logs de Moderação** do Dashboard — erros
-de sintaxe ou de execução de scripts `.cc` aparecem lá, com o nome do
-arquivo e a linha aproximada do problema.
+teste no servidor) e acompanhe no **Console** a linha `⚡ evento
+membro_entrou → módulo "ola_mundo"`. Erros de execução aparecem ali em
+vermelho (`❌`), e também no canal de logs do servidor, se houver um
+configurado.
 
 ## Próximo passo
 
