@@ -1013,6 +1013,27 @@ def api_premium_deactivate(guild_id):
 
 
 
+# ─── PROXY GENÉRICO DA DASHBOARD (/x/*) ─────────────────────────────────────────
+# Mensagens automáticas, backups e jobs: tudo repassado ao serviço `api`.
+@app.route("/api/dashboard/<int:guild_id>/x/<path:sub>", methods=["GET", "POST", "DELETE"])
+@require_auth
+@require_guild_admin
+def api_dashboard_x(guild_id, sub):
+    url = f"{API_URL}/internal/guild/{guild_id}/x/{sub}"
+    if request.method == "GET":
+        r = requests.get(url, headers=_api_headers(), timeout=15)
+    elif request.method == "DELETE":
+        r = requests.delete(url, headers=_api_headers(), timeout=15)
+    else:
+        data = request.get_json(force=True, silent=True) or {}
+        data["_user_id"] = session["user"]["id"]
+        r = requests.post(url, json=data, headers=_api_headers(), timeout=15)
+    try:
+        return jsonify(r.json()), r.status_code
+    except ValueError:
+        return jsonify({"error": "Resposta inválida da API."}), 502
+
+
 # ─── CRYSTAL CODES (tokens + arquivos .cc por servidor) ────────────────────────
 # A execução de verdade dos scripts acontece no processo do bot; aqui a gente
 # só expõe CRUD de tokens/arquivos, tudo proxy pro serviço `api` (mesmo padrão
