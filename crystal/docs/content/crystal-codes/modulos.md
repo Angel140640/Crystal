@@ -20,7 +20,7 @@ Cada arquivo `.cc` pode conter **um ou mais Módulos**. Cada Módulo agrupa:
 Todo Módulo **precisa** declarar `autorizacao: TOKEN` logo no início do
 bloco — é obrigatório, sem exceção. Um Módulo sem essa linha (ou com
 qualquer valor diferente de `TOKEN`) é ignorado na hora de compilar o
-arquivo, e aparece como um aviso nos **Logs de Moderação** do servidor —
+arquivo, e aparece como um aviso no **Console** do painel e no canal de logs do servidor —
 mas isso não derruba o resto do arquivo, só aquele Módulo específico fica
 de fora.
 
