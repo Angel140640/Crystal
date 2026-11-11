@@ -19,6 +19,8 @@ trocar de seção. Você precisa ser administrador do servidor.
 | **Autorole** | Cargo dado automaticamente a quem entra | `/autorole ...` |
 | **Logs** | Canal de logs e **quais categorias** de log ficam ativas (mensagens, membros, cargos, canais, voz, moderação...) | `/mod logs ...` |
 | **Parcerias** | Canal de parcerias e, na mesma seção, o canal de **logs de parceria** | `/parceria configurar`, `ativar`, `desativar` |
+| **IA Moderação** | IA de moderação, punições, conta nova e canais armadilha | `/iamod ativar`, `desativar`, `configurar`, `armadilha` |
+| **Proteções** | **Antispam**, **Antiraid** (com lockdown manual), **Antinuke** e **Antilink**, cada um em seu cartão | `/iamod antispam`, `antiraid`, `antinuke` |
 | **Starboard** | Canal, emoji (inclusive customizado) e mínimo de reações | `/starboard ...` |
 | **Servidor** | **Eventos** do bot e **Backups** (criar, restaurar, excluir) | `/servidor eventos`, `/servidor backup` |
 | **Sistema de XP** | Mensagem de level up e **cargos por nível** | `/xp cargo` |
@@ -53,3 +55,19 @@ Em **Servidor → Backups**:
   servidor — se não responder em ~90 s, a dashboard avisa.
 
 > Backups guardam **estrutura**, não mensagens nem membros.
+
+## Proteções
+
+A seção **Proteções** reúne quatro sistemas independentes (cada um com seu
+botão Salvar):
+
+- **Antispam** — flood, mensagens repetidas e menções em massa.
+- **Antiraid** — muitas entradas em pouco tempo; punição + **lockdown**.
+  Os botões *Lockdown agora* e *Encerrar lockdown* ficam no próprio cartão.
+- **Antinuke** — exclusão/criação em massa de canais e cargos, bans e kicks.
+  Tem lista de confiança (IDs que nunca são punidos).
+- **Antilink** — apaga links de quem não tem *Gerenciar Servidor*. Funciona
+  mesmo com a IA de moderação desligada.
+
+A **análise por IA** de cada proteção é exclusiva do Premium de Servidor;
+as regras funcionam normalmente sem ela.
