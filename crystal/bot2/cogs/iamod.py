@@ -1,7 +1,7 @@
 """
 Cog: Moderação por IA
 Comandos: /iamod ativar | desativar | configurar | armadilha | verificar
-          /iamod antinuke configurar | antispam configurar | antiraid configurar
+          (antinuke / antispam / antiraid / antilink são configurados na dashboard, seção Proteções)
 """
 
 import os
@@ -20,7 +20,6 @@ from discord.ext import commands, tasks
 from discord import app_commands
 
 from utils.ban_decorator import not_banned
-from utils.base_view import CrystalView
 from utils.vip_decorator import is_server_premium
 from utils.db import (
     ia_mod_config,
@@ -115,6 +114,51 @@ async def _chamar_ia(mensagens_api: list[dict]) -> dict:
                 }
     except Exception:
         return {"safe": True, "reason": "Falha ao conectar com a IA.", "score": 0.0, "erro": True}
+
+
+async def _chamar_ia_json(mensagens_api: list[dict], max_tokens: int = 1500, timeout: int = 30) -> tuple[dict, str]:
+    """Chama a IA e devolve (json, erro). `erro` vem vazio quando deu certo.
+    Usa o mesmo modelo da moderação e tolera resposta embrulhada em ```json."""
+    groq_key = os.getenv("GROQ_API_KEY")
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if groq_key:
+        url, model, key = "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b", groq_key
+    elif openai_key:
+        url, model, key = "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", openai_key
+    else:
+        return {}, "nenhuma chave de IA configurada (`GROQ_API_KEY` ou `OPENAI_API_KEY`)."
+
+    payload = {"model": model, "messages": mensagens_api, "temperature": 0.2,
+               "max_tokens": max_tokens, "response_format": {"type": "json_object"}}
+    if groq_key:
+        payload["reasoning_effort"] = "low"   # modelo de raciocínio: evita gastar os tokens "pensando"
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
+    try:
+        async with sessao_http() as session:
+            async with session.post(url, json=payload, headers=headers,
+                                    timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                if resp.status != 200:
+                    corpo = (await resp.text())[:200]
+                    print(f"[IAMod] resumo: HTTP {resp.status}: {corpo}", flush=True)
+                    return {}, f"a API de IA respondeu com erro {resp.status}."
+                data = await resp.json()
+    except asyncio.TimeoutError:
+        return {}, "a IA demorou demais para responder. Tente de novo."
+    except Exception as e:
+        print(f"[IAMod] resumo: falha de rede: {e!r}", flush=True)
+        return {}, "falha ao conectar com a IA."
+
+    try:
+        content = (data["choices"][0]["message"].get("content") or "").strip()
+        if content.startswith("```"):
+            content = content.strip("`").removeprefix("json").strip()
+        if not content:
+            return {}, "a IA devolveu uma resposta vazia. Tente de novo."
+        return json.loads(content), ""
+    except Exception as e:
+        print(f"[IAMod] resumo: JSON inválido: {e!r}", flush=True)
+        return {}, "a IA devolveu uma resposta inválida. Tente de novo."
 
 
 def _system_prompt_moderacao(prompt_extra: str) -> str:
@@ -289,54 +333,6 @@ def _cfg_modulo(config: dict, modulo: str) -> dict:
     return cfg
 
 
-def _fmt_ia(cfg: dict, premium: bool) -> str:
-    if not cfg.get("ia", True):
-        return "🔴 Desligada"
-    return "🟢 Ligada" if premium else "💎 Ligada, mas precisa do **Premium de Servidor**"
-
-
-def _embed_modulo(modulo: str, config: dict, premium: bool) -> discord.Embed:
-    spec = MODULOS[modulo]
-    cfg = _cfg_modulo(config, modulo)
-    e = discord.Embed(title=f"{spec['titulo']} — Configurações", description=spec["descricao"],
-                      color=spec["cor"], timestamp=datetime.now(timezone.utc))
-    e.add_field(name="🔘 Status", value="🟢 Ativo" if cfg["ativo"] else "🔴 Desativado", inline=True)
-    e.add_field(name="🧠 Análise da IA", value=_fmt_ia(cfg, premium), inline=True)
-
-    if modulo == "antinuke":
-        e.add_field(name="📏 Limite",
-                    value=f"**{cfg['limite']}** ações em **{cfg['janela']}s**", inline=True)
-        e.add_field(name="⚖️ Punição", value=PUNICAO_NOMES.get(cfg["punicao"], cfg["punicao"]), inline=True)
-        mon = [ACOES_NUKE[a] for a in cfg["monitorar"] if a in ACOES_NUKE]
-        e.add_field(name="👁️ Monitorando", value="\n".join(mon) or "*nada*", inline=False)
-        wl = cfg.get("whitelist") or []
-        e.add_field(name="✅ Lista de confiança",
-                    value=(" ".join(f"<@{i}>" for i in wl[:15]) + (f" … +{len(wl) - 15}" if len(wl) > 15 else "")) or
-                          "*vazia — o dono do servidor e o próprio bot nunca são punidos*", inline=False)
-    elif modulo == "antispam":
-        e.add_field(name="📏 Flood", value=f"**{cfg['msgs']}** msgs em **{cfg['janela']}s**", inline=True)
-        e.add_field(name="🔁 Repetidas", value=f"**{cfg['duplicadas']}** iguais em 30s", inline=True)
-        e.add_field(name="📣 Menções", value=f"**{cfg['mencoes']}** numa mensagem", inline=True)
-        pun = PUNICAO_NOMES.get(cfg["punicao"], cfg["punicao"])
-        if cfg["punicao"] == "mute":
-            pun += f" por **{cfg['mute_min']} min**"
-        e.add_field(name="⚖️ Punição", value=pun, inline=True)
-        e.add_field(name="🧹 Apagar mensagens do spam", value="🟢 Sim" if cfg["apagar"] else "🔴 Não", inline=True)
-        e.set_footer(text="Quem tem Gerenciar Mensagens nunca é punido pelo antispam.")
-    else:
-        e.add_field(name="📏 Gatilho", value=f"**{cfg['joins']}** entradas em **{cfg['janela']}s**", inline=True)
-        pun = PUNICAO_NOMES.get(cfg["punicao"], cfg["punicao"])
-        if cfg["punicao"] == "mute":
-            pun += f" por **{cfg['mute_min']} min**"
-        e.add_field(name="⚖️ Punição", value=pun, inline=True)
-        e.add_field(name="🔒 Lockdown", value=f"**{cfg['lockdown_min']} min**", inline=True)
-        e.add_field(name="📨 Pausar convites no lockdown", value="🟢 Sim" if cfg["travar_convites"] else "🔴 Não", inline=True)
-        ate = cfg.get("lockdown_ate") or 0
-        if ate > time.time():
-            e.add_field(name="🚨 Lockdown em andamento", value=f"Termina <t:{int(ate)}:R>", inline=False)
-    return e
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # PUNIÇÃO GENÉRICA + IA DE JULGAMENTO
 # ─────────────────────────────────────────────────────────────────────────────
@@ -436,193 +432,6 @@ async def _encerrar_lockdown(guild: discord.Guild, motivo: str = "Antiraid: fim 
 # PAINEL INTERATIVO (usado pelos 3 módulos)
 # ─────────────────────────────────────────────────────────────────────────────
 
-class ModalModulo(discord.ui.Modal):
-    """Modal genérico: um TextInput por campo do spec (int com faixa, ou escolha)."""
-
-    def __init__(self, painel: "PainelModuloView", titulo: str, campos: list):
-        super().__init__(title=titulo[:45])
-        self.painel = painel
-        self.campos = campos
-        cfg = _cfg_modulo(painel.config, painel.modulo)
-        self.inputs = []
-        for chave, label, ph, _tipo, _arg in campos:
-            ti = discord.ui.TextInput(label=label[:45], placeholder=ph[:100],
-                                      default=str(cfg.get(chave, "")), max_length=20, required=True)
-            self.inputs.append(ti)
-            self.add_item(ti)
-
-    async def on_submit(self, interaction: discord.Interaction):
-        novos = {}
-        for (chave, label, _ph, tipo, arg), ti in zip(self.campos, self.inputs):
-            v = ti.value.strip().lower()
-            if tipo == "int":
-                try:
-                    n = int(v)
-                except ValueError:
-                    return await interaction.response.send_message(f"❌ **{label}**: use um número inteiro.", ephemeral=True)
-                lo, hi = arg
-                if not lo <= n <= hi:
-                    return await interaction.response.send_message(
-                        f"❌ **{label}**: use um valor entre **{lo}** e **{hi}**.", ephemeral=True)
-                novos[chave] = n
-            else:
-                if v not in arg:
-                    return await interaction.response.send_message(
-                        f"❌ **{label}**: opções válidas → {', '.join(f'`{a}`' for a in arg)}.", ephemeral=True)
-                novos[chave] = v
-        await self.painel.salvar(novos)
-        await interaction.response.edit_message(
-            content="✅ Configuração salva!", embed=self.painel.embed(), view=self.painel)
-
-
-class ModalWhitelist(discord.ui.Modal, title="Lista de confiança (antinuke)"):
-    ids = discord.ui.TextInput(
-        label="IDs de usuários/bots que nunca serão punidos",
-        style=discord.TextStyle.paragraph, required=False, max_length=1000,
-        placeholder="Separe por vírgula, espaço ou quebra de linha. Deixe vazio para limpar.",
-    )
-
-    def __init__(self, painel: "PainelModuloView"):
-        super().__init__()
-        self.painel = painel
-        atual = _cfg_modulo(painel.config, "antinuke").get("whitelist") or []
-        self.ids.default = " ".join(str(i) for i in atual)
-
-    async def on_submit(self, interaction: discord.Interaction):
-        achados = []
-        for t in re.findall(r"\d{15,20}", self.ids.value or ""):
-            n = int(t)
-            if n not in achados:
-                achados.append(n)
-        if len(achados) > 25:
-            return await interaction.response.send_message("❌ Máximo de **25** IDs.", ephemeral=True)
-        await self.painel.salvar({"whitelist": achados})
-        await interaction.response.edit_message(
-            content="✅ Lista de confiança atualizada!", embed=self.painel.embed(), view=self.painel)
-
-
-class PainelModuloView(CrystalView):
-    def __init__(self, modulo: str, config: dict, premium: bool, guild: discord.Guild):
-        super().__init__(timeout=300)
-        self.modulo = modulo
-        self.config = config
-        self.premium = premium
-        self.guild = guild
-        self._montar()
-
-    # ── helpers ──
-    def cfg(self) -> dict:
-        return _cfg_modulo(self.config, self.modulo)
-
-    def embed(self) -> discord.Embed:
-        return _embed_modulo(self.modulo, self.config, self.premium)
-
-    async def salvar(self, novos: dict):
-        await ia_mod_config.update_one(
-            {"guild_id": self.guild.id},
-            {"$set": {f"{self.modulo}.{k}": v for k, v in novos.items()}},
-            upsert=True,
-        )
-        self.config.setdefault(self.modulo, {}).update(novos)
-        self._montar()
-
-    async def _refresh(self, interaction: discord.Interaction, aviso: str):
-        await interaction.response.edit_message(content=aviso, embed=self.embed(), view=self)
-
-    def _botao(self, label, estilo, cb, row):
-        b = discord.ui.Button(label=label, style=estilo, row=row)
-        b.callback = cb
-        self.add_item(b)
-
-    # ── montagem ──
-    def _montar(self):
-        self.clear_items()
-        c = self.cfg()
-        spec = MODULOS[self.modulo]
-
-        async def toggle_ativo(i: discord.Interaction):
-            novo = not self.cfg()["ativo"]
-            if not novo and self.modulo == "antiraid":
-                await _encerrar_lockdown(self.guild, "Antiraid desativado")
-                self.config.setdefault("antiraid", {})["lockdown_ate"] = 0
-            await self.salvar({"ativo": novo})
-            await self._refresh(i, f"{'🟢' if novo else '🔴'} {spec['titulo']} **{'ativado' if novo else 'desativado'}**!")
-
-        async def toggle_ia(i: discord.Interaction):
-            if not await is_server_premium(i.guild_id):
-                return await i.response.send_message(MSG_SEM_PREMIUM, ephemeral=True)
-            novo = not self.cfg()["ia"]
-            await self.salvar({"ia": novo})
-            await self._refresh(i, f"🧠 Análise da IA **{'ligada' if novo else 'desligada'}**.")
-
-        async def abrir_limites(i: discord.Interaction):
-            await i.response.send_modal(ModalModulo(self, "Limites", spec["campos_limites"]))
-
-        async def abrir_punicao(i: discord.Interaction):
-            await i.response.send_modal(ModalModulo(self, "Punição", spec["campos_punicao"]))
-
-        async def fechar(i: discord.Interaction):
-            self.stop()
-            await i.response.edit_message(content="Painel fechado.", embed=None, view=None)
-
-        self._botao("🔴 Desativar" if c["ativo"] else "🟢 Ativar",
-                    discord.ButtonStyle.danger if c["ativo"] else discord.ButtonStyle.success, toggle_ativo, 0)
-        self._botao(f"🧠 IA: {'ligada' if c['ia'] else 'desligada'}", discord.ButtonStyle.primary, toggle_ia, 0)
-        self._botao("📏 Limites", discord.ButtonStyle.secondary, abrir_limites, 1)
-        self._botao("⚖️ Punição", discord.ButtonStyle.secondary, abrir_punicao, 1)
-
-        if self.modulo == "antinuke":
-            async def abrir_wl(i: discord.Interaction):
-                await i.response.send_modal(ModalWhitelist(self))
-            self._botao("✅ Lista de confiança", discord.ButtonStyle.secondary, abrir_wl, 1)
-
-            sel = discord.ui.Select(
-                placeholder="Ações monitoradas…", min_values=0, max_values=len(ACOES_NUKE), row=2,
-                options=[discord.SelectOption(label=nome, value=chave, default=chave in c["monitorar"])
-                         for chave, nome in ACOES_NUKE.items()],
-            )
-
-            async def mudar_monitorar(i: discord.Interaction):
-                await self.salvar({"monitorar": list(sel.values)})
-                await self._refresh(i, "✅ Ações monitoradas atualizadas!")
-            sel.callback = mudar_monitorar
-            self.add_item(sel)
-
-        elif self.modulo == "antispam":
-            async def toggle_apagar(i: discord.Interaction):
-                novo = not self.cfg()["apagar"]
-                await self.salvar({"apagar": novo})
-                await self._refresh(i, f"🧹 Apagar mensagens do spam: **{'sim' if novo else 'não'}**.")
-            self._botao(f"🧹 Apagar spam: {'sim' if c['apagar'] else 'não'}", discord.ButtonStyle.secondary, toggle_apagar, 1)
-
-        else:  # antiraid
-            async def toggle_convites(i: discord.Interaction):
-                novo = not self.cfg()["travar_convites"]
-                await self.salvar({"travar_convites": novo})
-                await self._refresh(i, f"📨 Pausar convites no lockdown: **{'sim' if novo else 'não'}**.")
-            self._botao(f"📨 Pausar convites: {'sim' if c['travar_convites'] else 'não'}",
-                        discord.ButtonStyle.secondary, toggle_convites, 1)
-
-            em_lock = (c.get("lockdown_ate") or 0) > time.time()
-
-            async def lockdown(i: discord.Interaction):
-                cc = self.cfg()
-                if (cc.get("lockdown_ate") or 0) > time.time():
-                    await _encerrar_lockdown(self.guild, f"Lockdown encerrado por {i.user}")
-                    self.config.setdefault("antiraid", {})["lockdown_ate"] = 0
-                    self._montar()
-                    return await self._refresh(i, "✅ Lockdown **encerrado**.")
-                await _iniciar_lockdown(self.guild, cc["lockdown_min"], cc["travar_convites"],
-                                        f"Lockdown manual por {i.user}")
-                self.config.setdefault("antiraid", {})["lockdown_ate"] = time.time() + cc["lockdown_min"] * 60
-                self._montar()
-                await self._refresh(i, f"🚨 Lockdown **iniciado** por {cc['lockdown_min']} min. "
-                                       "Quem entrar agora será punido.")
-            self._botao("✅ Encerrar lockdown" if em_lock else "🚨 Lockdown agora",
-                        discord.ButtonStyle.success if em_lock else discord.ButtonStyle.danger, lockdown, 1)
-
-        self._botao("✖ Fechar", discord.ButtonStyle.danger, fechar, 3)
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # COG PRINCIPAL
@@ -661,11 +470,8 @@ class IAModeracao(commands.Cog):
             description=(
                 "Use os subcomandos abaixo para gerenciar a moderação automática.\n\n"
                 "`/iamod verificar` — Analisa o histórico do canal\n"
-                "⚙️ Ativar, configurar e canais armadilha: **crystalbot.xyz/dashboard**\n\n"
-                "**Proteções (painéis interativos):**\n"
-                "`/iamod antinuke configurar` — Contra destruição do servidor\n"
-                "`/iamod antispam configurar` — Contra spam e floods\n"
-                "`/iamod antiraid configurar` — Contra raids e ataques"
+                "⚙️ Ativar, configurar, canais armadilha e as proteções "
+                "(**Antispam, Antiraid, Antinuke e Antilink**): **crystalbot.xyz/dashboard**"
             ),
             color=0x5865F2,
         )
@@ -680,82 +486,7 @@ class IAModeracao(commands.Cog):
     # ── /iamod configurar ────────────────────────────────────────────────────
 
 
-    # ── /iamod antinuke | antispam | antiraid ────────────────────────────────
 
-    async def _abrir_painel(self, ctx: commands.Context, modulo: str):
-        await ctx.defer(ephemeral=True)
-        config = await ia_mod_config.find_one({"guild_id": ctx.guild.id}) or {}
-        premium = await is_server_premium(ctx.guild.id)
-        view = PainelModuloView(modulo, config, premium, ctx.guild)
-        aviso = ""
-        if not ctx.guild.me.guild_permissions.view_audit_log and modulo == "antinuke":
-            aviso = "⚠️ Preciso da permissão **Ver registro de auditoria** para descobrir quem fez cada ação."
-        elif not premium:
-            aviso = "💎 A análise por IA é exclusiva do **Premium de Servidor** — as regras funcionam normalmente sem ela."
-        await ctx.reply(content=aviso or None, embed=view.embed(), view=view, ephemeral=True)
-
-    @iamod.group(
-        name="antinuke",
-        description="「 IA 」Proteção contra destruição do servidor (canais, cargos, bans em massa).",
-        invoke_without_command=True,
-    )
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(administrator=True)
-    async def iamod_antinuke(self, ctx: commands.Context):
-        await ctx.reply("Use `/iamod antinuke configurar` para abrir o painel.", ephemeral=True)
-
-    @iamod_antinuke.command(
-        name="configurar",
-        description="「 IA 」Abre o painel interativo para configurar o antinuke com IA.",
-    )
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(administrator=True)
-    async def iamod_antinuke_configurar(self, ctx: commands.Context):
-        await self._abrir_painel(ctx, "antinuke")
-
-    @iamod.group(
-        name="antispam",
-        description="「 IA 」Proteção contra spam e floods.",
-        invoke_without_command=True,
-    )
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    async def iamod_antispam(self, ctx: commands.Context):
-        await ctx.reply("Use `/iamod antispam configurar` para abrir o painel.", ephemeral=True)
-
-    @iamod_antispam.command(
-        name="configurar",
-        description="「 IA 」Abre o painel interativo para configurar o antispam com IA.",
-    )
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    async def iamod_antispam_configurar(self, ctx: commands.Context):
-        await self._abrir_painel(ctx, "antispam")
-
-    @iamod.group(
-        name="antiraid",
-        description="「 IA 」Proteção contra raids e ataques ao servidor.",
-        invoke_without_command=True,
-    )
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(administrator=True)
-    async def iamod_antiraid(self, ctx: commands.Context):
-        await ctx.reply("Use `/iamod antiraid configurar` para abrir o painel.", ephemeral=True)
-
-    @iamod_antiraid.command(
-        name="configurar",
-        description="「 IA 」Abre o painel interativo para configurar o antiraid com IA.",
-    )
-    @not_banned()
-    @commands.guild_only()
-    @commands.has_permissions(administrator=True)
-    async def iamod_antiraid_configurar(self, ctx: commands.Context):
-        await self._abrir_painel(ctx, "antiraid")
 
     # ── /iamod armadilha ─────────────────────────────────────────────────────
 
@@ -817,53 +548,14 @@ class IAModeracao(commands.Cog):
             {"role": "system", "content": _system_prompt_resumo()},
             {"role": "user",   "content": f"Analise o seguinte histórico do canal #{alvo.name}:\n\n{historico_txt[:6000]}"},
         ]
-        resultado = await _chamar_ia(ia_msgs)
+        resumo_data, erro_ia = await _chamar_ia_json(ia_msgs, max_tokens=1500, timeout=30)
+        if erro_ia:
+            return await ctx.reply(f"❌ Não consegui gerar o resumo: {erro_ia}", ephemeral=True)
 
-        # resultado aqui é {"safe", "reason", "score"} mas o resumo usa formato diferente
-        # Vamos tratar: se vier no formato de moderação, adaptar; se vier no formato de resumo, usar direto
-        # Rechamar com parse de JSON bruto
-        groq_key   = os.getenv("GROQ_API_KEY")
-        openai_key = os.getenv("OPENAI_API_KEY")
-
-        if not groq_key and not openai_key:
-            return await ctx.reply(
-                "❌ Nenhuma chave de API de IA configurada (`GROQ_API_KEY` ou `OPENAI_API_KEY`).",
-                ephemeral=True,
-            )
-
-        if groq_key:
-            base_url = "https://api.groq.com/openai/v1/chat/completions"
-            model    = "llama3-70b-8192"
-            api_key  = groq_key
-        else:
-            base_url = "https://api.openai.com/v1/chat/completions"
-            model    = "gpt-4o-mini"
-            api_key  = openai_key
-
-        payload = {
-            "model": model,
-            "messages": ia_msgs,
-            "temperature": 0.2,
-            "max_tokens": 500,
-            "response_format": {"type": "json_object"},
-        }
-        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-
-        resumo_data = {}
-        try:
-            async with sessao_http() as session:
-                async with session.post(base_url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        content = data["choices"][0]["message"]["content"]
-                        resumo_data = json.loads(content)
-        except Exception:
-            resumo_data = {}
-
-        resumo          = resumo_data.get("resumo", "Não foi possível gerar um resumo.")
-        alertas         = resumo_data.get("alertas", [])
-        usuarios_sus    = resumo_data.get("usuarios_suspeitos", [])
-        clima           = resumo_data.get("clima", "neutro")
+        resumo          = str(resumo_data.get("resumo") or "Não foi possível gerar um resumo.")[:4000]
+        alertas         = [str(x)[:200] for x in (resumo_data.get("alertas") or []) if x]
+        usuarios_sus    = [str(x)[:200] for x in (resumo_data.get("usuarios_suspeitos") or []) if x]
+        clima           = str(resumo_data.get("clima") or "neutro").lower()
 
         clima_emoji = {"positivo": "😊", "negativo": "😡", "neutro": "😐"}.get(clima, "😐")
 
@@ -998,7 +690,7 @@ class IAModeracao(commands.Cog):
 
         # ── 2. Verificar se mod IA está ativa ────────────────────────────────
         config = await cached_find_one(ia_mod_config, {"guild_id": guild_id}, ttl=15)
-        if not config or not config.get("ativo", False):
+        if not config:
             return
 
         conteudo = message.content.strip()
@@ -1019,6 +711,10 @@ class IAModeracao(commands.Cog):
                 total_warns = await _adicionar_warn(guild_id, message.author.id, "Envio de link não autorizado.")
                 await self._processar_punicao(message, config, total_warns, "Envio de link não autorizado.")
                 return
+
+        # A partir daqui é a IA de moderação (precisa estar ativada).
+        if not config.get("ativo", False):
+            return
 
         # ── 4. Análise de conteúdo pela IA (única etapa que exige Premium) ───
         if not await is_server_premium(guild_id):
