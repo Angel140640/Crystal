@@ -9,7 +9,7 @@ de teste). Então ela grava um "job" na coleção `dashboard_jobs` e este cog:
   2. reivindica o job de forma atômica (se houver 2 bots no servidor, só 1 executa);
   3. executa e grava `status` = done | erro + `mensagem`.
 
-Tipos: backup_create · backup_restore · automsg_teste · cc_restart · cc_validar
+Tipos: backup_create · backup_restore · automsg_teste · cc_restart · cc_validar · raid_lockdown_on · raid_lockdown_off
 """
 import sys
 import time
@@ -68,6 +68,8 @@ class DashboardJobs(commands.Cog):
             return await self._backup_restaurar(guild, job)
         if tipo == "automsg_teste":
             return await self._automsg_teste(guild, job)
+        if tipo in ("raid_lockdown_on", "raid_lockdown_off"):
+            return await self._lockdown(guild, job, ligar=tipo.endswith("_on"))
         if tipo in ("cc_restart", "cc_validar"):
             eng = self.bot.get_cog("CrystalCodesEngine")
             if not eng:
@@ -77,6 +79,19 @@ class DashboardJobs(commands.Cog):
             await eng._console(guild.id, "info", f"↻ {job.get('nome') or 'Reinício'} solicitado pelo painel.")
             return await eng.reiniciar(guild)
         raise RuntimeError(f"Tipo de job desconhecido: {tipo}")
+
+    # ───────────────────────────── antiraid ─────────────────────────────
+    async def _lockdown(self, guild, job, ligar: bool) -> str:
+        from cogs.iamod import _iniciar_lockdown, _encerrar_lockdown, _cfg_modulo
+        from utils.db import ia_mod_config
+        quem = job.get("nome") or "painel"
+        if not ligar:
+            await _encerrar_lockdown(guild, f"Lockdown encerrado pela dashboard ({quem})")
+            return "Lockdown encerrado."
+        cfg = _cfg_modulo(await ia_mod_config.find_one({"guild_id": guild.id}) or {}, "antiraid")
+        await _iniciar_lockdown(guild, cfg["lockdown_min"], cfg["travar_convites"],
+                                f"Lockdown manual pela dashboard ({quem})")
+        return f"Lockdown iniciado por {cfg['lockdown_min']} min. Quem entrar agora será punido."
 
     # ───────────────────────── mensagens automáticas ─────────────────────────
     async def _automsg_teste(self, guild, job) -> str:
