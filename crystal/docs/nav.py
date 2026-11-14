@@ -11,6 +11,8 @@ DOCS_NAV = [
     {"slug": "moderacao", "title": "Moderação", "icon": "🛡️", "file": "docs/moderacao.md"},
     {"slug": "tickets", "title": "Tickets", "icon": "🎫", "file": "docs/tickets.md"},
     {"slug": "xp", "title": "Sistema de XP", "icon": "⭐", "file": "docs/xp.md"},
+    {"slug": "diversao", "title": "Diversão e Xadrez", "icon": "♟️", "file": "docs/diversao.md"},
+    {"slug": "apps-mensagem", "title": "Apps de mensagem", "icon": "🎙️", "file": "docs/apps-mensagem.md"},
     {"slug": "dashboard", "title": "Dashboard (configuração)", "icon": "🖥️", "file": "docs/dashboard.md"},
 ]
 
