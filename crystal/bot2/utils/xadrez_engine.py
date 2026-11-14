@@ -77,11 +77,32 @@ def _peca(simbolo: str, branca: bool) -> Image.Image:
     return img
 
 
+_FONTE = None
+_FONTE_VETOR = False
+
+
 def _fonte():
-    try:
-        return ImageFont.load_default(size=13)
-    except TypeError:                    # Pillow antigo
-        return ImageFont.load_default()
+    """Fonte vetorial se o Pillow tiver FreeType; senão a fonte bitmap embutida
+    (Termux costuma vir sem FreeType — aí o texto é ampliado 2x)."""
+    global _FONTE, _FONTE_VETOR
+    if _FONTE is None:
+        try:
+            _FONTE = ImageFont.load_default(size=13)
+            _FONTE_VETOR = True
+        except Exception:
+            _FONTE = ImageFont.load_default()
+            _FONTE_VETOR = False
+    return _FONTE
+
+
+def _texto(img: Image.Image, xy: tuple[int, int], s: str, cor, fonte):
+    if _FONTE_VETOR:
+        ImageDraw.Draw(img).text(xy, s, fill=cor, font=fonte)
+        return
+    mascara = Image.new("L", (8 * len(s) + 2, 14), 0)
+    ImageDraw.Draw(mascara).text((0, 0), s, fill=255, font=fonte)
+    mascara = mascara.resize((mascara.width * 2, mascara.height * 2), Image.NEAREST)
+    img.paste(cor, (xy[0], xy[1] - 2), mascara)
 
 
 def render_tabuleiro(board: chess.Board, ultimo: chess.Move | None = None, virar: bool = False) -> bytes:
@@ -116,10 +137,10 @@ def render_tabuleiro(board: chess.Board, ultimo: chess.Move | None = None, virar
     for i in range(8):
         arq = "abcdefgh"[7 - i if virar else i]
         lin = str(i + 1 if virar else 8 - i)
-        d.text((MARGEM + i * CASA + CASA // 2 - 4, n - MARGEM + 4), arq, fill=cor_txt, font=fonte)
-        d.text((MARGEM + i * CASA + CASA // 2 - 4, 3), arq, fill=cor_txt, font=fonte)
-        d.text((7, MARGEM + i * CASA + CASA // 2 - 8), lin, fill=cor_txt, font=fonte)
-        d.text((n - MARGEM + 7, MARGEM + i * CASA + CASA // 2 - 8), lin, fill=cor_txt, font=fonte)
+        _texto(img, (MARGEM + i * CASA + CASA // 2 - 4, n - MARGEM + 4), arq, cor_txt, fonte)
+        _texto(img, (MARGEM + i * CASA + CASA // 2 - 4, 3), arq, cor_txt, fonte)
+        _texto(img, (7, MARGEM + i * CASA + CASA // 2 - 8), lin, cor_txt, fonte)
+        _texto(img, (n - MARGEM + 7, MARGEM + i * CASA + CASA // 2 - 8), lin, cor_txt, fonte)
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=False)
     return buf.getvalue()
