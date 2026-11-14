@@ -18,6 +18,7 @@ economy           = db["economy"]
 prefixes          = db["prefixes"]
 mod_config        = db["mod_config"]
 warns             = db["warns"]
+punicoes_log      = db["punicoes_log"]
 xp_users          = db["xp_users"]
 xp_level_roles    = db["xp_level_roles"]
 giveaways         = db["giveaways"]  # legado — não usado pela cog de sorteios (/sorteio)
@@ -143,4 +144,6 @@ bolsa_dividendos  = db["bolsa_dividendos"]
 empresas_logs = db["empresas_logs"]
 empresas = db["empresas"]
 
+# Bolsa Jegue
+drops_state = db["drops_state"]
 cidade_dorme_config = db["cidade_dorme_config"]
