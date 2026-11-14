@@ -32,3 +32,11 @@ Se um painel antigo parar de responder, use o menu de contexto
 
 Ao fechar, o transcript é automaticamente enviado para o canal de logs
 configurado, preservando o histórico mesmo depois do canal ser apagado.
+
+## Quem pode o quê
+
+- **Claim e fechar:** apenas quem tem um dos **cargos de staff** configurados
+  na dashboard (o autor do ticket não fecha o próprio ticket). Se nenhum
+  cargo de staff estiver configurado, vale a permissão de Administrador.
+- Ao abrir o ticket, o bot menciona o autor **e os cargos de staff** na
+  mensagem inicial.
