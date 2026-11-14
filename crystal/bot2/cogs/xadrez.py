@@ -458,7 +458,9 @@ class Xadrez(commands.Cog):
         try:
             if p.vez is None:                       # Crystal abre
                 await p.jogada_bot()
-            msg = await interaction.followup.send(**await p.montar(), wait=True)
+            dados = await p.montar()
+            dados["files"] = dados.pop("attachments")      # followup.send usa files=, não attachments=
+            msg = await interaction.followup.send(**dados, wait=True)
             p.message = msg
         except Exception:
             self.liberar(p)
