@@ -7,5 +7,5 @@ aiohttp
 chat-exporter
 requests
 moviepy
-wkhtmltoimage
 segno
+chess
