@@ -8,3 +8,5 @@ chat-exporter
 requests
 moviepy
 segno
+chess
+
