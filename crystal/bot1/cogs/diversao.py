@@ -218,6 +218,29 @@ class Diversao(commands.Cog):
 
     jogar = app_commands.Group(name="jogar", description="Jogue minijogos divertidos!")
 
+    # ---------------- XADREZ ----------------
+    @jogar.command(name="xadrez", description="Jogue xadrez contra a Crystal ou contra outra pessoa! ♟️")
+    @app_commands.describe(
+        oponente="Quem vai jogar contra você (deixe vazio para jogar contra a Crystal)",
+        dificuldade="Nível da Crystal (só vale contra o bot)",
+        cor="Sua cor: brancas, pretas ou aleatório",
+    )
+    @app_commands.choices(
+        dificuldade=[app_commands.Choice(name="Fácil", value="facil"),
+                     app_commands.Choice(name="Médio", value="medio"),
+                     app_commands.Choice(name="Difícil", value="dificil")],
+        cor=[app_commands.Choice(name="⬜ Brancas", value="brancas"),
+             app_commands.Choice(name="⬛ Pretas", value="pretas"),
+             app_commands.Choice(name="🎲 Aleatório", value="aleatorio")],
+    )
+    @not_banned()
+    async def xadrez(self, interaction: discord.Interaction, oponente: discord.Member | None = None,
+                     dificuldade: str = "medio", cor: str = "brancas"):
+        cog = self.bot.get_cog("Xadrez")
+        if cog is None:
+            return await interaction.response.send_message("♟️ O xadrez está indisponível no momento.", ephemeral=True)
+        await cog.iniciar(interaction, oponente, dificuldade, cor)
+
     # ---------------- JOGO DA VELHA ----------------
     @jogar.command(name="jogo-da-velha", description="Desafie alguém para o jogo da velha!")
     @app_commands.describe(oponente="Quem vai jogar contra você")
