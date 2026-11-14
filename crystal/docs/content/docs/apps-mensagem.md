@@ -10,8 +10,8 @@ Clique com o botão direito (ou segure no celular) numa mensagem →
 
 | App | Funciona em | O que faz |
 |---|---|---|
-| 🎙️ **Transcrever áudio** | mensagens de voz, áudios e vídeos | Transcreve a fala numa embed, com duração e idioma detectado |
-| ⬇️ **Baixar áudio** | mensagens com áudio | Envia o arquivo de áudio para você |
+| 🎧 **Transcrever áudio** | mensagens de voz, áudios e vídeos | Transcreve a fala numa embed, com duração e idioma detectado |
+| 📥 **Baixar áudio** | mensagens com áudio | Envia o arquivo de áudio para você |
 | 🔎 **OCR (texto da imagem)** | mensagens com imagem | Lê o texto da imagem e mostra numa embed |
 
 As respostas aparecem **só para você**. O botão **📢 Compartilhar no canal**
