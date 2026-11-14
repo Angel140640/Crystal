@@ -1,8 +1,8 @@
 """
 Cog: Apps de mensagem (botão direito numa mensagem → Apps)
 
-  🎙️ Transcrever áudio   — transcreve áudios / mensagens de voz numa embed (Whisper)
-  ⬇️ Baixar áudio         — devolve o(s) arquivo(s) de áudio da mensagem para você
+  🎧 Transcrever áudio   — transcreve áudios / mensagens de voz numa embed (Whisper)
+  📥 Baixar áudio         — devolve o(s) arquivo(s) de áudio da mensagem para você
   🔎 OCR                  — lê o texto de uma imagem; um menu na resposta permite
                             escolher o idioma e refazer a leitura
 
@@ -300,8 +300,8 @@ class AppsMensagem(commands.Cog):
         self.sem = asyncio.Semaphore(2)
         self._ultimo: dict[int, float] = {}
         self.menus = [
-            app_commands.ContextMenu(name="🎙️ Transcrever áudio", callback=self.transcrever_audio),
-            app_commands.ContextMenu(name="⬇️ Baixar áudio", callback=self.baixar_audio),
+            app_commands.ContextMenu(name="🎧 Transcrever áudio", callback=self.transcrever_audio),
+            app_commands.ContextMenu(name="📥 Baixar áudio", callback=self.baixar_audio),
             app_commands.ContextMenu(name="🔎 OCR (texto da imagem)", callback=self.ocr_imagem),
         ]
         for m in self.menus:
