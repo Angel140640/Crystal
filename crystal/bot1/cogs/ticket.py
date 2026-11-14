@@ -1,4 +1,3 @@
-
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -166,6 +165,27 @@ class _TicketPanelSelect(discord.ui.Select):
         await _open_ticket(interaction, motivo=self.values[0])
 
 
+async def _staff_ids(guild_id: int) -> list[int]:
+    cfg = await ticket_config.find_one({"guild_id": guild_id}) or {}
+    return [int(r) for r in (cfg.get("staff_roles") or [])]
+
+
+async def _eh_staff_ticket(member: discord.Member) -> bool:
+    """Só quem tem um dos cargos de staff configurados na dashboard.
+    Se nenhum cargo foi configurado, cai para quem tem Administrador."""
+    ids = await _staff_ids(member.guild.id)
+    if not ids:
+        return member.guild_permissions.administrator
+    return bool({r.id for r in member.roles} & set(ids))
+
+
+async def _conteudo_boas_vindas(guild: discord.Guild, author: discord.Member) -> tuple[str, discord.AllowedMentions]:
+    """Menção do autor + cargos de staff na mensagem inicial do ticket."""
+    cargos = [r for r in (guild.get_role(i) for i in await _staff_ids(guild.id)) if r]
+    texto = author.mention + (" " + " ".join(r.mention for r in cargos) if cargos else "")
+    return texto, discord.AllowedMentions(users=[author], roles=cargos)
+
+
 async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem motivo", categoria_override: str | None = None):
     # Defer IMEDIATAMENTE: criar categoria/canal + gravar no banco pode passar
     # dos 3 segundos que o Discord dá pra responder uma interação, o que fazia
@@ -216,7 +236,8 @@ async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem moti
     embed.add_field(name="📅 Aberto em", value=f"<t:{ts}:F>", inline=True)
     embed.set_thumbnail(url=author.display_avatar.url)
     embed.set_footer(text="Crystal Tickets")
-    await canal.send(content=author.mention, embed=embed, view=CloseTicketView())
+    _txt, _am = await _conteudo_boas_vindas(guild, author)
+    await canal.send(content=_txt, embed=embed, view=CloseTicketView(), allowed_mentions=_am)
     await interaction.followup.send(f"✅ Ticket criado: {canal.mention}", ephemeral=True)
     # Crystal Codes: evento `ticket_aberto` (depois da mensagem de boas-vindas,
     # pra mensagem do script cair depois dela no canal do ticket)
@@ -251,8 +272,8 @@ class CloseTicketView(CrystalView):
     @discord.ui.button(label="🔒 Fechar Ticket", style=discord.ButtonStyle.red, custom_id="crystal_ticket_fechar", row=0)
     async def fechar(self, interaction: discord.Interaction, button: discord.ui.Button):
         ticket = await tickets_db.find_one({"channel_id": interaction.channel_id})
-        if not await self._is_staff(interaction, ticket):
-            return await interaction.response.send_message("❌ Sem permissão para fechar.", ephemeral=True)
+        if not await _eh_staff_ticket(interaction.user):
+            return await interaction.response.send_message("❌ Apenas a equipe (cargos staff do ticket) pode fechar.", ephemeral=True)
         await interaction.response.send_message("⚠️ Tem certeza que deseja fechar este ticket?", view=ConfirmCloseView(), ephemeral=True)
 
     @discord.ui.button(label="👤 Claim", style=discord.ButtonStyle.blurple, custom_id="crystal_ticket_claim", row=0)
@@ -260,8 +281,8 @@ class CloseTicketView(CrystalView):
         ticket = await tickets_db.find_one({"channel_id": interaction.channel_id})
         if not ticket:
             return await interaction.response.send_message("❌ Ticket não encontrado.", ephemeral=True)
-        if not await self._is_staff(interaction, ticket):
-            return await interaction.response.send_message("❌ Apenas staff pode dar claim.", ephemeral=True)
+        if not await _eh_staff_ticket(interaction.user):
+            return await interaction.response.send_message("❌ Apenas a equipe (cargos staff do ticket) pode dar claim.", ephemeral=True)
         if ticket.get("claimed_by"):
             claimer = interaction.guild.get_member(ticket["claimed_by"])
             name = claimer.display_name if claimer else "outro membro da equipe"
@@ -321,6 +342,8 @@ class ConfirmCloseView(CrystalView):
 
     @discord.ui.button(label="✅ Confirmar", style=discord.ButtonStyle.green)
     async def confirmar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await _eh_staff_ticket(interaction.user):
+            return await interaction.response.send_message("❌ Apenas a equipe pode fechar.", ephemeral=True)
         self.stop()
         await interaction.response.defer()
         channel = interaction.channel
@@ -634,7 +657,8 @@ class Tickets(commands.Cog):
         embed.add_field(name="📅 Aberto em", value=f"<t:{ts}:F>", inline=True)
         embed.set_thumbnail(url=author.display_avatar.url)
         embed.set_footer(text="Crystal Tickets")
-        await canal.send(content=author.mention, embed=embed, view=CloseTicketView())
+        _txt, _am = await _conteudo_boas_vindas(guild, author)
+        await canal.send(content=_txt, embed=embed, view=CloseTicketView(), allowed_mentions=_am)
         await ctx.reply(f"✅ Ticket criado: {canal.mention}", ephemeral=True)
         _avisar_crystal_codes(self.bot, "ticket_aberto", guild, ticket_doc, author)
 
@@ -644,12 +668,8 @@ class Tickets(commands.Cog):
         ticket = await tickets_db.find_one({"channel_id": ctx.channel.id, "status": "aberto"})
         if not ticket:
             return await ctx.reply("❌ Este canal não é um ticket aberto.", ephemeral=True)
-        cfg = await ticket_config.find_one({"guild_id": ctx.guild.id})
-        is_staff = ctx.author.guild_permissions.administrator or ctx.author.id == ticket["user_id"]
-        if not is_staff and cfg and cfg.get("staff_roles"):
-            is_staff = bool({r.id for r in ctx.author.roles} & set(cfg["staff_roles"]))
-        if not is_staff:
-            return await ctx.reply("❌ Sem permissão para fechar.", ephemeral=True)
+        if not await _eh_staff_ticket(ctx.author):
+            return await ctx.reply("❌ Apenas a equipe (cargos staff do ticket) pode fechar.", ephemeral=True)
         await ctx.reply("⚠️ Tem certeza que deseja fechar este ticket?", view=ConfirmCloseView(), ephemeral=True)
 
     @ticket.command(name="claim", description="「 Ticket 」Assume a responsabilidade pelo ticket atual", aliases=["assumir"])
@@ -658,12 +678,8 @@ class Tickets(commands.Cog):
         ticket = await tickets_db.find_one({"channel_id": ctx.channel.id, "status": "aberto"})
         if not ticket:
             return await ctx.reply("❌ Este canal não é um ticket aberto.", ephemeral=True)
-        cfg = await ticket_config.find_one({"guild_id": ctx.guild.id})
-        is_staff = ctx.author.guild_permissions.administrator
-        if not is_staff and cfg and cfg.get("staff_roles"):
-            is_staff = bool({r.id for r in ctx.author.roles} & set(cfg["staff_roles"]))
-        if not is_staff:
-            return await ctx.reply("❌ Apenas staff pode dar claim.", ephemeral=True)
+        if not await _eh_staff_ticket(ctx.author):
+            return await ctx.reply("❌ Apenas a equipe (cargos staff do ticket) pode dar claim.", ephemeral=True)
         if ticket.get("claimed_by"):
             claimer = ctx.guild.get_member(ticket["claimed_by"])
             name = claimer.display_name if claimer else "outro membro"
