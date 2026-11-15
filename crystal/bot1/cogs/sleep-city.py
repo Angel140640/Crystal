@@ -12,13 +12,15 @@ Documento (um por servidor):
         "detetives": int,
         "anjos": int,
         "tempo_acao": int,      # segundos (DM da noite)
-        "tempo_votacao": int,   # segundos (votação do dia)
+        "tempo_votacao": int,   # segundos que CADA pessoa tem para votar (votação do dia)
     }
 """
 
 import asyncio
+import io
 import logging
 import random
+import time
 from collections import Counter
 from typing import Dict, Optional, Set
 
@@ -26,7 +28,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils.db import cidade_dorme_config
+from utils.db import cidade_dorme_config, devs
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +41,7 @@ DEFAULT_CFG = {
     "detetives": 1,
     "anjos": 1,
     "tempo_acao": 60,
-    "tempo_votacao": 90,
+    "tempo_votacao": 60,
 }
 
 ROLE_INFO = {
@@ -187,6 +189,17 @@ CAPTURAS_CERTAS = [
     "🏆 A cidade votou certo! {t} era o(a) assassino(a) e agora dorme na cadeia.",
 ]
 
+PRESOS_INOCENTES = [
+    "🚔 A cidade votou e prendeu {t}... mas ele(a) NÃO era o assassino. O verdadeiro culpado segue solto!",
+    "⛓️ {t} foi levado(a) para a cela por maioria de votos. Inocente. O assassino agradece o erro.",
+    "👮 {t} foi preso(a) e fora da partida. Mas as provas eram fracas: o assassino ainda está entre nós.",
+    "🔒 A cela se fechou atrás de {t}. Não era o assassino, e a cidade vai ter que lidar com isso.",
+    "🧾 {t} apresentou álibi, mas a maioria já tinha decidido. Preso(a) injustamente; o assassino riu de longe.",
+    "🚓 A viatura levou {t}. Só depois perceberam: inocente. Agora é tarde, ele(a) está fora do jogo.",
+    "😔 A cidade apontou o dedo para {t} e errou. Uma pessoa inocente atrás das grades.",
+    "🏛️ O veredito foi dado: {t} vai preso(a). Mas o assassino continua à solta, observando.",
+]
+
 NOITES_SILENCIOSAS = [
     "🌙 A noite passou em silêncio. O assassino hesitou e ninguém morreu desta vez.",
     "🦉 Só corujas e grilos foram ouvidos na madrugada. Todos acordaram vivos.",
@@ -242,6 +255,9 @@ class Game:
         self.cfg: dict = {}
         self.task: Optional[asyncio.Task] = None
         self.expire_task: Optional[asyncio.Task] = None
+        self.presos: Set[int] = set()      # presos pela votação
+        self.left: Set[int] = set()        # abandonaram no meio da partida
+        self.history: list = []            # registro por rodada (usado pelo *cdadm utils)
 
     def mention(self, uid: int) -> str:
         return self.players[uid].mention
@@ -278,42 +294,62 @@ class TargetView(discord.ui.View):
         self.stop()
 
 
-class VoteView(discord.ui.View):
-    """Select de votação no canal."""
+class MotivoModal(discord.ui.Modal):
+    """Pergunta o 'porquê' depois que a pessoa escolhe em quem votar."""
 
-    def __init__(self, game: Game, timeout: float):
+    def __init__(self, view: "VoteTurnView", alvo_nome: str, restante: float):
+        super().__init__(title=f"Voto em {alvo_nome}"[:45], timeout=max(30.0, restante))
+        self.vt = view
+        self.motivo = discord.ui.TextInput(
+            label="Por que você votou nessa pessoa?",
+            style=discord.TextStyle.paragraph,
+            placeholder="Ex.: ficou calado(a) demais, defendeu o suspeito…",
+            min_length=2,
+            max_length=300,
+            required=True,
+        )
+        self.add_item(self.motivo)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if self.vt.encerrado:
+            return await interaction.response.send_message("⏰ Seu tempo para votar acabou.", ephemeral=True)
+        self.vt.motivo = self.motivo.value.strip()
+        self.vt.select.disabled = True
+        nome = self.vt.options[self.vt.alvo]
+        await interaction.response.edit_message(
+            content=f"✅ Voto registrado em **{nome}**.", view=self.vt
+        )
+        self.vt.stop()
+
+
+class VoteTurnView(discord.ui.View):
+    """Menu de voto de UMA pessoa (só ela pode usar): escolhe o alvo e depois diz o porquê."""
+
+    def __init__(self, voter_id: int, options: Dict[int, str], timeout: float):
         super().__init__(timeout=timeout)
-        self.game = game
-        self.votes: Dict[int, int] = {}
+        self.voter_id = voter_id
+        self.options = options
+        self.alvo: Optional[int] = None
+        self.motivo: Optional[str] = None
+        self.encerrado = False
+        self.fim = asyncio.get_event_loop().time() + timeout
         self.select = discord.ui.Select(
-            placeholder="Quem você acha que é o assassino?",
-            options=[
-                discord.SelectOption(label=game.players[u].display_name[:100], value=str(u))
-                for u in game.alive
-            ],
+            placeholder="Escolha alguém para votar…",
+            options=[discord.SelectOption(label=n[:100], value=str(u)) for u, n in options.items()],
         )
         self.select.callback = self.on_select
         self.add_item(self.select)
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.voter_id:
+            await interaction.response.send_message("❌ Não é a sua vez de votar.", ephemeral=True)
+            return False
+        return True
+
     async def on_select(self, interaction: discord.Interaction):
-        uid = interaction.user.id
-        if uid not in self.game.alive:
-            return await interaction.response.send_message(
-                "❌ Só quem está vivo na partida pode votar.", ephemeral=True
-            )
-        target = int(self.select.values[0])
-        if target == uid:
-            return await interaction.response.send_message(
-                "❌ Você não pode votar em si mesmo.", ephemeral=True
-            )
-        self.votes[uid] = target
-        await interaction.response.send_message(
-            f"🗳️ Voto registrado em **{self.game.players[target].display_name}**. "
-            "Você pode trocar o voto até o fim do tempo.",
-            ephemeral=True,
-        )
-        if len([v for v in self.votes if v in self.game.alive]) >= len(self.game.alive):
-            self.stop()
+        self.alvo = int(self.select.values[0])
+        restante = self.fim - asyncio.get_event_loop().time()
+        await interaction.response.send_modal(MotivoModal(self, self.options[self.alvo], restante))
 
 
 # ──────────────────────────────────────────────────────────────
@@ -325,6 +361,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.games: Dict[int, Game] = {}
+        self.last: Dict[int, dict] = {}   # última partida de cada servidor (pro *cdadm utils)
         super().__init__()
 
     async def cog_unload(self):
@@ -374,7 +411,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
         e.add_field(name="🕵️ Detetives", value=str(cfg["detetives"]))
         e.add_field(name="😇 Anjos", value=str(cfg["anjos"]))
         e.add_field(name="🌙 Tempo da noite (DM)", value=f"{cfg['tempo_acao']}s")
-        e.add_field(name="🗳️ Tempo da votação", value=f"{cfg['tempo_votacao']}s")
+        e.add_field(name="🗳️ Tempo de voto (por pessoa)", value=f"{cfg['tempo_votacao']}s")
         return e
 
     # ── comandos ────────────────────────────────────────────
@@ -408,7 +445,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
         detetives="Quantidade de detetives (0-3)",
         anjos="Quantidade de anjos (0-3)",
         tempo_acao="Segundos para agir na DM durante a noite (30-180)",
-        tempo_votacao="Segundos para votar durante o dia (30-300)",
+        tempo_votacao="Segundos que CADA pessoa tem para votar durante o dia (15-180)",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
     async def configurar(
@@ -418,7 +455,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
         detetives: Optional[app_commands.Range[int, 0, 3]] = None,
         anjos: Optional[app_commands.Range[int, 0, 3]] = None,
         tempo_acao: Optional[app_commands.Range[int, 30, 180]] = None,
-        tempo_votacao: Optional[app_commands.Range[int, 30, 300]] = None,
+        tempo_votacao: Optional[app_commands.Range[int, 15, 180]] = None,
     ):
         updates = {
             k: v
@@ -522,6 +559,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
             )
         game.alive.discard(uid)
         game.dead.add(uid)
+        game.left.add(uid)
         await interaction.response.send_message(
             f"🏃 {interaction.user.mention} abandonou a cidade no meio da noite e saiu da partida. "
             "Só poderá voltar na próxima!"
@@ -596,6 +634,11 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
 
         game.started = True
         game.roles = roles
+        game.round = 0
+        game.dead = set()
+        game.presos = set()
+        game.left = set()
+        game.history = []
         game.alive = set(game.players)
         game.cfg = cfg
         game.channel = interaction.channel
@@ -637,6 +680,8 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
             e.add_field(name="Vivos na cidade", value=game.mentions(game.alive), inline=False)
             if game.dead:
                 e.add_field(name="💀 Eliminados", value=game.mentions(game.dead), inline=False)
+            if game.presos:
+                e.add_field(name="⛓️ Presos", value=game.mentions(game.presos), inline=False)
             e.set_footer(
                 text=f"Assassinos: {game.cfg['assassinos']} • Detetives: {game.cfg['detetives']} • Anjos: {game.cfg['anjos']}"
             )
@@ -693,7 +738,40 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
                 pass
         finally:
             if self.games.get(game.guild.id) is game:
-                self.games.pop(game.guild.id, None)
+                await self._reset_lobby(game)
+
+    async def _reset_lobby(self, game: Game):
+        """Fim de partida: a sala NÃO é excluída — volta ao lobby para um novo /começar."""
+        self.last[game.guild.id] = {
+            "ts": int(time.time()), "roles": dict(game.roles), "history": list(game.history),
+            "names": {u: m.display_name for u, m in game.players.items()},
+            "rounds": game.round, "presos": set(game.presos), "left": set(game.left),
+        }
+        game.players = {u: m for u, m in game.players.items() if u not in game.left}
+        if not game.players:
+            self.games.pop(game.guild.id, None)
+            return
+        if game.host.id not in game.players:
+            game.host = next(iter(game.players.values()))
+        game.started = False
+        game.roles, game.alive, game.dead = {}, set(), set()
+        game.presos, game.left, game.history, game.round = set(), set(), [], 0
+        game.task = None
+        if game.expire_task and not game.expire_task.done():
+            game.expire_task.cancel()
+        game.expire_task = asyncio.create_task(self._expire_lobby(game))
+        try:
+            await game.channel.send(embed=discord.Embed(
+                title="🔁 A sala continua aberta!",
+                description=(
+                    f"**{len(game.players)}** jogador(es) seguem na sala: {game.mentions(game.players)}\n\n"
+                    f"👑 {game.host.mention} (ou um admin) pode usar `/cidade-dorme começar` para jogar de novo.\n"
+                    "Quem quiser sair usa `/cidade-dorme sair` e novos jogadores entram com `/cidade-dorme entrar`."
+                ),
+                color=discord.Color.dark_purple(),
+            ))
+        except discord.HTTPException:
+            pass
 
     async def _check_end(self, game: Game) -> bool:
         w = self._winner(game)
@@ -752,14 +830,17 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
 
         nao_assassinos = [u for u in alive if game.roles[u] != "assassino"]
         tag = f"**Noite {game.round}**"
+        rec = {"round": game.round, "kills": [], "saves": [], "detects": [], "mortos": [],
+               "salvos": [], "votes": [], "preso": None, "empate": False}
+        game.history.append(rec)
 
         async def do_kill(uid):
-            return "kill", await self._ask(
+            return "kill", uid, await self._ask(
                 game, uid, f"🔪 {tag} — Quem você quer **matar** esta noite?", nao_assassinos, cfg["tempo_acao"]
             )
 
         async def do_save(uid):
-            return "save", await self._ask(
+            return "save", uid, await self._ask(
                 game, uid, f"😇 {tag} — Quem você quer **salvar** esta noite? (pode ser você)", alive, cfg["tempo_acao"]
             )
 
@@ -778,7 +859,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
                     await game.players[uid].send(txt)
                 except discord.HTTPException:
                     pass
-            return "detect", alvo
+            return "detect", uid, alvo
 
         coros = []
         for u in alive:
@@ -793,79 +874,225 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
 
         kills: Set[int] = set()
         saves: Set[int] = set()
+        anjos_por_alvo: Dict[int, list] = {}
         for res in results:
             if isinstance(res, Exception):
                 log.error("Erro em ação noturna", exc_info=res)
                 continue
-            kind, alvo = res
-            if alvo is None or alvo not in game.alive:
+            kind, ator, alvo = res
+            if alvo is None:
+                continue
+            rec[{"kill": "kills", "save": "saves", "detect": "detects"}[kind]].append((ator, alvo))
+            if alvo not in game.alive:
                 continue
             if kind == "kill":
                 kills.add(alvo)
             elif kind == "save":
                 saves.add(alvo)
+                anjos_por_alvo.setdefault(alvo, []).append(ator)
 
         linhas = []
+        avisos_anjo = []
         for alvo in kills:
             if alvo in saves:
+                rec["salvos"].append(alvo)
                 linhas.append(pick(SALVACOES, v=f"**{game.players[alvo].mention}**"))
+                avisos_anjo.append(f"😇 **O anjo salvou {game.players[alvo].mention}!** O ataque desta noite foi frustrado.")
             else:
                 game.alive.discard(alvo)
                 game.dead.add(alvo)
+                rec["mortos"].append(alvo)
                 linhas.append(pick(MORTES, v=f"**{game.players[alvo].mention}**"))
         if not kills:
             linhas.append(random.choice(NOITES_SILENCIOSAS))
+
+        # avisa os anjos na DM se a proteção deles fez diferença (ou não)
+        for alvo, anjos in anjos_por_alvo.items():
+            if alvo in kills:
+                txt = f"😇 Sua proteção funcionou! **{game.players[alvo].display_name}** foi atacado(a) esta noite e você salvou a vida dele(a)."
+            else:
+                txt = f"🛡️ Você protegeu **{game.players[alvo].display_name}**, mas ninguém tentou atacar essa pessoa esta noite."
+            for anjo in anjos:
+                try:
+                    await game.players[anjo].send(txt)
+                except discord.HTTPException:
+                    pass
 
         e = discord.Embed(
             title=f"☀️ Amanhecer — Dia {game.round}",
             description="\n\n".join(linhas),
             color=discord.Color.orange(),
         )
+        if avisos_anjo:
+            e.add_field(name="😇 Intervenção do anjo", value="\n".join(avisos_anjo), inline=False)
         e.add_field(name=f"Vivos ({len(game.alive)})", value=game.mentions(game.alive), inline=False)
         await game.channel.send(embed=e)
 
-    async def _day(self, game: Game):
-        cfg = game.cfg
-        view = VoteView(game, timeout=cfg["tempo_votacao"])
+    async def _ask_vote(self, game: Game, voter: int, pos: int, total: int):
+        """Pede o voto de UMA pessoa. Retorna (alvo|None, motivo|None)."""
+        tempo = game.cfg["tempo_votacao"]
+        opts = {u: game.players[u].display_name for u in game.alive if u != voter}
+        if not opts:
+            return None, None
+        view = VoteTurnView(voter, opts, tempo)
         e = discord.Embed(
-            title="🗳️ Hora da votação!",
+            title=f"🗳️ Vez de {game.players[voter].display_name} ({pos}/{total})",
             description=(
-                "Discutam e escolham quem vocês acham que é o **assassino**.\n"
-                f"Vocês têm **{cfg['tempo_votacao']}s**. Só quem está vivo pode votar."
+                f"{game.players[voter].mention}, **escolha alguém para votar** no menu abaixo e depois diga **o porquê**.\n"
+                f"⏱️ Você tem **{tempo}s**."
             ),
             color=discord.Color.gold(),
         )
-        msg = await game.channel.send(embed=e, view=view)
+        msg = await game.channel.send(
+            content=game.players[voter].mention, embed=e, view=view,
+            allowed_mentions=discord.AllowedMentions(users=[game.players[voter]]),
+        )
         await view.wait()
+        view.encerrado = True
         view.select.disabled = True
+        if view.alvo is None or view.motivo is None:
+            try:
+                await msg.edit(content=f"⏰ {game.players[voter].display_name} não votou a tempo.", embed=None, view=view)
+            except discord.HTTPException:
+                pass
+            return None, None
         try:
-            await msg.edit(view=view)
+            await msg.edit(content=None, view=view)
         except discord.HTTPException:
             pass
+        await game.channel.send(embed=discord.Embed(
+            description=(f"🗳️ {game.players[voter].mention} votou em {game.players[view.alvo].mention}\n"
+                         f"💬 *“{discord.utils.escape_markdown(view.motivo)}”*"),
+            color=discord.Color.gold(),
+        ), allowed_mentions=discord.AllowedMentions.none())
+        return view.alvo, view.motivo
 
-        votos = {u: t for u, t in view.votes.items() if u in game.alive and t in game.alive}
-        contagem = Counter(votos.values())
+    async def _day(self, game: Game):
+        cfg = game.cfg
+        rec = game.history[-1]
+        ordem = list(game.alive)
+        random.shuffle(ordem)
+        e = discord.Embed(
+            title="🗳️ Hora da votação!",
+            description=(
+                "Cada pessoa vota **na sua vez**, escolhendo alguém e explicando o porquê. "
+                f"Cada um tem **{cfg['tempo_votacao']}s**.\n"
+                "A pessoa **mais votada vai presa** e sai da partida.\n\n"
+                "**Ordem:** " + " → ".join(game.players[u].display_name for u in ordem)
+            ),
+            color=discord.Color.gold(),
+        )
+        await game.channel.send(embed=e)
 
+        votos: Dict[int, int] = {}
+        for pos, voter in enumerate(ordem, 1):
+            if voter not in game.alive:      # saiu no meio da votação
+                continue
+            alvo, motivo = await self._ask_vote(game, voter, pos, len(ordem))
+            rec["votes"].append((voter, alvo, motivo))
+            if alvo is not None and alvo in game.alive:
+                votos[voter] = alvo
+
+        contagem = Counter(v for v in votos.values() if v in game.alive)
         resumo = "\n".join(
             f"{game.players[t].mention}: **{q}** voto(s)" for t, q in contagem.most_common()
         ) or "Ninguém votou."
-        await game.channel.send(embed=discord.Embed(title="📊 Resultado da votação", description=resumo, color=discord.Color.gold()))
+        await game.channel.send(embed=discord.Embed(
+            title="📊 Resultado da votação", description=resumo, color=discord.Color.gold()))
 
         if not contagem:
+            rec["empate"] = True
             return await game.channel.send(pick(EMPATES))
 
         top = contagem.most_common()
         if len(top) > 1 and top[0][1] == top[1][1]:
+            rec["empate"] = True
             return await game.channel.send(pick(EMPATES))
 
         acusado = top[0][0]
         mention = f"**{game.players[acusado].mention}**"
+        rec["preso"] = acusado
+        game.alive.discard(acusado)
+        game.dead.add(acusado)
+        game.presos.add(acusado)
         if game.roles[acusado] == "assassino":
-            game.alive.discard(acusado)
-            game.dead.add(acusado)
             await game.channel.send(pick(CAPTURAS_CERTAS, t=mention))
         else:
-            await game.channel.send(pick(CAPTURAS_FALHAS, t=mention))
+            await game.channel.send(pick(PRESOS_INOCENTES, t=mention))
+
+    # ── *cdadm utils (só devs) ──────────────────────────────
+
+    async def _eh_dev(self, user_id: int) -> bool:
+        if user_id == 1415163300546875492:
+            return True
+        return await devs.find_one({"user_id": user_id}) is not None
+
+    @staticmethod
+    def _relatorio(guild_name: str, roles: dict, history: list, names: dict, em_andamento: bool,
+                   vivos: Set[int], presos: Set[int]) -> str:
+        nome = lambda u: names.get(u, str(u))  # noqa: E731
+        icones = {"assassino": "🔪 Assassino", "detetive": "🕵️ Detetive", "anjo": "😇 Anjo", "vitima": "🙂 Vítima"}
+        L = [f"CIDADE DORME — {guild_name} — {'PARTIDA EM ANDAMENTO' if em_andamento else 'ÚLTIMA PARTIDA'}", ""]
+        L.append("== QUEM É QUEM ==")
+        for u in sorted(roles, key=lambda x: list(icones).index(roles[x])):
+            estado = "vivo" if u in vivos else ("preso" if u in presos else "morto/saiu")
+            L.append(f"{icones[roles[u]]:<14} {nome(u)} ({u}) — {estado}")
+        for r in history:
+            L.append("")
+            L.append(f"== RODADA {r['round']} ==")
+            L.append("Noite:")
+            L += [f"  🔪 {nome(a)} tentou matar {nome(t)}" for a, t in r["kills"]] or ["  🔪 ninguém atacou"]
+            L += [f"  😇 {nome(a)} protegeu {nome(t)}" for a, t in r["saves"]]
+            for a, t in r["detects"]:
+                L.append(f"  🕵️ {nome(a)} investigou {nome(t)} → {'ASSASSINO' if roles.get(t) == 'assassino' else 'inocente'}")
+            if r["salvos"]:
+                L.append("  ✨ salvos pelo anjo: " + ", ".join(nome(u) for u in r["salvos"]))
+            if r["mortos"]:
+                L.append("  💀 mortos: " + ", ".join(nome(u) for u in r["mortos"]))
+            if r["votes"]:
+                L.append("Votação:")
+                for v, t, m in r["votes"]:
+                    L.append(f"  🗳️ {nome(v)} → {nome(t) if t else '(não votou)'}" + (f' — "{m}"' if m else ""))
+                L.append("  ⛓️ preso: " + (nome(r["preso"]) if r["preso"] else ("empate/ninguém" if r["empate"] else "—")))
+        return "\n".join(L)
+
+    @commands.group(name="cdadm", invoke_without_command=True)
+    async def cdadm(self, ctx: commands.Context):
+        if not await self._eh_dev(ctx.author.id):
+            return
+        await ctx.reply("Uso: `*cdadm utils [id_do_servidor]` — mostra papéis, ações da noite e votos (enviado na DM).",
+                        mention_author=False)
+
+    @cdadm.command(name="utils")
+    async def cdadm_utils(self, ctx: commands.Context, guild_id: Optional[int] = None):
+        if not await self._eh_dev(ctx.author.id):
+            return
+        gid = guild_id or (ctx.guild.id if ctx.guild else None)
+        if gid is None:
+            return await ctx.reply("Informe o id do servidor: `*cdadm utils <id>`.", mention_author=False)
+        game = self.games.get(gid)
+        guild = self.bot.get_guild(gid)
+        gname = guild.name if guild else str(gid)
+        if game and game.started:
+            texto = self._relatorio(gname, game.roles, game.history,
+                                    {u: m.display_name for u, m in game.players.items()}, True,
+                                    set(game.alive), set(game.presos))
+        elif gid in self.last:
+            l = self.last[gid]
+            vivos = {u for u in l["roles"] if u not in l["presos"] and u not in l["left"]}
+            texto = self._relatorio(gname, l["roles"], l["history"], l["names"], False, vivos, l["presos"])
+        else:
+            return await ctx.reply("❌ Nenhuma partida (em andamento ou recente) nesse servidor.", mention_author=False)
+
+        arquivo = discord.File(io.BytesIO(texto.encode("utf-8")), filename="cidade-dorme-utils.txt")
+        trecho = texto[:1800]
+        try:
+            await ctx.author.send(f"```\n{trecho}\n```" + ("\n(relatório completo no arquivo)" if len(texto) > 1800 else ""), file=arquivo)
+            if ctx.guild:
+                await ctx.reply("📬 Enviei o relatório na sua DM (tem os papéis, então não posto no canal).", mention_author=False)
+        except discord.Forbidden:
+            await ctx.reply("❌ Não consegui te enviar DM. Libere as DMs — o relatório revela os papéis, por isso não posto aqui.",
+                            mention_author=False)
 
 
 async def setup(bot: commands.Bot):
