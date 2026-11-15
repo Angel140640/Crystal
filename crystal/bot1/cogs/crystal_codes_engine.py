@@ -44,13 +44,13 @@ import discord
 from discord.ext import commands, tasks
 
 from utils.db import (
-    config_servidores, crystal_codes_files, crystal_codes_globals,
+    config_servidores, crystal_codes_files, crystal_codes_globals, crystal_codes_console,
     mod_config, xp_users, economy, tickets_db, prefixes,
 )
 from utils.ban_decorator import _is_user_banned, _is_server_banned
 from crystalcodes import compile_program, Interpreter, Environment, CrystalCodesRuntimeError
 from crystalcodes.compiler import GuildProgram, meta_literal
-from utils.cache import cached_find_one, invalidate
+from utils.cache import cached_find_one
 from crystalcodes.runtime import (
     MembroObj, CanalObj, CargoObj, ServidorObj, CtxObj, MensagemObj, TicketObj,
 )
@@ -82,6 +82,8 @@ class CrystalCodesEngine(commands.Cog):
         self._locks: dict[int, asyncio.Lock] = {}
         # guild_id -> {nome_do_comando: (ast.Modulo, ast.ComandoDecl)}
         self._comando_index: dict[int, dict[str, tuple]] = {}
+        self._console_n: dict[int, int] = {}
+        self._dispatch_visto: dict[tuple, float] = {}
 
     async def cog_load(self):
         self.refresh_loop.start()
@@ -133,7 +135,54 @@ class CrystalCodesEngine(commands.Cog):
                 upsert=True,
             )
 
+    # ── console (aparece na aba "Console" do painel Crystal Codes) ──────────
+
+    async def _console(self, guild_id: int, nivel: str, texto: str, modulo: str = ""):
+        """Grava uma linha no console do painel. nivel: info | ok | aviso | erro | log."""
+        try:
+            await crystal_codes_console.insert_one({
+                "guild_id": guild_id, "ts": int(time.time()), "nivel": nivel,
+                "modulo": modulo[:60], "texto": str(texto)[:500],
+            })
+            n = self._console_n.get(guild_id, 0) + 1
+            self._console_n[guild_id] = n
+            if n % 40 == 0:   # mantém só as últimas 300 linhas por servidor
+                ultimas = await crystal_codes_console.find({"guild_id": guild_id}, {"_id": 1}) \
+                    .sort("ts", -1).skip(300).limit(1).to_list(length=1)
+                if ultimas:
+                    await crystal_codes_console.delete_many({"guild_id": guild_id, "_id": {"$lte": ultimas[0]["_id"]}})
+        except Exception as e:
+            print(f"[Crystal Codes] console falhou: {e!r}")
+
+    async def reiniciar(self, guild: discord.Guild) -> str:
+        """Limpa caches do servidor e recompila na hora (botão Reiniciar/Iniciar/Parar do painel)."""
+        self._enabled_cache.pop(guild.id, None)
+        self._file_hash.pop(guild.id, None)
+        self._global_envs.pop(guild.id, None)
+        await self._refresh_guild(guild)
+        programa = self._programs.get(guild.id)
+        if not await self._is_enabled(guild.id):
+            return "Crystal Codes parada neste servidor."
+        if programa is None:
+            return "Nada para carregar."
+        return (f"Programa carregado: {len(programa.modulos)} módulo(s), {len(programa.comandos)} comando(s), "
+                f"{sum(len(v) for v in programa.events_index.values())} evento(s), {len(programa.erros)} erro(s).")
+
+    async def validar(self, guild: discord.Guild) -> str:
+        """Compila os arquivos sem aplicar e escreve o resultado no console."""
+        docs = await crystal_codes_files.find({"guild_id": guild.id}).to_list(length=100)
+        programa = compile_program({d["name"]: d.get("content", "") for d in docs})
+        for fname, msg in programa.erros:
+            await self._console(guild.id, "erro", f"{fname}: {msg}")
+        if programa.erros:
+            return f"{len(programa.erros)} erro(s) encontrado(s) — veja o Console."
+        await self._console(guild.id, "ok", f"Validação ok: {len(docs)} arquivo(s), {len(programa.modulos)} módulo(s), {len(programa.comandos)} comando(s).")
+        return f"Tudo certo: {len(docs)} arquivo(s), {len(programa.modulos)} módulo(s), {len(programa.comandos)} comando(s)."
+
     async def _send_mod_log(self, guild: discord.Guild, titulo: str, texto: str):
+        _nivel = "erro" if ("❌" in texto or "erro" in titulo.lower()) else "log"
+        for _l in [x.lstrip("• ").strip() for x in texto.split("\n") if x.strip()][:15]:
+            await self._console(guild.id, _nivel, _l, titulo.replace("💠 Crystal Codes — ", "").replace("💠 Crystal Codes", ""))
         cfg = await mod_config.find_one({"guild_id": guild.id})
         canal_id = cfg.get("log_channel") if cfg else None
         canal = guild.get_channel(canal_id) if canal_id else None
@@ -216,7 +265,8 @@ class CrystalCodesEngine(commands.Cog):
         enabled = await self._is_enabled(guild.id)
 
         if not enabled:
-            self._programs.pop(guild.id, None)
+            if self._programs.pop(guild.id, None) is not None:
+                await self._console(guild.id, "aviso", "■ Crystal Codes parada neste servidor.")
             self._file_hash.pop(guild.id, None)
             self._global_envs.pop(guild.id, None)
             self._comando_index.pop(guild.id, None)
@@ -234,6 +284,11 @@ class CrystalCodesEngine(commands.Cog):
         self._global_envs.pop(guild.id, None)
 
         self._reindex_comandos(guild.id, program)
+        await self._console(
+            guild.id, "ok" if not program.erros else "aviso",
+            f"▶ Programa carregado: {len(program.modulos)} módulo(s), {len(program.comandos)} comando(s), "
+            f"{sum(len(v) for v in program.events_index.values())} evento(s)"
+            + (f", {len(program.erros)} arquivo(s) com erro" if program.erros else "."))
 
         if program.erros:
             texto = "\n".join(f"❌ **{fname}** — {msg}" for fname, msg in program.erros)
@@ -379,6 +434,11 @@ class CrystalCodesEngine(commands.Cog):
 
         global_env = await self._get_global_env(guild.id, program)
         for modulo, quando_decl in handlers:
+            _k = (guild.id, evento, modulo.nome)
+            _agora = time.monotonic()
+            if _agora - self._dispatch_visto.get(_k, 0) > 10:
+                self._dispatch_visto[_k] = _agora
+                await self._console(guild.id, "info", f"⚡ evento `{evento}` → módulo \"{modulo.nome}\"", modulo.nome)
             interp = Interpreter(
                 bot=self.bot, guild=guild, global_env=global_env,
                 lapidacoes=program.lapidacoes, xp_users=xp_users, economy=economy,
