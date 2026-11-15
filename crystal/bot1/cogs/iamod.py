@@ -470,12 +470,70 @@ class IAModeracao(commands.Cog):
             description=(
                 "Use os subcomandos abaixo para gerenciar a moderação automática.\n\n"
                 "`/iamod verificar` — Analisa o histórico do canal\n"
+                "`/iamod chat criar` — 🛡️ Agente de IA administrador (Premium, só admins)\n"
                 "⚙️ Ativar, configurar, canais armadilha e as proteções "
                 "(**Antispam, Antiraid, Antinuke e Antilink**): **crystalbot.xyz/dashboard**"
             ),
             color=0x5865F2,
         )
         await ctx.reply(embed=embed, ephemeral=True)
+
+    # ── /iamod chat (Agente Admin — canal privado de IA para administradores) ─
+
+    @iamod.group(
+        name="chat",
+        description="「 IA 」Agente de IA administrador em canal privado (Premium de Servidor).",
+        invoke_without_command=True,
+        with_app_command=True,
+    )
+    @not_banned()
+    @commands.guild_only()
+    async def iamod_chat(self, ctx: commands.Context):
+        embed = discord.Embed(
+            title="🛡️ Agente Admin",
+            description=(
+                "`/iamod chat criar` — Cria seu canal privado com o agente de IA administrador\n"
+                "`/iamod chat excluir` — Apaga o seu canal\n"
+                "`/iamod chat tools` — Mostra o que o agente sabe fazer\n\n"
+                "Ele executa ações reais (banir, cargos, canais, Crystal Codes…) — sempre com a sua confirmação.\n"
+                "💎 Só **administradores** · recurso de **Premium de Servidor**."
+            ),
+            color=0xED4245,
+        )
+        await ctx.reply(embed=embed, ephemeral=True, mention_author=False)
+
+    async def _agente(self, ctx: commands.Context):
+        cog = self.bot.get_cog("AgenteAdmin")
+        if cog is None:
+            await ctx.reply("❌ O Agente Admin não está carregado neste bot.", ephemeral=True, mention_author=False)
+        return cog
+
+    @iamod_chat.command(name="criar", description="「 IA 」Cria um canal privado com o agente de IA administrador.")
+    @not_banned()
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    @commands.cooldown(1, 20, commands.BucketType.user)
+    async def iamod_chat_criar(self, ctx: commands.Context):
+        cog = await self._agente(ctx)
+        if cog:
+            await cog.criar(ctx)
+
+    @iamod_chat.command(name="excluir", description="「 IA 」Exclui o seu canal do Agente Admin.")
+    @not_banned()
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    async def iamod_chat_excluir(self, ctx: commands.Context):
+        cog = await self._agente(ctx)
+        if cog:
+            await cog.excluir(ctx)
+
+    @iamod_chat.command(name="tools", description="「 IA 」Mostra as ferramentas do Agente Admin.")
+    @not_banned()
+    @commands.guild_only()
+    async def iamod_chat_tools(self, ctx: commands.Context):
+        cog = await self._agente(ctx)
+        if cog:
+            await cog.tools(ctx)
 
     # ── /iamod ativar ────────────────────────────────────────────────────────
 
