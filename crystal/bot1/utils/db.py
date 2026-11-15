@@ -19,6 +19,7 @@ prefixes          = db["prefixes"]
 mod_config        = db["mod_config"]
 warns             = db["warns"]
 punicoes_log      = db["punicoes_log"]
+agente_admin_log  = db["agente_admin_log"]
 xp_users          = db["xp_users"]
 xp_level_roles    = db["xp_level_roles"]
 giveaways         = db["giveaways"]  # legado — não usado pela cog de sorteios (/sorteio)
