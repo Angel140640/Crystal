@@ -39,6 +39,7 @@ except Exception:  # pragma: no cover
     compile_program = None
 
 TOPIC_PREFIX = "crystal-admin:"
+CC_GATILHO = re.compile(r"\.cc\b|crystal ?codes|\bcc\b|c[óo]digo|script|comando|automa|sistema|evento|m[óo]dulo|boas-?vindas|bot\b", re.IGNORECASE)
 INATIVIDADE_SEGUNDOS = 15 * 60
 MAX_CANAIS_POR_SERVIDOR = 5
 MAX_HISTORICO = 14
@@ -340,13 +341,13 @@ class Turno:
 # CHAMADA À IA COM FUNCTION CALLING
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def _chamar_agente(mensagens: list[dict]) -> tuple[dict | None, str | None]:
+async def _chamar_agente(mensagens: list[dict], max_tokens: int = 1500) -> tuple[dict | None, str | None]:
     key = os.getenv("GROQ_API_KEY")
     if not key:
         return None, "❌ A IA não está configurada (falta `GROQ_API_KEY`)."
     payload = {
         "model": MODELO, "messages": mensagens, "tools": TOOLS, "tool_choice": "auto",
-        "temperature": 0.3, "max_tokens": 4000, "reasoning_effort": "low",
+        "temperature": 0.3, "max_tokens": max_tokens, "reasoning_effort": "low",
     }
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     for tentativa in range(3):
@@ -368,8 +369,20 @@ async def _chamar_agente(mensagens: list[dict]) -> tuple[dict | None, str | None
                         continue
                     if resp.status == 400 and ("tool_use_failed" in low or "failed_generation" in low) and tentativa < 2:
                         continue      # o modelo errou o formato da chamada; tenta de novo
-                    if resp.status == 429:
-                        return None, "⏳ A IA está sobrecarregada agora. Tente de novo em alguns instantes."
+                    if resp.status in (429, 413):
+                        try:
+                            espera = float(resp.headers.get("retry-after") or 0)
+                        except ValueError:
+                            espera = 0
+                        if 0 < espera <= 12 and tentativa < 2 and resp.status == 429:
+                            await asyncio.sleep(espera + 0.5)
+                            continue
+                        if resp.status == 413 or "request too large" in low:
+                            return None, "❌ O pedido ficou grande demais para o limite de tokens da sua conta Groq. Tente uma mensagem mais curta."
+                        if "per day" in low or "tpd" in low:
+                            return None, "⏳ O limite **diário** de tokens da Groq acabou. Tente mais tarde ou use um plano maior."
+                        quando = f" Tente de novo em ~{int(espera) + 1}s." if espera else " Tente de novo em instantes."
+                        return None, "⏳ Limite de uso da Groq atingido (tokens/minuto)." + quando
                     return None, f"❌ A IA respondeu com erro (HTTP {resp.status})."
         except asyncio.TimeoutError:
             return None, "⌛ A IA demorou demais para responder. Tente de novo."
@@ -662,25 +675,29 @@ class AgenteAdmin(commands.Cog):
             sessao.fila -= 1
             sessao.ultima = time.time()
 
-    def _system(self, guild: discord.Guild, admin: discord.Member) -> str:
+    def _system(self, guild: discord.Guild, admin: discord.Member, com_cc: bool = False) -> str:
         return (SYSTEM_PROMPT
                 .replace("@@GUILD@@", _limpo(guild.name, 80))
                 .replace("@@ADMIN@@", _limpo(admin.display_name, 40))
                 .replace("@@ADMIN_ID@@", str(admin.id))
                 .replace("@@AGORA@@", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"))
-                .replace("@@CC@@", CC_REFERENCIA))
+                .replace("@@CC@@", CC_REFERENCIA if com_cc else
+                         "\n(Referência da linguagem .cc: só é carregada quando o pedido envolve Crystal Codes/.cc/código/comando/script de bot; "
+                         "se precisar escrever .cc e não tiver a referência, peça ao administrador para detalhar o pedido mencionando 'crystal codes'.)"))
 
     async def _responder(self, message: discord.Message, sessao: Sessao, texto: str):
         canal, guild = message.channel, message.guild
         turno = Turno(guild, message.author, canal, sessao)
-        msgs = [{"role": "system", "content": self._system(guild, message.author)}]
+        recente = texto + " " + " ".join(str(h.get("content", "")) for h in list(sessao.historico)[-4:])
+        com_cc = bool(CC_GATILHO.search(recente))
+        msgs = [{"role": "system", "content": self._system(guild, message.author, com_cc)}]
         msgs += list(sessao.historico)
         msgs.append({"role": "user", "content": texto})
 
         final, aviso = "", None
         async with canal.typing():
             for _ in range(MAX_PASSOS):
-                resp, erro = await _chamar_agente(msgs)
+                resp, erro = await _chamar_agente(msgs, 3000 if com_cc else 1500)
                 if erro:
                     aviso = erro
                     break
