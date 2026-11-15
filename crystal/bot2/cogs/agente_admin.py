@@ -177,6 +177,11 @@ TOOLS = [
     _t("ver_cargo", "Mostra as permissões ligadas de um cargo.", {"cargo": _S}, ["cargo"]),
     _t("punicoes_membro", "Histórico de punições (ban/kick/mute/warn...) de um membro neste servidor.",
        {"membro": _S, "limite": _I}, ["membro"]),
+    _t("listar_banidos", "Lista os banidos ATUAIS (o Discord só informa os atuais): id, usuário e motivo. `busca` filtra por nome/id/motivo.",
+       {"busca": _S, "limite": _I}),
+    _t("listar_mutados", "Lista os membros ATUALMENTE em timeout (mutados) e quando termina."),
+    _t("membros_do_cargo", "Lista até 40 membros que têm um cargo.", {"cargo": _S}, ["cargo"]),
+    _t("avisos_membro", "Mostra os avisos (warns) ATUAIS de um membro.", {"membro": _S}, ["membro"]),
     _t("cc_listar", "Lista os arquivos .cc do servidor (Crystal Codes)."),
     _t("cc_ler", "Lê o conteúdo de um arquivo .cc do servidor.", {"nome": _S}, ["nome"]),
     # ── ação (pedem confirmação) ────────────────────────────────────────────
@@ -217,10 +222,11 @@ TOOLS = [
        {"nome": _S, "codigo": _S, "descricao": _S}, ["nome", "codigo"]),
 ]
 NOMES_CONSULTA = {"info_servidor", "buscar_membro", "listar_cargos", "listar_canais", "ver_cargo",
-                  "punicoes_membro", "cc_listar", "cc_ler"}
+                  "punicoes_membro", "cc_listar", "cc_ler", "listar_banidos", "listar_mutados",
+                  "membros_do_cargo", "avisos_membro"}
 
 TOOLS_INFO = [
-    ("🔎 Consultas (na hora)", "info do servidor, buscar membro, listar cargos/canais, ver permissões de cargo, histórico de punições, listar/ler .cc"),
+    ("🔎 Consultas (na hora)", "info do servidor, buscar membro, listar cargos/canais, ver permissões de cargo, **banidos e mutados atuais**, membros de um cargo, avisos, histórico de punições, listar/ler .cc"),
     ("🔨 Moderação", "banir, desbanir, expulsar, mutar, desmutar, avisar — com motivo, hierarquia checada e registro em `/mod punishment list`"),
     ("🎭 Cargos", "criar (cor + permissões, até administrador), editar, apagar, dar e remover"),
     ("📁 Canais", "criar canal/categoria (inclusive privados), editar, slowmode, trancar/destrancar, apagar, limpar mensagens"),
@@ -1044,6 +1050,46 @@ class AgenteAdmin(commands.Cog):
             "tipo": r.get("tipo"), "motivo": _cortar(r.get("motivo", ""), 120),
             "em": datetime.fromtimestamp(r.get("ts", 0), timezone.utc).strftime("%Y-%m-%d %H:%M"),
             "moderador_id": r.get("moderador_id")} for r in regs]}
+
+    async def _c_listar_banidos(self, t: Turno, a: dict) -> dict:
+        busca = str(a.get("busca") or "").strip().lower()
+        lim = max(1, min(int(a.get("limite") or 25), 50))
+        out, total = [], 0
+        async for b in t.guild.bans(limit=5000):
+            total += 1
+            motivo = b.reason or ""
+            if busca and busca not in b.user.name.lower() and busca not in str(b.user.id) and busca not in motivo.lower():
+                continue
+            if len(out) < lim:
+                out.append({"id": b.user.id, "usuario": b.user.name, "motivo (DADO)": _cortar(motivo or "sem motivo", 150)})
+        return {"total_banidos_atuais": total, "mostrando": len(out), "banidos": out,
+                "nota": "Só os banimentos atuais; o Discord não guarda histórico de quem já foi desbanido."}
+
+    async def _c_listar_mutados(self, t: Turno, a: dict) -> dict:
+        agora = datetime.now(timezone.utc)
+        out = [{"id": m.id, "nome": m.display_name,
+                "termina_em": m.timed_out_until.strftime("%Y-%m-%d %H:%M UTC"),
+                "faltam_min": int((m.timed_out_until - agora).total_seconds() // 60)}
+               for m in t.guild.members if m.timed_out_until and m.timed_out_until > agora]
+        out.sort(key=lambda x: x["faltam_min"])
+        res = {"total_mutados_atuais": len(out), "mutados": out[:40]}
+        if not t.guild.chunked:
+            res["nota"] = "A lista de membros do bot pode estar incompleta; o resultado pode não incluir todos."
+        return res
+
+    async def _c_membros_do_cargo(self, t: Turno, a: dict) -> dict:
+        role, _ = self._cargo(t, str(a.get("cargo", "")), True, hierarquia=False)
+        return {"cargo": role.name, "total": len(role.members),
+                "membros": [{"id": m.id, "nome": m.display_name} for m in role.members[:40]]}
+
+    async def _c_avisos_membro(self, t: Turno, a: dict) -> dict:
+        m = await self._membros(t.guild, str(a.get("membro", "")))
+        uid = m[0].id if len(m) == 1 else _id_de(str(a.get("membro", "")))
+        if not uid:
+            raise AcaoErro("Informe um membro único (ID ou menção).")
+        doc = await warns.find_one({"guild_id": t.guild.id, "user_id": uid}) or {}
+        lista = doc.get("warns") or []
+        return {"user_id": uid, "total_avisos": len(lista), "avisos (DADO)": [_cortar(w, 150) for w in lista[-15:]]}
 
     async def _c_cc_listar(self, t: Turno, a: dict) -> dict:
         docs = await crystal_codes_files.find({"guild_id": t.guild.id}).to_list(length=100)
