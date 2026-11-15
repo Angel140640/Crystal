@@ -30,7 +30,7 @@ from discord.ext import commands, tasks
 from utils.http import sessao_http
 from utils.vip_decorator import is_server_premium
 from utils.db import (
-    punicoes_log, warns, mod_config, crystal_codes_files, agente_admin_log,
+    punicoes_log, warns, mod_config, crystal_codes_files, agente_admin_log, config_servidores,
 )
 
 try:  # só pra validar o .cc antes de publicar
@@ -39,7 +39,6 @@ except Exception:  # pragma: no cover
     compile_program = None
 
 TOPIC_PREFIX = "crystal-admin:"
-CC_GATILHO = re.compile(r"\.cc\b|crystal ?codes|\bcc\b|c[óo]digo|script|comando|automa|sistema|evento|m[óo]dulo|boas-?vindas|bot\b", re.IGNORECASE)
 INATIVIDADE_SEGUNDOS = 15 * 60
 MAX_CANAIS_POR_SERVIDOR = 5
 MAX_HISTORICO = 14
@@ -145,10 +144,12 @@ Como trabalhar:
 - Não invente IDs, nomes ou resultados. Use `info_servidor`, `listar_cargos`, `listar_canais`, `buscar_membro` quando precisar.
 
 Crystal Codes (.cc):
+- Antes de escrever ou editar qualquer código .cc, chame `cc_referencia` UMA vez (traz a sintaxe, eventos e funções). Não escreva .cc de memória.
+- "Desativar/parar todos os .cc" = `cc_ligar_desligar(ligado=false)` (para a Crystal Codes inteira, sem mexer nos arquivos); para remover um arquivo use `cc_apagar`. NÃO sobrescreva arquivos com comentários para "desativar".
 - Quando o administrador pedir um sistema/automação/comando para o bot, escreva o código .cc COMPLETO e correto (você mesmo declara as variáveis globais) e chame `cc_propor(nome, codigo, descricao)`. É como se o administrador tivesse criado o arquivo no painel: ele aparece na dashboard (Crystal Codes → Arquivos). Antes de editar um arquivo existente, leia-o com `cc_ler`; use `cc_listar` para ver o que existe.
 - `cc_propor` valida o código. Se devolver erros, corrija e chame de novo. Quando passar, o bot pergunta ao administrador NA MESMA CONFIRMAÇÃO: "publicar?" e "reiniciar a Crystal Codes do servidor?". Você só explica brevemente o que o código faz e pede a confirmação nos botões.
 - Prefira nomes de arquivo como `sistema-de-boas-vindas.cc` (letras/números/-/_ terminando em .cc).
-@@CC@@"""
+"""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -184,6 +185,8 @@ TOOLS = [
     _t("avisos_membro", "Mostra os avisos (warns) ATUAIS de um membro.", {"membro": _S}, ["membro"]),
     _t("cc_listar", "Lista os arquivos .cc do servidor (Crystal Codes)."),
     _t("cc_ler", "Lê o conteúdo de um arquivo .cc do servidor.", {"nome": _S}, ["nome"]),
+    _t("cc_status", "Diz se a Crystal Codes está LIGADA ou parada neste servidor."),
+    _t("cc_referencia", "Devolve a referência completa da linguagem .cc (sintaxe, eventos, funções). Chame UMA vez antes de escrever ou editar código .cc."),
     # ── ação (pedem confirmação) ────────────────────────────────────────────
     _t("banir", "Bane um membro (ou um ID de fora do servidor).",
        {"membro": _S, "motivo": _S, "apagar_mensagens_dias": {"type": "integer", "minimum": 0, "maximum": 7}},
@@ -218,12 +221,15 @@ TOOLS = [
        ["canal", "quantidade"]),
     _t("apelido", "Muda (ou limpa, com texto vazio) o apelido de um membro.", {"membro": _S, "apelido": _S}, ["membro", "apelido"]),
     _t("enviar_mensagem", "Envia uma mensagem de texto (sem menções) em um canal.", {"canal": _S, "texto": _S}, ["canal", "texto"]),
+    _t("cc_apagar", "Apaga um arquivo .cc do servidor (some da dashboard).", {"nome": _S}, ["nome"]),
+    _t("cc_ligar_desligar", "Liga ou para a Crystal Codes inteira do servidor (equivale ao Iniciar/Parar do painel). Para 'desativar todos os .cc' use ligado=false.",
+       {"ligado": _B}, ["ligado"]),
     _t("cc_propor", "Propõe criar/substituir um arquivo .cc do Crystal Codes. Valida o código; se estiver ok, pede confirmação para publicar e (opcionalmente) reiniciar.",
        {"nome": _S, "codigo": _S, "descricao": _S}, ["nome", "codigo"]),
 ]
 NOMES_CONSULTA = {"info_servidor", "buscar_membro", "listar_cargos", "listar_canais", "ver_cargo",
                   "punicoes_membro", "cc_listar", "cc_ler", "listar_banidos", "listar_mutados",
-                  "membros_do_cargo", "avisos_membro"}
+                  "membros_do_cargo", "avisos_membro", "cc_status", "cc_referencia"}
 
 TOOLS_INFO = [
     ("🔎 Consultas (na hora)", "info do servidor, buscar membro, listar cargos/canais, ver permissões de cargo, **banidos e mutados atuais**, membros de um cargo, avisos, histórico de punições, listar/ler .cc"),
@@ -231,7 +237,7 @@ TOOLS_INFO = [
     ("🎭 Cargos", "criar (cor + permissões, até administrador), editar, apagar, dar e remover"),
     ("📁 Canais", "criar canal/categoria (inclusive privados), editar, slowmode, trancar/destrancar, apagar, limpar mensagens"),
     ("💬 Outros", "mudar apelido, enviar mensagem em canal"),
-    ("💠 Crystal Codes", "escreve um `.cc` completo, valida, e pergunta *publicar?* + *reiniciar a Crystal Codes?* na mesma confirmação"),
+    ("💠 Crystal Codes", "escreve um `.cc` completo, valida, e pergunta *publicar?* + *reiniciar a Crystal Codes?* na mesma confirmação; também lista/lê/apaga arquivos e liga/para a Crystal Codes"),
 ]
 
 
@@ -310,7 +316,7 @@ def _limpo(txt, n: int = 300) -> str:
 
 
 class Sessao:
-    __slots__ = ("guild_id", "channel_id", "owner_id", "ultima", "historico", "lock", "fila", "auto")
+    __slots__ = ("guild_id", "channel_id", "owner_id", "ultima", "historico", "lock", "fila", "auto", "cc_ref")
 
     def __init__(self, guild_id: int, channel_id: int, owner_id: int):
         self.guild_id = guild_id
@@ -320,6 +326,7 @@ class Sessao:
         self.historico: deque = deque(maxlen=MAX_HISTORICO)
         self.lock = asyncio.Lock()
         self.fila = 0
+        self.cc_ref = False  # a IA já pediu a referência do .cc nesta sessão
         self.auto = False   # "executar e não perguntar mais" (só ações não perigosas)
 
 
@@ -380,7 +387,7 @@ async def _chamar_agente(mensagens: list[dict], max_tokens: int = 1500) -> tuple
                             espera = float(resp.headers.get("retry-after") or 0)
                         except ValueError:
                             espera = 0
-                        if 0 < espera <= 12 and tentativa < 2 and resp.status == 429:
+                        if 0 < espera <= 45 and tentativa < 2 and resp.status == 429:
                             await asyncio.sleep(espera + 0.5)
                             continue
                         if resp.status == 413 or "request too large" in low:
@@ -681,29 +688,24 @@ class AgenteAdmin(commands.Cog):
             sessao.fila -= 1
             sessao.ultima = time.time()
 
-    def _system(self, guild: discord.Guild, admin: discord.Member, com_cc: bool = False) -> str:
+    def _system(self, guild: discord.Guild, admin: discord.Member) -> str:
         return (SYSTEM_PROMPT
                 .replace("@@GUILD@@", _limpo(guild.name, 80))
                 .replace("@@ADMIN@@", _limpo(admin.display_name, 40))
                 .replace("@@ADMIN_ID@@", str(admin.id))
-                .replace("@@AGORA@@", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"))
-                .replace("@@CC@@", CC_REFERENCIA if com_cc else
-                         "\n(Referência da linguagem .cc: só é carregada quando o pedido envolve Crystal Codes/.cc/código/comando/script de bot; "
-                         "se precisar escrever .cc e não tiver a referência, peça ao administrador para detalhar o pedido mencionando 'crystal codes'.)"))
+                .replace("@@AGORA@@", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")))
 
     async def _responder(self, message: discord.Message, sessao: Sessao, texto: str):
         canal, guild = message.channel, message.guild
         turno = Turno(guild, message.author, canal, sessao)
-        recente = texto + " " + " ".join(str(h.get("content", "")) for h in list(sessao.historico)[-4:])
-        com_cc = bool(CC_GATILHO.search(recente))
-        msgs = [{"role": "system", "content": self._system(guild, message.author, com_cc)}]
+        msgs = [{"role": "system", "content": self._system(guild, message.author)}]
         msgs += list(sessao.historico)
         msgs.append({"role": "user", "content": texto})
 
         final, aviso = "", None
         async with canal.typing():
             for _ in range(MAX_PASSOS):
-                resp, erro = await _chamar_agente(msgs, 3000 if com_cc else 1500)
+                resp, erro = await _chamar_agente(msgs, 3000 if sessao.cc_ref else 1500)
                 if erro:
                     aviso = erro
                     break
@@ -1091,6 +1093,15 @@ class AgenteAdmin(commands.Cog):
         lista = doc.get("warns") or []
         return {"user_id": uid, "total_avisos": len(lista), "avisos (DADO)": [_cortar(w, 150) for w in lista[-15:]]}
 
+    async def _c_cc_referencia(self, t: Turno, a: dict) -> dict:
+        t.sessao.cc_ref = True
+        return {"referencia": CC_REFERENCIA}
+
+    async def _c_cc_status(self, t: Turno, a: dict) -> dict:
+        cfg = await config_servidores.find_one({"guild_id": t.guild.id}) or {}
+        n = await crystal_codes_files.count_documents({"guild_id": t.guild.id})
+        return {"crystal_codes_ligada": bool(cfg.get("crystal_codes_enabled", False)), "arquivos": n}
+
     async def _c_cc_listar(self, t: Turno, a: dict) -> dict:
         docs = await crystal_codes_files.find({"guild_id": t.guild.id}).to_list(length=100)
         return {"arquivos": [{"nome": d["name"], "bytes": len((d.get("content") or "").encode("utf-8"))} for d in docs],
@@ -1386,6 +1397,27 @@ class AgenteAdmin(commands.Cog):
             return f"**Enviar mensagem** em `{_limpo(c.name, 60)}`: “{_limpo(texto, 120)}”", False
         await c.send(texto, allowed_mentions=SEM_MENCOES)
         return f"Mensagem enviada em {_limpo(c.name, 60)}."
+
+    async def _a_cc_apagar(self, t: Turno, a: dict, exe: bool):
+        nome = _nome_cc(str(a.get("nome", "")))
+        d = await crystal_codes_files.find_one({"guild_id": t.guild.id, "name": nome})
+        if not d:
+            raise AcaoErro(f"Arquivo {nome} não existe (use cc_listar).")
+        if not exe:
+            return f"**Apagar arquivo .cc** `{_limpo(nome, 60)}`", True
+        await crystal_codes_files.delete_one({"guild_id": t.guild.id, "name": nome})
+        eng = next((c for c in self.bot.cogs.values() if hasattr(c, "reiniciar") and hasattr(c, "_console")), None)
+        if eng:
+            await eng._console(t.guild.id, "aviso", f"🗑️ Agente IA apagou {nome} a pedido de {t.admin}")
+        return f"Arquivo `{_limpo(nome, 60)}` apagado."
+
+    async def _a_cc_ligar_desligar(self, t: Turno, a: dict, exe: bool):
+        ligado = bool(a.get("ligado"))
+        if not exe:
+            return ("**Ligar a Crystal Codes** do servidor" if ligado else "**Parar a Crystal Codes** do servidor (nenhum .cc roda até ligar de novo)"), True
+        await config_servidores.update_one({"guild_id": t.guild.id}, {"$set": {"crystal_codes_enabled": ligado}}, upsert=True)
+        info = await self._reiniciar_cc(t.guild)
+        return f"Crystal Codes {'ligada' if ligado else 'parada'}. {info}"
 
     async def _a_cc_propor(self, t: Turno, a: dict, exe: bool):
         nome = _nome_cc(str(a.get("nome", "")))
