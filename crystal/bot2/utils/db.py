@@ -102,6 +102,12 @@ shards = db["shards"]
 crystal_codes_files = db["crystal_codes_files"]
 crystal_codes_globals = db["crystal_codes_globals"]
 crystal_codes_console = db["crystal_codes_console"]
+
+# Crystal Flow — projetos visuais (blocos), variáveis e console por servidor
+crystal_flow_projects = db["crystal_flow_projects"]
+crystal_flow_vars = db["crystal_flow_vars"]
+crystal_flow_member_vars = db["crystal_flow_member_vars"]
+crystal_flow_console = db["crystal_flow_console"]
 server_backups_col = db["server_backups_col"]
 # Jobs pedidos pela dashboard e executados pelo bot (cogs/dashboard_jobs.py)
 dashboard_jobs = db["dashboard_jobs"]
