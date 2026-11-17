@@ -329,6 +329,7 @@ class XP(commands.Cog):
             )
 
             if new_level > old_level:
+                self.bot.dispatch("crystal_flow_levelup", message.guild, message.author, new_level)
                 if not (cfg and cfg.get("levelup_enabled") is False):
                     target_channel = message.channel
                     if cfg and cfg.get("levelup_channel_id"):
