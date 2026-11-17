@@ -73,6 +73,11 @@ crystal_codes_files = db["crystal_codes_files"]
 crystal_codes_globals = db["crystal_codes_globals"]
 crystal_codes_console = db["crystal_codes_console"]
 
+# Crystal Flow — projetos visuais (blocos), variáveis e console
+crystal_flow_projects = db["crystal_flow_projects"]
+crystal_flow_vars = db["crystal_flow_vars"]
+crystal_flow_console = db["crystal_flow_console"]
+
 # Notificações de vídeos novos do YouTube (dashboard + /youtube no bot)
 youtube_config = db["youtube_config"]
 
