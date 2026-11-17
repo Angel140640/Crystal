@@ -78,6 +78,12 @@ class DashboardJobs(commands.Cog):
                 return await eng.validar(guild)
             await eng._console(guild.id, "info", f"↻ {job.get('nome') or 'Reinício'} solicitado pelo painel.")
             return await eng.reiniciar(guild)
+        if tipo == "flow_reload":
+            fl = self.bot.get_cog("CrystalFlow")
+            if not fl:
+                raise RuntimeError("Motor Crystal Flow não carregado neste bot.")
+            await fl._console(guild.id, "info", "↻ Recarregamento solicitado pelo painel.")
+            return await fl.recarregar(guild.id)
         raise RuntimeError(f"Tipo de job desconhecido: {tipo}")
 
     # ───────────────────────────── antiraid ─────────────────────────────
