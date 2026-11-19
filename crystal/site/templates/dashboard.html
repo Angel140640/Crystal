@@ -1,7 +1,9 @@
 {% extends "_base.html" %}
 
-{% set active_page = 'dashboard' %}
-{% block title %}Dashboard | Crystal Bot{% endblock %}
+{% set active_page = active_page_override|default('dashboard') %}
+{% set destino = destino|default('/dashboard') %}
+{% set modo_mkt = (destino != '/dashboard') %}
+{% block title %}{{ 'Marketplace' if modo_mkt else 'Dashboard' }} | Crystal Bot{% endblock %}
 
 {% block extra_style %}
         .nav-user { display: flex; align-items: center; gap: 10px; margin-right: 4px; }
@@ -45,7 +47,8 @@
 {% endblock %}
 
 {% block nav_links %}
-            <li><a href="/dashboard" class="nav-active">Dashboard</a></li>
+            <li><a href="/dashboard" class="{{ '' if modo_mkt else 'nav-active' }}">Dashboard</a></li>
+            <li><a href="/marketplace" class="{{ 'nav-active' if modo_mkt else '' }}">Marketplace</a></li>
 {% endblock %}
 
 {% block nav_cta %}{% endblock %}
@@ -63,7 +66,8 @@
 {% endblock %}
 
 {% block drawer_links %}
-            <a href="/dashboard" class="drawer-link nav-active"><i class="fi fi-rr-settings"></i> Dashboard</a>
+            <a href="/dashboard" class="drawer-link {{ '' if modo_mkt else 'nav-active' }}"><i class="fi fi-rr-settings"></i> Dashboard</a>
+            <a href="/marketplace" class="drawer-link {{ 'nav-active' if modo_mkt else '' }}"><i class="fi fi-rr-shopping-bag"></i> Marketplace</a>
 {% endblock %}
 
 {% block drawer_cta %}{% endblock %}
@@ -75,15 +79,15 @@
 {% block content %}
     <div class="dash-page">
         <div class="dash-header">
-            <div class="badge"><i class="fi fi-rr-settings"></i> Dashboard</div>
-            <h1>Seus <span class="gradient-text">Servidores</span></h1>
-            <p>Selecione um servidor para configurar o Crystal. Apenas servidores onde você é <strong>Administrador</strong> e o bot está presente aparecem aqui.</p>
+            <div class="badge"><i class="fi fi-rr-{{ 'shopping-bag' if modo_mkt else 'settings' }}"></i> {{ 'Marketplace' if modo_mkt else 'Dashboard' }}</div>
+            <h1>{{ 'Escolha onde' if modo_mkt else 'Seus' }} <span class="gradient-text">{{ 'instalar' if modo_mkt else 'Servidores' }}</span></h1>
+            <p>{{ 'Selecione o servidor que vai receber os templates do Marketplace.' if modo_mkt else 'Selecione um servidor para configurar o Crystal.' }} Apenas servidores onde você é <strong>Administrador</strong> e o bot está presente aparecem aqui.</p>
         </div>
 
         {% if guilds %}
         <div class="guild-grid">
             {% for g in guilds %}
-            <a class="guild-card" href="/dashboard/{{ g.id }}">
+            <a class="guild-card" href="{{ destino }}/{{ g.id }}">
                 <div class="guild-icon">
                     {% if g.icon_url %}
                     <img src="{{ g.icon_url }}" alt="{{ g.name }}">
@@ -93,7 +97,7 @@
                 </div>
                 <div class="guild-info">
                     <div class="guild-name">{{ g.name }}</div>
-                    <div class="guild-meta">Configurar</div>
+                    <div class="guild-meta">{{ 'Abrir biblioteca' if modo_mkt else 'Configurar' }}</div>
                 </div>
                 <span class="guild-arrow">›</span>
             </a>
