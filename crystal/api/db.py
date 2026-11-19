@@ -78,8 +78,18 @@ crystal_flow_projects = db["crystal_flow_projects"]
 crystal_flow_vars = db["crystal_flow_vars"]
 crystal_flow_console = db["crystal_flow_console"]
 
+# Marketplace — templates instaláveis e o registro do que cada servidor instalou
+marketplace_templates = db["marketplace_templates"]
+marketplace_installs = db["marketplace_installs"]
+
 # Notificações de vídeos novos do YouTube (dashboard + /youtube no bot)
 youtube_config = db["youtube_config"]
 
 # Sistema de verificação (cogs/verificacao.py + dashboard + /verify)
 verificacao = db["verificacao"]
+
+# NOVO: painel admin — votos do top.gg (gravados pelo bot) e status dos serviços
+topgg_votes = db["topgg_votes"]
+topgg_vote_log = db["topgg_vote_log"]
+status_services = db["status_services"]
+status_events = db["status_events"]
