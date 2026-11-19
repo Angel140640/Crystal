@@ -14,6 +14,7 @@
       <option value="guild_remove">Servidor saiu</option>
       <option value="dashboard">Alteração via Dashboard</option>
       <option value="user_new">Usuário novo</option>
+      <option value="daily">Daily resgatado (site)</option>
     </select>
 
     <div class="search-wrap" style="flex:1; min-width:220px;">
@@ -45,21 +46,29 @@ const TIPO_LABEL = {
   guild_remove: "📤 Servidor saiu",
   dashboard: "🌐 Dashboard",
   user_new: "🆕 Usuário novo",
+  daily: "🎁 Daily",
 };
 
 function linhaLog(l) {
   const data = fmtDate(l.timestamp);
-  const tipo = TIPO_LABEL[l.tipo] || l.tipo;
+  const tipo = esc(TIPO_LABEL[l.tipo] || l.tipo || "?");
   let detalhes = "";
 
   if (l.tipo === "command") {
-    detalhes = `<code>${l.command}</code> (${l.cmd_type}) por <b>${l.username || l.user_id}</b> em ${l.guild_name || "DM"} — <span class="badge ${l.status === 'sucesso' ? 'badge-green' : 'badge-red'}">${l.status}</span>`;
+    const ok = l.status === "sucesso";
+    detalhes = `<code>${esc(l.command)}</code> (${esc(l.cmd_type)}) por <b>${esc(l.username || l.user_id)}</b> em ${esc(l.guild_name || "DM")} — <span class="badge ${ok ? 'badge-green' : 'badge-red'}">${esc(l.status)}</span>`;
+    if (l.error) detalhes += `<div style="color:var(--text-dim);font-size:12px;margin-top:4px;">${esc(l.error)}</div>`;
   } else if (l.tipo === "guild_join" || l.tipo === "guild_remove") {
-    detalhes = `<b>${l.guild_name}</b> (${l.guild_id}) — ${l.member_count} membros`;
+    detalhes = `<b>${esc(l.guild_name || "?")}</b> (${esc(l.guild_id)})` + (l.member_count != null ? ` — ${esc(l.member_count)} membros` : "");
   } else if (l.tipo === "dashboard") {
-    detalhes = `${l.action} por <b>${l.user_name}</b> (${l.user_id})`;
+    detalhes = `<b>${esc(l.action)}</b> por <b>${esc(l.user_name)}</b> (${esc(l.user_id)})` + (l.guild_id ? ` · servidor ${esc(l.guild_id)}` : "");
+    if (l.details) detalhes += `<details style="margin-top:4px;"><summary style="cursor:pointer;color:var(--text-dim);font-size:12px;">detalhes</summary><pre style="white-space:pre-wrap;font-size:12px;margin:6px 0 0;">${esc(l.details)}</pre></details>`;
   } else if (l.tipo === "user_new") {
-    detalhes = `<b>${l.username}</b> (${l.user_id})`;
+    detalhes = `<b>${esc(l.username || "?")}</b> (${esc(l.user_id)})`;
+  } else if (l.tipo === "daily") {
+    detalhes = `${esc(l.user_id)} resgatou <b>${fmtNum(l.reward)}</b> rubis (streak ${esc(l.streak)}) · ${esc(l.origem || "")}`;
+  } else {
+    detalhes = `<code>${esc(JSON.stringify(l, (k, v) => (k === "_id" ? undefined : v)).slice(0, 300))}</code>`;
   }
 
   return `<tr><td style="white-space:nowrap;">${data}</td><td>${tipo}</td><td>${detalhes}</td></tr>`;
@@ -75,7 +84,12 @@ async function carregar() {
   const data = await getJSON("/api/logs?" + params.toString());
   const container = document.getElementById("logs-lista");
 
-  if (!data.ok || !data.logs.length) {
+  if (!data.ok) {
+    container.innerHTML = `<div class="empty-state">Não consegui carregar os logs (${esc(data.error || "erro")}).</div>`;
+    document.getElementById("pagina-info").textContent = "";
+    return;
+  }
+  if (!data.logs.length) {
     container.innerHTML = `<div class="empty-state">Nenhum log encontrado.</div>`;
   } else {
     container.innerHTML = `<table><thead><tr><th>Quando</th><th>Tipo</th><th>Detalhes</th></tr></thead><tbody>${data.logs.map(linhaLog).join("")}</tbody></table>`;
@@ -107,8 +121,8 @@ setupAutocomplete(
     return [...u, ...s];
   },
   (r) => r._tipo === "user"
-    ? `${r.avatar ? `<img src="${r.avatar}">` : "👤"} ${r.username} <span style="color:var(--text-dim)">(${r.user_id})</span>`
-    : `🌐 ${r.name} <span style="color:var(--text-dim)">(${r.id})</span>`,
+    ? `${r.avatar ? `<img src="${esc(r.avatar)}">` : "👤"} ${esc(r.username)} <span style="color:var(--text-dim)">(${esc(r.user_id)})</span>`
+    : `🌐 ${esc(r.name)} <span style="color:var(--text-dim)">(${esc(r.id)})</span>`,
   (r) => {
     if (r._tipo === "user") {
       filtroUserId = r.user_id; filtroGuildId = ""; filtroTexto = "";
@@ -121,6 +135,15 @@ setupAutocomplete(
     carregar();
   }
 );
+
+// apagar o texto limpa os filtros de servidor/usuário/texto
+inputBusca.addEventListener("input", () => {
+  if (!inputBusca.value.trim() && (filtroTexto || filtroGuildId || filtroUserId)) {
+    filtroTexto = ""; filtroGuildId = ""; filtroUserId = "";
+    pagina = 1;
+    carregar();
+  }
+});
 
 // Enter sem selecionar sugestão = busca livre por texto (nome de servidor/usuário)
 inputBusca.addEventListener("keydown", (e) => {

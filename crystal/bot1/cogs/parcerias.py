@@ -7,6 +7,21 @@ from utils.ban_decorator import not_banned
 from utils.db import parcerias_col, logs_parcerias_col
 from utils.cache import cached_find_one
 
+
+# ══════════════════════════════════════════════════════════════════
+# MODALS DE CONFIGURAÇÃO
+# ══════════════════════════════════════════════════════════════════
+
+
+# ══════════════════════════════════════════════════════════════════
+# PAINEL INTERATIVO (VIEW)
+# ══════════════════════════════════════════════════════════════════
+
+
+# ══════════════════════════════════════════════════════════════════
+# COG PRINCIPAL
+# ══════════════════════════════════════════════════════════════════
+
 class Parcerias(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot

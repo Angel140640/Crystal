@@ -19,7 +19,7 @@
 <script>
 function linhaServidor(g) {
   return `<tr>
-    <td>${g.icon_url ? `<img src="${g.icon_url}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : "🌐"} ${g.name}</td>
+    <td>${g.icon_url ? `<img src="${esc(g.icon_url)}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : "🌐"} ${esc(g.name)}</td>
     <td>${g.id}</td>
     <td>${g.member_count}</td>
   </tr>`;
@@ -39,7 +39,7 @@ async function carregar() {
   container.innerHTML = clusters.map(c => {
     const linhas = c.servidores.map(linhaServidor).join("");
     return `
-      <div class="cluster-title">${c.cluster} — ${c.servidores.length}/${c.total} servidor(es)</div>
+      <div class="cluster-title">${esc(c.cluster)} — ${c.servidores.length}/${c.total} servidor(es)</div>
       ${linhas
         ? `<table><thead><tr><th>Servidor</th><th>ID</th><th>Membros</th></tr></thead><tbody>${linhas}</tbody></table>`
         : `<div class="empty-state">Nenhum servidor${q ? " nessa busca" : ""} nesse cluster.</div>`}

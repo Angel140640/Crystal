@@ -20,6 +20,21 @@ function fmtDuration(seconds) {
   return partes.length ? partes.join(" ") : "menos de 1m";
 }
 
+// Escapa texto vindo do banco antes de colocar em innerHTML (logs têm campos de usuário!)
+function esc(v) {
+  if (v === null || v === undefined) return "";
+  return String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function fmtNum(n) {
+  return Number(n || 0).toLocaleString("pt-BR");
+}
+
+function userCell(u) {
+  const av = u.avatar ? `<img src="${esc(u.avatar)}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : "👤 ";
+  return `${av}<b>${esc(u.username)}</b> <span style="color:var(--text-dim)">(${esc(u.user_id)})</span>`;
+}
+
 function fmtDate(ts) {
   if (!ts) return "-";
   return new Date(ts * 1000).toLocaleString("pt-BR");
@@ -90,15 +105,24 @@ function setupAutocomplete(input, box, fetchFn, renderFn, onSelect) {
 }
 
 async function getJSON(url) {
-  const r = await fetch(url);
-  return r.json();
+  try {
+    const r = await fetch(url);
+    if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); return { ok: false }; }
+    return await r.json();
+  } catch (e) {
+    return { ok: false, error: "falha de rede" };
+  }
 }
 
-async function postJSON(url, body) {
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return r.json();
+async function postJSON(url, body, method = "POST") {
+  try {
+    const r = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return await r.json();
+  } catch (e) {
+    return { ok: false, error: "falha de rede" };
+  }
 }

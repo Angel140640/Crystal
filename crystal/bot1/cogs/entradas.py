@@ -110,5 +110,19 @@ class Entrada(commands.Cog):
                 except Exception:
                     pass
 
+    # =========================
+    # PLACEHOLDERS (standalone)
+    # =========================
+
+    # =========================
+    # GRUPO: ENTRADA
+    # =========================
+
+
+    # =========================
+    # GRUPO: SAIDA
+    # =========================
+
+
 async def setup(bot):
     await bot.add_cog(Entrada(bot))

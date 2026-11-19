@@ -34,7 +34,9 @@ Gera uma imagem com os 50 membros com mais XP do servidor, em páginas de
 ```
 
 Define um cargo que é entregue automaticamente quando um membro atinge
-determinado nível. Requer **Administrador**.
+determinado nível. Requer **Administrador**. Também dá para gerenciar tudo
+na **[dashboard](https://site.crystalbot.xyz/dashboard)**, em **Sistema de
+XP → Cargos por Nível** (adicione várias faixas de uma vez).
 
 ## Editar XP manualmente (admin)
 

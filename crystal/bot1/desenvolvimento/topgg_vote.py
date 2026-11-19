@@ -230,6 +230,7 @@ class TopGGRewards(commands.Cog):
         self.bot = bot
         self.votes = db["topgg_votes"]
         self.vote_ids = db["topgg_vote_ids"]  # evita contar o mesmo voto duas vezes
+        self.vote_log = db["topgg_vote_log"]  # histórico de quem votou (painel admin)
         self.webhook_port = 5001
         self._runner: web.AppRunner | None = None
         self._webhook_task: asyncio.Task | None = None
@@ -241,6 +242,8 @@ class TopGGRewards(commands.Cog):
         try:
             # ids de voto expiram sozinhos depois de 7 dias
             await self.vote_ids.create_index("created_at", expireAfterSeconds=7 * 24 * 3600)
+            await self.vote_log.create_index([("ts", -1)])
+            await self.vote_log.create_index("user_id")
         except Exception as e:
             print(f"⚠️ Não consegui criar o índice de topgg_vote_ids: {e}")
         self._webhook_task = asyncio.create_task(self.start_webhook())
@@ -379,6 +382,24 @@ class TopGGRewards(commands.Cog):
                 upsert=True,
             )
             vip = False
+
+        # histórico do voto (aparece em admin.crystalbot.xyz → Votos); nunca derruba o webhook
+        try:
+            await self.vote_log.insert_one({
+                "user_id": user_id,
+                "ts": now,
+                "bot_id": self.bot.user.id if self.bot.user else None,
+                "bot_name": str(self.bot.user) if self.bot.user else None,
+                "vote_key": vote_key,
+                "total_votes": doc.get("total_votes", 0),
+                "cycle": VOTES_PER_VIP if vip else cycle,
+                "reward": "vip" if vip else "rubis",
+                "rubis": 0 if vip else VOTE_REWARD_RUBIS,
+                "vip_dias": VOTE_VIP_DAYS if vip else 0,
+                "weekend": bool((payload or {}).get("is_weekend")) if isinstance(payload, dict) else False,
+            })
+        except Exception as e:
+            print(f"⚠️ Não consegui gravar o histórico do voto: {e}")
 
         if doc.get("notify", True):
             await self.send_dm(

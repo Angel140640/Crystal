@@ -33,6 +33,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
+from utils.valor import Valor, ValorT, parse_valor, SUFIXOS, SUFIXOS_RE
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -338,17 +339,16 @@ class ConviteView(discord.ui.View):
 
 
 class ValorModal(discord.ui.Modal):
-    valor = discord.ui.TextInput(label="Valor em rubis", placeholder="Ex: 5000", max_length=12)
+    valor = discord.ui.TextInput(label="Valor em rubis", placeholder="Ex: 5000 · 1k · 1kk · 1m · 1bi", max_length=20)
 
     def __init__(self, cog: "Empresa", emp_id, tipo: str, painel: "PainelView"):
         super().__init__(title="Depositar no caixa" if tipo == "dep" else "Sacar do caixa")
         self.cog, self.emp_id, self.tipo, self.painel = cog, emp_id, tipo, painel
 
     async def on_submit(self, interaction: discord.Interaction):
-        txt = re.sub(r"[.\s,]", "", self.valor.value)
-        if not txt.isdigit() or int(txt) <= 0:
-            return await interaction.response.send_message("Valor inválido.", ephemeral=True)
-        v = int(txt)
+        v = parse_valor(self.valor.value)
+        if v is None:
+            return await interaction.response.send_message("Valor inválido. Exemplos: 500, 1k, 1kk, 1m, 1bi.", ephemeral=True)
         if self.tipo == "dep":
             msg = await self.cog.fazer_deposito(interaction.user.id, self.emp_id, v)
         else:
@@ -770,7 +770,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="depositar", description="Deposita rubis no caixa da empresa")
     @not_banned()
     @app_commands.describe(valor="Quantidade de rubis")
-    async def depositar(self, interaction: discord.Interaction, valor: app_commands.Range[int, 1]):
+    async def depositar(self, interaction: discord.Interaction, valor: app_commands.Transform[int, ValorT]):
         emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
@@ -780,7 +780,7 @@ class Empresa(commands.Cog):
     @empresa.command(name="sacar", description="Saca rubis do caixa (só o dono)")
     @not_banned()
     @app_commands.describe(valor="Quantidade de rubis")
-    async def sacar(self, interaction: discord.Interaction, valor: app_commands.Range[int, 1]):
+    async def sacar(self, interaction: discord.Interaction, valor: app_commands.Transform[int, ValorT]):
         emp = await self.empresa_do_membro(interaction.user.id)
         if not emp:
             return await interaction.response.send_message("❌ Você não faz parte de nenhuma empresa.", ephemeral=True)
@@ -797,8 +797,11 @@ class Empresa(commands.Cog):
     ])
     async def contratar(
         self, interaction: discord.Interaction, usuario: discord.Member,
-        salario: app_commands.Range[int, 0, 1_000_000], cargo: Optional[app_commands.Choice[str]] = None,
+        salario: str, cargo: Optional[app_commands.Choice[str]] = None,
     ):
+        salario = parse_valor(salario, minimo=0)
+        if salario is None or salario > 1_000_000:
+            return await interaction.response.send_message("❌ Salário inválido (0 a 1m). Exemplos: `500`, `1k`, `1kk`.", ephemeral=True)
         emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or CARGOS[self.cargo_de(emp, interaction.user.id)] < CARGOS["gerente"]:
             return await interaction.response.send_message("❌ Só dono ou gerente podem contratar.", ephemeral=True)
@@ -875,8 +878,11 @@ class Empresa(commands.Cog):
     @not_banned()
     async def salario(
         self, interaction: discord.Interaction, usuario: discord.Member,
-        valor: app_commands.Range[int, 0, 1_000_000],
+        valor: str,
     ):
+        valor = parse_valor(valor, minimo=0)
+        if valor is None or valor > 1_000_000:
+            return await interaction.response.send_message("❌ Valor inválido (0 a 1m). Exemplos: `500`, `1k`, `1kk`.", ephemeral=True)
         emp = await self.empresa_do_membro(interaction.user.id)
         if not emp or CARGOS[self.cargo_de(emp, interaction.user.id)] < CARGOS["gerente"]:
             return await interaction.response.send_message("❌ Só dono ou gerente podem fazer isso.", ephemeral=True)

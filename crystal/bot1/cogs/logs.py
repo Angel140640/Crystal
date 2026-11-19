@@ -1,9 +1,26 @@
 import datetime
+import hmac
+import os
 import time
 import discord
 from discord.ext import commands
 from aiohttp import web
 from utils.db import logs as logs_col, known_users
+
+INTERNAL_API_KEY = (os.getenv("INTERNAL_API_KEY") or "").strip()
+
+
+def _cut(valor, limite: int) -> str:
+    """Corta texto pra caber nos limites do Discord (embed field = 1024)."""
+    texto = "" if valor is None else str(valor)
+    return texto if len(texto) <= limite else texto[: limite - 1] + "…"
+
+
+def _int_ou_none(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 class LogsCog(commands.Cog):
 
@@ -11,6 +28,7 @@ class LogsCog(commands.Cog):
         self.bot = bot
         self.PORTA_HTTP = 2052
         self.site = None
+        self._runner = None
 
         # =========================================================================
         # CONFIGURAÇÃO DE CANAIS DE LOG DOS SERVIDORES E DASHBOARD
@@ -53,56 +71,90 @@ class LogsCog(commands.Cog):
     # =========================================================================
     async def cog_load(self):
         """Ativa o escutador HTTP da Cog quando ela é carregada."""
-        app = web.Application()
-        # Rota HTTP interna para receber logs da Dashboard
-        app.router.add_post(
-            "/dashboard-log", self.handle_dashboard_log_request
-        )
+        try:
+            await logs_col.create_index([("timestamp", -1)])
+            await logs_col.create_index([("tipo", 1), ("timestamp", -1)])
+            await logs_col.create_index("guild_id")
+            await logs_col.create_index("user_id")
+        except Exception as e:
+            print(f"[LogsCog] Não consegui criar índices de logs: {e}")
 
-        runner = web.AppRunner(app)
-        await runner.setup()
-        self.site = web.TCPSite(runner, "0.0.0.0", self.PORTA_HTTP)
-        await self.site.start()
-        print(
-            f"[LogsCog] Servidor de logs da Dashboard ativo na porta {self.PORTA_HTTP}"
-        )
+        if not INTERNAL_API_KEY:
+            print("[LogsCog] ⚠️ INTERNAL_API_KEY não definido — /dashboard-log vai recusar tudo.")
+        try:
+            app = web.Application(client_max_size=256 * 1024)
+            app.router.add_post("/dashboard-log", self.handle_dashboard_log_request)
+            self._runner = web.AppRunner(app)
+            await self._runner.setup()
+            self.site = web.TCPSite(self._runner, "0.0.0.0", self.PORTA_HTTP)
+            await self.site.start()
+            print(f"[LogsCog] Servidor de logs da Dashboard ativo na porta {self.PORTA_HTTP}")
+        except Exception as e:
+            # porta ocupada etc. não pode impedir a cog (e os logs de comandos) de carregar
+            print(f"[LogsCog] ❌ Não consegui iniciar o servidor HTTP na porta {self.PORTA_HTTP}: {e}")
+            if self._runner:
+                try:
+                    await self._runner.cleanup()
+                except Exception:
+                    pass
+            self._runner = None
+            self.site = None
 
     async def cog_unload(self):
         """Desliga o servidor HTTP quando a Cog for descarregada/recarregada."""
-        if self.site:
-            await self.site.stop()
+        if self._runner:
+            try:
+                await self._runner.cleanup()
+            except Exception:
+                pass
+        self._runner = None
+        self.site = None
 
     # =========================================================================
     # HANDLER DA REQUISIÇÃO DA DASHBOARD
     # =========================================================================
     async def handle_dashboard_log_request(self, request: web.Request):
-        """Recebe o JSON enviado pela Dashboard/API e dispara a mensagem no canal."""
+        """Recebe o JSON enviado pela Dashboard/API, grava no Mongo e avisa no canal."""
+        chave = request.headers.get("X-Internal-Key", "")
+        if not INTERNAL_API_KEY or not hmac.compare_digest(chave.encode(), INTERNAL_API_KEY.encode()):
+            return web.json_response({"ok": False, "error": "não autorizado"}, status=401)
+
         try:
             data = await request.json()
+            if not isinstance(data, dict):
+                raise ValueError("corpo inválido")
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
 
-            action = data.get("action", "Alteração na Dashboard")
-            user_name = data.get("user_name", "Usuário Desconhecido")
-            user_id = data.get("user_id", 0)
-            details = data.get("details", "Sem detalhes")
-            guild_id = data.get("guild_id")
+        action = _cut(data.get("action") or "Alteração na Dashboard", 200)
+        user_name = _cut(data.get("user_name") or "Usuário Desconhecido", 100)
+        user_id = _int_ou_none(data.get("user_id")) or 0
+        details = data.get("details")
+        if details is None or details == "":
+            details = "Sem detalhes"
+        elif not isinstance(details, str):
+            import json as _json
+            try:
+                details = _json.dumps(details, ensure_ascii=False, default=str)
+            except Exception:
+                details = str(details)
+        details = _cut(details, 2000)
+        guild_id = _int_ou_none(data.get("guild_id"))
 
-            # Chama o método interno de log no Discord
-            await self.send_dashboard_log_embed(
-                action, user_name, user_id, details, guild_id
-            )
-            await self._write_log(
-                "dashboard",
-                action=action,
-                user_id=user_id,
-                user_name=user_name,
-                details=details,
-                guild_id=guild_id,
-            )
-            return web.json_response({"ok": True, "status": "Log registrado"})
+        # Mongo primeiro: um erro ao postar no Discord não pode perder o log do painel
+        await self._write_log(
+            "dashboard",
+            action=action,
+            user_id=user_id,
+            user_name=user_name,
+            details=details,
+            guild_id=guild_id,
+        )
+        try:
+            await self.send_dashboard_log_embed(action, user_name, user_id, details, guild_id)
         except Exception as e:
-            return web.json_response(
-                {"ok": False, "error": str(e)}, status=400
-            )
+            print(f"[LogsCog] Falha ao enviar log da dashboard no Discord: {e}")
+        return web.json_response({"ok": True, "status": "Log registrado"})
 
     async def send_dashboard_log_embed(
         self,
@@ -123,11 +175,11 @@ class LogsCog(commands.Cog):
             timestamp=datetime.datetime.now(datetime.timezone.utc),
         )
         embed.add_field(
-            name="🛠️ Seção / Ação", value=f"`{action}`", inline=False
+            name="🛠️ Seção / Ação", value=_cut(f"`{action}`", 1024), inline=False
         )
         embed.add_field(
             name="👤 Usuário",
-            value=f"**{user_name}** (`{user_id}`)",
+            value=_cut(f"**{user_name}** (`{user_id}`)", 1024),
             inline=True,
         )
 
@@ -140,7 +192,7 @@ class LogsCog(commands.Cog):
 
         embed.add_field(
             name="📋 Detalhes da Alteração",
-            value=f"```json\n{details}\n```",
+            value=f"```json\n{_cut(str(details).replace(chr(96)*3, chr(39)*3), 960)}\n```",
             inline=False,
         )
         embed.set_footer(text="Crystal API Audit Logger")
@@ -150,9 +202,15 @@ class LogsCog(commands.Cog):
     # =========================================================================
     # FUNÇÕES AUXILIARES / HELPERS
     # =========================================================================
+    async def _safe_send(self, channel, embed):
+        try:
+            await channel.send(embed=embed)
+        except Exception as e:
+            print(f"[LogsCog] Falha ao enviar log no canal {getattr(channel, 'id', '?')}: {e}")
+
     def get_server_stats(self, guild: discord.Guild):
         bots = sum(1 for member in guild.members if member.bot)
-        humans = guild.member_count - bots
+        humans = max(0, (guild.member_count or 0) - bots)
         return humans, bots
 
     def get_shard_id(self, guild: discord.Guild) -> int:
@@ -254,7 +312,7 @@ class LogsCog(commands.Cog):
             text=f"Total de Servidores Atuais: {len(self.bot.guilds)}"
         )
 
-        await channel.send(embed=embed)
+        await self._safe_send(channel, embed)
 
     # =========================================================================
     # EVENTO 2: REMOÇÃO DE SERVIDORES
@@ -316,7 +374,7 @@ class LogsCog(commands.Cog):
             text=f"Total de Servidores Atuais: {len(self.bot.guilds)}"
         )
 
-        await channel.send(embed=embed)
+        await self._safe_send(channel, embed)
 
     # =========================================================================
     # EVENTO 3: EXECUÇÃO DE COMANDOS (Dividido por Categoria)
@@ -357,15 +415,19 @@ class LogsCog(commands.Cog):
                 if isinstance(args, dict)
                 else str(args)
             )
+            if isinstance(args, (list, tuple)) and not args:
+                args_str = "Nenhum"
 
         else:  # Interaction (Comando Slash puro)
             author = ctx_or_interaction.user
             guild = ctx_or_interaction.guild
             channel_obj = ctx_or_interaction.channel
-            command_name = ctx_or_interaction.command.name
+            cmd_obj = ctx_or_interaction.command
+            command_name = cmd_obj.qualified_name if cmd_obj else "Desconhecido"
+            binding = getattr(cmd_obj, "binding", None)
             cog_name = (
-                ctx_or_interaction.command.binding.__class__.__name__
-                if ctx_or_interaction.command.binding
+                getattr(binding, "qualified_name", None) or binding.__class__.__name__
+                if binding
                 else "Geral"
             )
             cmd_type = "Slash Command"
@@ -401,7 +463,7 @@ class LogsCog(commands.Cog):
             command=command_name,
             cmd_type=cmd_type,
             status="erro" if error else "sucesso",
-            error=str(error) if error else None,
+            error=_cut(error, 500) if error else None,
         )
         if is_new_user:
             await self._write_log("user_new", user_id=author.id, username=str(author.name))
@@ -415,7 +477,7 @@ class LogsCog(commands.Cog):
             return
 
         if error:
-            status = f"❌ Erro: `{error}`"
+            status = _cut(f"❌ Erro: `{error}`", 1000)
             color = discord.Color.red()
         else:
             status = "✅ Sucesso"
@@ -428,11 +490,11 @@ class LogsCog(commands.Cog):
         )
         embed.add_field(
             name="👤 Usuário",
-            value=f"{author.mention} (`{author.id}`)",
+            value=_cut(f"{author.mention} (`{author.id}`)", 1024),
             inline=False,
         )
         embed.add_field(
-            name="💻 Comando", value=f"`/{command_name}`", inline=True
+            name="💻 Comando", value=_cut(f"`/{command_name}`", 1024), inline=True
         )
         embed.add_field(name="🏷️ Tipo", value=cmd_type, inline=True)
         embed.add_field(
@@ -440,27 +502,48 @@ class LogsCog(commands.Cog):
         )
         embed.add_field(
             name="📝 Argumentos",
-            value=f"```py\n{args_str if args_str else 'Nenhum'}\n```",
+            value=f"```py\n{_cut((args_str or 'Nenhum').replace(chr(96)*3, chr(39)*3), 900)}\n```",
             inline=False,
         )
-        embed.add_field(name="🏰 Servidor", value=guild_info, inline=False)
-        embed.add_field(name="💬 Canal", value=channel_info, inline=True)
+        embed.add_field(name="🏰 Servidor", value=_cut(guild_info, 1024), inline=False)
+        embed.add_field(name="💬 Canal", value=_cut(channel_info, 1024), inline=True)
         embed.add_field(
             name="🔌 Shard", value=f"Shard #{shard_id}", inline=True
         )
         embed.add_field(name="📌 Resultado", value=status, inline=False)
 
-        await target_channel.send(embed=embed)
+        await self._safe_send(target_channel, embed)
 
     @commands.Cog.listener()
     async def on_command_completion(self, ctx: commands.Context):
-        await self.log_command_execution(ctx)
+        try:
+            await self.log_command_execution(ctx)
+        except Exception as e:
+            print(f"[LogsCog] Erro ao logar comando: {e}")
 
     @commands.Cog.listener()
     async def on_command_error(
         self, ctx: commands.Context, error: commands.CommandError
     ):
-        await self.log_command_execution(ctx, error=error)
+        # comando inexistente / sem comando resolvido não é execução de comando
+        if ctx.command is None or isinstance(error, commands.CommandNotFound):
+            return
+        try:
+            await self.log_command_execution(ctx, error=error)
+        except Exception as e:
+            print(f"[LogsCog] Erro ao logar erro de comando: {e}")
+
+    @commands.Cog.listener()
+    async def on_app_command_completion(
+        self, interaction: discord.Interaction, command
+    ):
+        """Slash commands puros (app_commands). Híbridos já passam por on_command_completion."""
+        if isinstance(command, commands.hybrid.HybridAppCommand):
+            return
+        try:
+            await self.log_command_execution(interaction)
+        except Exception as e:
+            print(f"[LogsCog] Erro ao logar slash command: {e}")
 
 
 async def setup(bot: commands.Bot):

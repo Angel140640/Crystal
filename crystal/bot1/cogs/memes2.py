@@ -1,4 +1,3 @@
-from utils.http import sessao_http
 import discord
 from discord import app_commands
 import discord
@@ -7,6 +6,7 @@ from discord.ext import commands
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 import asyncio
 import io
+from utils.http import sessao_http
 import aiohttp
 import re
 import os
@@ -28,7 +28,7 @@ def _liberar_moviepy():
     gc.collect()
 
 
-_SEM_VIDEO = asyncio.Semaphore(1)
+_SEM_VIDEO = asyncio.Semaphore(1)  # só 1 render de vídeo por vez (RAM/CPU)
 
 
 async def obter_bytes_imagem(ctx, member: discord.Member, url: str):

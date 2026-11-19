@@ -40,11 +40,11 @@ let ordem = "desc";
 
 function linhaVip(v) {
   return `<tr>
-    <td>${v.avatar ? `<img src="${v.avatar}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${v.username}</td>
-    <td>${v.user_id}</td>
+    <td>${v.avatar ? `<img src="${esc(v.avatar)}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${esc(v.username)}</td>
+    <td>${esc(v.user_id)}</td>
     <td><span class="badge badge-green">${fmtDuration(v.segundos_restantes)}</span></td>
     <td>${fmtDate(v.premium_until)}</td>
-    <td><button class="btn btn-outline btn-sm" onclick="removerVip(${v.user_id})">Remover</button></td>
+    <td><button class="btn btn-outline btn-sm" onclick="removerVip('${esc(v.user_id)}')">Remover</button></td>
   </tr>`;
 }
 
@@ -85,7 +85,7 @@ setupAutocomplete(
     const data = await getJSON("/api/search/users?q=" + encodeURIComponent(q));
     return data.results || [];
   },
-  (r) => `${r.avatar ? `<img src="${r.avatar}">` : "👤"} ${r.username} <span style="color:var(--text-dim)">(${r.user_id})</span>`,
+  (r) => `${r.avatar ? `<img src="${esc(r.avatar)}">` : "👤"} ${esc(r.username)} <span style="color:var(--text-dim)">(${esc(r.user_id)})</span>`,
   (r) => {
     userSelecionado = r;
     inputBusca.value = r.username;

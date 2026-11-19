@@ -75,7 +75,7 @@ class Eventos(commands.Cog):
         status_list = [
             f" {DEFAULT_PREFIX}crystal | Crystal ★",
             " Desenvolvido por arc4NG3Lane",
-            f" +200 Servidores!"
+            f" A Janja quer me colocar no Vasco 😭"
         ]
 
         activity = discord.ActivityType(name=status_list[self.index])

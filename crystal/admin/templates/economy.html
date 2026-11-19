@@ -37,10 +37,10 @@
 let editandoUserId = null;
 
 function linhaRanking(u, posicao) {
-  return `<tr style="cursor:pointer;" onclick='abrirEdicao(${JSON.stringify(u)})'>
+  return `<tr style="cursor:pointer;" onclick="abrirEdicao(JSON.parse(this.dataset.u))" data-u="${esc(JSON.stringify(u))}">
     <td>#${posicao}</td>
-    <td>${u.avatar ? `<img src="${u.avatar}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${u.username}</td>
-    <td>${u.user_id}</td>
+    <td>${u.avatar ? `<img src="${esc(u.avatar)}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${esc(u.username)}</td>
+    <td>${esc(u.user_id)}</td>
     <td>💎 ${u.wallet.toLocaleString("pt-BR")}</td>
   </tr>`;
 }
@@ -89,7 +89,7 @@ setupAutocomplete(
     const data = await getJSON("/api/economy/search?q=" + encodeURIComponent(q));
     return data.results || [];
   },
-  (r) => `${r.avatar ? `<img src="${r.avatar}">` : "👤"} ${r.username} <span style="color:var(--text-dim)">(${r.user_id}) — 💎 ${r.wallet}</span>`,
+  (r) => `${r.avatar ? `<img src="${esc(r.avatar)}">` : "👤"} ${esc(r.username)} <span style="color:var(--text-dim)">(${esc(r.user_id)}) — 💎 ${esc(r.wallet)}</span>`,
   (r) => {
     inputBusca.value = r.username;
     abrirEdicao(r);

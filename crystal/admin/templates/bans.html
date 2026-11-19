@@ -57,18 +57,18 @@ async function carregarOverview() {
 
 function linhaUser(u) {
   return `<tr>
-    <td>${u.avatar ? `<img src="${u.avatar}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${u.username}</td>
-    <td>${u.user_id}</td>
-    <td><button class="btn btn-green btn-sm" onclick="desbanir('user', ${u.user_id})">Desbanir</button></td>
+    <td>${u.avatar ? `<img src="${esc(u.avatar)}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${esc(u.username)}</td>
+    <td>${esc(u.user_id)}</td>
+    <td><button class="btn btn-green btn-sm" onclick="desbanir('user', '${esc(u.user_id)}')">Desbanir</button></td>
   </tr>`;
 }
 
 function linhaServer(s) {
   return `<tr>
-    <td>${s.name}</td>
-    <td>${s.server_id}</td>
-    <td>${s.member_count ?? "-"}</td>
-    <td><button class="btn btn-green btn-sm" onclick="desbanir('server', ${s.server_id})">Desbanir</button></td>
+    <td>${esc(s.name)}</td>
+    <td>${esc(s.server_id)}</td>
+    <td>${esc(s.member_count ?? "-")}</td>
+    <td><button class="btn btn-green btn-sm" onclick="desbanir('server', '${esc(s.server_id)}')">Desbanir</button></td>
   </tr>`;
 }
 
@@ -112,7 +112,7 @@ document.getElementById("btn-banir").addEventListener("click", async () => {
     toast("Digite um ID numérico válido pra banir.", "erro");
     return;
   }
-  const id = parseInt(raw, 10);
+  const id = raw;  // string: IDs do Discord passam de 2^53 (o painel converte pra int)
   const path = tab === "user" ? "/api/bans/user" : "/api/bans/server";
   const body = tab === "user" ? { user_id: id, action: "ban" } : { server_id: id, action: "ban" };
   const r = await postJSON(path, body);
