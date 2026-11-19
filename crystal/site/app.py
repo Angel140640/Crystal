@@ -685,6 +685,86 @@ def dashboard_guild(guild_id):
 
 
 
+# ─── MARKETPLACE (biblioteca de templates) ───────────────────────────────────
+# /marketplace                      → escolhe o servidor (igual ao /dashboard)
+# /marketplace/servidor/<id>        → biblioteca; "Instalar" aplica o template no servidor
+# O trabalho pesado (instalar/desinstalar) é feito pela API; aqui só proxy + login.
+
+@app.route("/marketplace")
+@require_auth
+def marketplace_home():
+    user = session["user"]
+    r = api_get("/internal/guilds", access_token=session.get("access_token", ""))
+    banido = _ban_message(r)
+    if banido:
+        return banido
+    guilds = r.json().get("guilds", []) if r.status_code == 200 else []
+    return render_template("dashboard.html", user=user, guilds=guilds,
+                           destino="/marketplace/servidor", active_page_override="marketplace")
+
+
+@app.route("/marketplace/servidor/<int:guild_id>")
+@require_auth
+@require_guild_admin
+def marketplace_guild(guild_id):
+    gi = api_get(f"/internal/guild/{guild_id}", access_token=session.get("access_token", ""))
+    banido = _ban_message(gi)
+    if banido:
+        return banido
+    if gi.status_code != 200 or not gi.json().get("ok"):
+        return ("❌ Bot não está neste servidor.", 404)
+    d = gi.json()
+    # só canais de texto/anúncio (0 e 5) servem de destino para os templates
+    canais = [c for c in d.get("channels", []) if c.get("type") in (0, 5, "text", "news", None)]
+    return render_template("marketplace.html", user=session["user"], guild=d["guild"],
+                           channels=canais, roles=d.get("roles", []), active_page="marketplace")
+
+
+def _mkt_user():
+    u = session.get("user") or {}
+    return {"_user_id": u.get("id"), "_user_name": u.get("username")}
+
+
+@app.route("/api/marketplace/<int:guild_id>/templates", methods=["GET"])
+@require_auth
+@require_guild_admin
+def api_marketplace_templates(guild_id):
+    r = requests.get(f"{API_URL}/internal/marketplace/templates",
+                     params={"guild_id": guild_id, "q": request.args.get("q", ""),
+                             "categoria": request.args.get("categoria", ""), "tipo": request.args.get("tipo", "")},
+                     headers=_api_headers(), timeout=15)
+    try:
+        return jsonify(r.json()), r.status_code
+    except ValueError:
+        return jsonify({"error": "Resposta inválida da API."}), 502
+
+
+@app.route("/api/marketplace/<int:guild_id>/install/<slug>", methods=["POST"])
+@require_auth
+@require_guild_admin
+def api_marketplace_install(guild_id, slug):
+    data = request.get_json(force=True, silent=True) or {}
+    corpo = {"vars": data.get("vars") or {}, **_mkt_user()}
+    r = requests.post(f"{API_URL}/internal/guild/{guild_id}/marketplace/install/{slug}", json=corpo,
+                      headers=_api_headers(), timeout=60)
+    try:
+        return jsonify(r.json()), r.status_code
+    except ValueError:
+        return jsonify({"ok": False, "error": "Resposta inválida da API."}), 502
+
+
+@app.route("/api/marketplace/<int:guild_id>/uninstall/<slug>", methods=["POST"])
+@require_auth
+@require_guild_admin
+def api_marketplace_uninstall(guild_id, slug):
+    r = requests.post(f"{API_URL}/internal/guild/{guild_id}/marketplace/uninstall/{slug}", json=_mkt_user(),
+                      headers=_api_headers(), timeout=30)
+    try:
+        return jsonify(r.json()), r.status_code
+    except ValueError:
+        return jsonify({"ok": False, "error": "Resposta inválida da API."}), 502
+
+
 # ─── DASHBOARD API ───────────────────────────────────────────────────────────
 
 
