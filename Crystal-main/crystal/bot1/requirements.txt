@@ -1,0 +1,11 @@
+discord.py
+python-dotenv
+motor
+dnspython
+Pillow
+aiohttp
+chat-exporter
+requests
+moviepy
+segno
+chess

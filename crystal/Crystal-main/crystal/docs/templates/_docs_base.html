@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Crystal Docs{% endblock %}</title>
+    <meta property="og:image" content="https://site.crystalbot.xyz/crystal.png">
+    <link rel="icon" href="/crystal.png">
+    <meta name="description" content="{% block meta_description %}Documentação oficial da Crystal — guias de uso e referência da API.{% endblock %}">
+    <meta name="theme-color" content="#7C3AED">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn-uicons.flaticon.com/2.6.0/uicons-regular-rounded/css/uicons-regular-rounded.css">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary">
+
+    <style>
+        :root {
+            --purple: #8B5CF6;
+            --purple-dark: #7C3AED;
+            --blue: #4F8CFF;
+            --gradient: linear-gradient(135deg, #8B5CF6 0%, #4F8CFF 100%);
+
+            --bg: #0D0A1A;
+            --bg-alt: #14102A;
+            --card-bg: rgba(139, 92, 246, 0.07);
+            --card-border: rgba(139, 92, 246, 0.18);
+            --text: #F1EEFB;
+            --text-muted: #A9A3C4;
+            --nav-bg: rgba(13, 10, 26, 0.75);
+            --input-bg: rgba(139, 92, 246, 0.05);
+            --input-border: rgba(139, 92, 246, 0.15);
+            --code-bg: #14102A;
+        }
+
+        [data-theme="light"] {
+            --bg: #F6F5FD;
+            --bg-alt: #EDEBFA;
+            --card-bg: #FFFFFF;
+            --card-border: rgba(124, 58, 237, 0.15);
+            --text: #201A3B;
+            --text-muted: #5B5478;
+            --nav-bg: rgba(246, 245, 253, 0.8);
+            --input-bg: rgba(124, 58, 237, 0.04);
+            --input-border: rgba(124, 58, 237, 0.18);
+            --code-bg: #EDEBFA;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            transition: background 0.3s ease, color 0.3s ease;
+        }
+
+        a { text-decoration: none; color: inherit; }
+        ul { list-style: none; }
+        i.fi { line-height: 1; }
+        code, pre { font-family: 'JetBrains Mono', monospace; }
+
+        .gradient-text {
+            background: var(--gradient);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+        }
+
+        /* ── NAV ─────────────────────────────────────────────────────── */
+        nav.topbar {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 14px 4%;
+            backdrop-filter: blur(14px);
+            background: var(--nav-bg);
+            border-bottom: 1px solid var(--card-border);
+        }
+
+        .logo {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 900;
+            font-size: 1.15rem;
+        }
+        .logo-img { height: 30px; width: 30px; border-radius: 8px; object-fit: cover; }
+        .logo-badge {
+            font-size: 0.65rem;
+            font-weight: 700;
+            color: var(--purple);
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            padding: 2px 8px;
+            border-radius: 999px;
+            margin-left: 2px;
+        }
+
+        .topbar-right { display: flex; align-items: center; gap: 10px; }
+
+        .top-link {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            padding: 8px 12px;
+            border-radius: 8px;
+        }
+        .top-link:hover { color: var(--purple); }
+        .top-link.active { color: var(--purple); background: rgba(139,92,246,0.1); }
+
+        .theme-toggle, .menu-toggle {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 999px;
+            width: 38px;
+            height: 38px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 1rem;
+            color: var(--purple);
+        }
+        .menu-toggle { display: none; }
+
+        .nav-user { display: flex; align-items: center; gap: 8px; }
+        .nav-avatar { width: 28px; height: 28px; border-radius: 999px; object-fit: cover; }
+        .nav-avatar-default {
+            width: 28px; height: 28px; border-radius: 999px;
+            display: flex; align-items: center; justify-content: center;
+            background: var(--gradient); color: #fff; font-weight: 700; font-size: 0.8rem;
+        }
+
+        .btn-primary {
+            background: var(--gradient);
+            color: #fff;
+            padding: 9px 18px;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 0.85rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .btn-secondary {
+            border: 1px solid var(--card-border);
+            color: var(--text);
+            padding: 9px 18px;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 0.85rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--card-bg);
+        }
+        .btn-secondary:hover { border-color: var(--purple); }
+        .btn-danger {
+            border: 1px solid rgba(248,113,113,0.35);
+            color: #f87171;
+            background: rgba(248,113,113,0.08);
+            padding: 7px 14px;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 0.78rem;
+        }
+        .btn-danger:hover { background: rgba(248,113,113,0.15); }
+
+        /* ── LAYOUT: sidebar + conteúdo ─────────────────────────────────── */
+        .docs-shell {
+            display: flex;
+            max-width: 1320px;
+            margin: 0 auto;
+        }
+
+        .docs-sidebar {
+            width: 260px;
+            flex-shrink: 0;
+            padding: 32px 20px;
+            position: sticky;
+            top: 65px;
+            height: calc(100vh - 65px);
+            overflow-y: auto;
+        }
+
+        .sidebar-section-title {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            color: var(--text-muted);
+            margin: 22px 0 10px;
+            padding: 0 12px;
+        }
+        .sidebar-section-title:first-child { margin-top: 0; }
+
+        .sidebar-link {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 9px 12px;
+            border-radius: 10px;
+            font-size: 0.88rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            margin-bottom: 2px;
+        }
+        .sidebar-link:hover { background: rgba(139,92,246,0.08); color: var(--text); }
+        .sidebar-link.active {
+            background: rgba(139,92,246,0.14);
+            color: var(--purple);
+            font-weight: 700;
+        }
+
+        .docs-main {
+            flex: 1;
+            min-width: 0;
+            padding: 40px 48px 100px;
+        }
+
+        .docs-content {
+            max-width: 760px;
+        }
+
+        /* ── Markdown rendering ──────────────────────────────────────── */
+        .docs-content h1 { font-size: 2rem; font-weight: 900; margin-bottom: 8px; }
+        .docs-content > h1:first-child + p { color: var(--text-muted); font-size: 1.05rem; margin-bottom: 28px; }
+        .docs-content h2 {
+            font-size: 1.35rem; font-weight: 800; margin: 40px 0 14px;
+            padding-top: 14px; border-top: 1px solid var(--card-border);
+        }
+        .docs-content h1 + h2, .docs-content h2:first-child { border-top: none; padding-top: 0; }
+        .docs-content h3 { font-size: 1.08rem; font-weight: 700; margin: 24px 0 10px; }
+        .docs-content p { line-height: 1.75; margin-bottom: 14px; color: var(--text); }
+        .docs-content ul, .docs-content ol { margin: 0 0 16px 22px; line-height: 1.8; }
+        .docs-content li { margin-bottom: 4px; }
+        .docs-content strong { font-weight: 700; }
+        .docs-content a { color: var(--purple); font-weight: 600; border-bottom: 1px solid rgba(139,92,246,0.3); }
+        .docs-content a:hover { border-color: var(--purple); }
+
+        .docs-content code {
+            background: var(--input-bg);
+            border: 1px solid var(--input-border);
+            border-radius: 5px;
+            padding: 2px 6px;
+            font-size: 0.85em;
+            color: var(--purple);
+        }
+
+        .docs-content pre {
+            background: var(--code-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            padding: 18px 20px;
+            overflow-x: auto;
+            margin-bottom: 18px;
+            line-height: 1.6;
+        }
+        .docs-content pre code {
+            background: none;
+            border: none;
+            padding: 0;
+            color: var(--text);
+            font-size: 0.86rem;
+        }
+
+        .docs-content blockquote {
+            border-left: 3px solid var(--purple);
+            background: var(--card-bg);
+            padding: 12px 18px;
+            border-radius: 0 10px 10px 0;
+            margin-bottom: 18px;
+            color: var(--text-muted);
+        }
+        .docs-content blockquote p:last-child { margin-bottom: 0; }
+
+        .docs-content table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 20px;
+            font-size: 0.88rem;
+        }
+        .docs-content th, .docs-content td {
+            text-align: left;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--card-border);
+        }
+        .docs-content th { color: var(--text-muted); font-weight: 700; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.4px; }
+        .docs-content td code { white-space: nowrap; }
+        .docs-content hr { border: none; border-top: 1px solid var(--card-border); margin: 32px 0; }
+
+        /* ── Prev/Next footer nav ───────────────────────────────────── */
+        .docs-pager {
+            display: flex;
+            justify-content: space-between;
+            gap: 16px;
+            margin-top: 56px;
+            padding-top: 24px;
+            border-top: 1px solid var(--card-border);
+        }
+        .pager-link {
+            flex: 1;
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 14px;
+            padding: 16px 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .pager-link:hover { border-color: var(--purple); }
+        .pager-link.next { text-align: right; align-items: flex-end; }
+        .pager-label { font-size: 0.74rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+        .pager-title { font-weight: 700; color: var(--purple); }
+
+        /* ── Mobile sidebar drawer ──────────────────────────────────── */
+        @media (max-width: 980px) {
+            .menu-toggle { display: flex; }
+            .docs-sidebar {
+                position: fixed;
+                top: 0; left: 0; bottom: 0;
+                width: 280px;
+                background: var(--bg-alt);
+                z-index: 300;
+                transform: translateX(-100%);
+                transition: transform 0.3s ease;
+                border-right: 1px solid var(--card-border);
+                padding-top: 80px;
+            }
+            .docs-sidebar.open { transform: translateX(0); }
+            .docs-main { padding: 28px 20px 80px; }
+            .sidebar-overlay {
+                position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+                z-index: 250; opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+            }
+            .sidebar-overlay.open { opacity: 1; pointer-events: auto; }
+        }
+
+        {% block extra_style %}{% endblock %}
+    </style>
+</head>
+<body>
+
+    <nav class="topbar">
+        <div style="display:flex; align-items:center; gap:14px;">
+            <button class="menu-toggle" id="menuToggle" aria-label="Menu"><i class="fi fi-rr-menu-burger"></i></button>
+            <a href="/docs/intro" class="logo">
+                <img src="/crystal.png" class="logo-img" alt="Crystal">
+                Docs <span class="logo-badge">Crystal</span>
+            </a>
+        </div>
+        <div class="topbar-right">
+            <a href="/docs/intro" class="top-link {% if section == 'docs' %}active{% endif %}">Documentação</a>
+            <a href="/docs/devs" class="top-link {% if section == 'devs' %}active{% endif %}">Desenvolvedores</a>
+            <a href="https://site.crystalbot.xyz" class="top-link">Site</a>
+            <button class="theme-toggle" id="themeToggle" aria-label="Alternar tema"><i class="fi fi-rr-moon"></i></button>
+            {% if user %}
+            <a href="/keys" class="nav-user">
+                {% if user.avatar %}
+                <img class="nav-avatar" src="https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png" alt="avatar">
+                {% else %}
+                <div class="nav-avatar-default">{{ user.username[0] }}</div>
+                {% endif %}
+            </a>
+            {% else %}
+            <a href="/login" class="btn-secondary"><i class="fi fi-rr-user"></i> Entrar</a>
+            {% endif %}
+        </div>
+    </nav>
+
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    {% block body %}{% endblock %}
+
+    <script>
+        // Tema claro/escuro
+        const themeToggle = document.getElementById('themeToggle');
+        const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+        let currentTheme = localStorage.getItem('crystal-docs-theme') || (prefersLight ? 'light' : 'dark');
+
+        function applyTheme(theme) {
+            if (theme === 'light') {
+                document.documentElement.setAttribute('data-theme', 'light');
+                themeToggle.innerHTML = '<i class="fi fi-rr-sun"></i>';
+            } else {
+                document.documentElement.removeAttribute('data-theme');
+                themeToggle.innerHTML = '<i class="fi fi-rr-moon"></i>';
+            }
+        }
+        applyTheme(currentTheme);
+        themeToggle.addEventListener('click', () => {
+            currentTheme = currentTheme === 'light' ? 'dark' : 'light';
+            localStorage.setItem('crystal-docs-theme', currentTheme);
+            applyTheme(currentTheme);
+        });
+
+        // Sidebar mobile
+        const menuToggle = document.getElementById('menuToggle');
+        const sidebar = document.querySelector('.docs-sidebar');
+        const overlay = document.getElementById('sidebarOverlay');
+        if (menuToggle && sidebar) {
+            menuToggle.addEventListener('click', () => {
+                sidebar.classList.add('open');
+                overlay.classList.add('open');
+            });
+            overlay.addEventListener('click', () => {
+                sidebar.classList.remove('open');
+                overlay.classList.remove('open');
+            });
+            sidebar.querySelectorAll('a').forEach(a => a.addEventListener('click', () => {
+                sidebar.classList.remove('open');
+                overlay.classList.remove('open');
+            }));
+        }
+    </script>
+
+    {% block extra_script %}{% endblock %}
+</body>
+</html>

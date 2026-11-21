@@ -1,0 +1,102 @@
+{% extends "_base.html" %}
+{% block title %}Sistema — Crystal Admin{% endblock %}
+{% set active = "sistema" %}
+
+{% block content %}
+<h1>Sistema <span class="accent">&amp; status</span></h1>
+
+<div class="panel">
+  <h2>Status dos serviços <span style="font-weight:400;color:var(--text-dim);font-size:13px;">(igual ao <code>*cmdadmin update</code> — status.crystalbot.xyz)</span></h2>
+  <div id="servicos"></div>
+</div>
+
+<div class="panel">
+  <h2>Últimos incidentes</h2>
+  <div id="eventos"></div>
+</div>
+
+<div class="panel">
+  <h2>Desenvolvedores</h2>
+  <div style="display:flex;gap:10px;margin-bottom:14px;">
+    <input type="text" id="novo-dev" placeholder="ID do usuário do Discord" style="max-width:280px;">
+    <button class="btn btn-red" id="add-dev">Adicionar dev</button>
+  </div>
+  <div id="devs"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const ST = {
+  ok:    { emoji: "🟢", texto: "Operacional", badge: "badge-green" },
+  maint: { emoji: "🔵", texto: "Em atualização", badge: "badge-yellow" },
+  warn:  { emoji: "🟡", texto: "Falha detectada", badge: "badge-yellow" },
+  down:  { emoji: "🔴", texto: "Fora do ar", badge: "badge-red" },
+};
+
+async function carregarStatus() {
+  const d = await getJSON("/api/status");
+  if (!d.ok) { document.getElementById("servicos").innerHTML = `<div class="empty-state">Erro (${esc(d.error || "")}).</div>`; return; }
+  document.getElementById("servicos").innerHTML = `<table><thead><tr><th>Serviço</th><th>Status</th><th>Motivo</th><th>Alterar</th></tr></thead><tbody>${
+    d.servicos.map(s => { const st = ST[s.status] || ST.ok; return `<tr>
+      <td><b>${esc(s.nome)}</b><div style="color:var(--text-dim);font-size:12px;">${esc(s.id)}</div></td>
+      <td><span class="badge ${st.badge}">${st.emoji} ${st.texto}</span>${s.since ? `<div style="color:var(--text-dim);font-size:12px;">${fmtDate(s.since)}</div>` : ""}</td>
+      <td>${esc(s.reason || "—")}</td>
+      <td style="white-space:nowrap;">
+        <select data-svc="${esc(s.id)}" style="width:150px;">
+          <option value="ok">🟢 Operacional</option><option value="maint">🔵 Em atualização</option>
+          <option value="warn">🟡 Falha</option><option value="down">🔴 Fora do ar</option>
+        </select>
+        <button class="btn btn-outline btn-sm" data-aplicar="${esc(s.id)}">Aplicar</button></td></tr>`; }).join("")
+  }</tbody></table>`;
+  document.querySelectorAll("select[data-svc]").forEach(sel => {
+    const s = d.servicos.find(x => x.id === sel.dataset.svc); if (s) sel.value = s.status;
+  });
+  document.getElementById("eventos").innerHTML = d.eventos.length
+    ? `<table><thead><tr><th>Serviço</th><th>Status</th><th>Início</th><th>Fim</th><th>Motivo</th></tr></thead><tbody>${
+        d.eventos.map(e => `<tr><td>${esc(e.nome)}</td><td>${(ST[e.status] || ST.ok).emoji}</td><td>${fmtDate(e.started_at)}</td>
+          <td>${e.ended_at ? fmtDate(e.ended_at) : '<span class="badge badge-red">em aberto</span>'}</td><td>${esc(e.reason || "—")}</td></tr>`).join("")
+      }</tbody></table>`
+    : `<div class="empty-state">Nenhum incidente registrado.</div>`;
+}
+
+document.getElementById("servicos").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-aplicar]");
+  if (!b) return;
+  const sid = b.dataset.aplicar;
+  const status = document.querySelector(`select[data-svc="${sid}"]`).value;
+  let reason = "";
+  if (status === "warn" || status === "down") {
+    reason = prompt("Descreva o problema (aparece na página de status):") || "";
+    if (!reason.trim()) return toast("Informe uma descrição.", "erro");
+  }
+  const r = await postJSON("/api/status/set", { service: sid, status, reason });
+  if (r.ok) { toast("Status atualizado"); carregarStatus(); } else toast(r.error || "Falhou", "erro");
+});
+
+async function carregarDevs() {
+  const d = await getJSON("/api/devs");
+  document.getElementById("devs").innerHTML = d.ok && d.devs.length
+    ? `<table><thead><tr><th>Dev</th><th></th></tr></thead><tbody>${
+        d.devs.map(u => `<tr><td>${userCell(u)}</td><td><button class="btn btn-outline btn-sm" data-rm="${esc(u.user_id)}">Remover</button></td></tr>`).join("")
+      }</tbody></table>`
+    : `<div class="empty-state">${d.ok ? "Nenhum dev." : "Erro ao carregar."}</div>`;
+}
+
+document.getElementById("add-dev").addEventListener("click", async () => {
+  const v = document.getElementById("novo-dev").value.trim();
+  if (!/^\d{15,22}$/.test(v)) return toast("ID inválido.", "erro");
+  const r = await postJSON("/api/devs/add", { user_id: v });
+  if (r.ok) { toast("Dev adicionado"); document.getElementById("novo-dev").value = ""; carregarDevs(); } else toast(r.error || "Falhou", "erro");
+});
+document.getElementById("devs").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-rm]");
+  if (!b || !confirm("Remover esse dev do painel e dos comandos de admin?")) return;
+  const r = await postJSON("/api/devs/remove", { user_id: b.dataset.rm });
+  if (r.ok) { toast("Dev removido"); carregarDevs(); } else toast(r.error || "Falhou", "erro");
+});
+
+carregarStatus();
+carregarDevs();
+</script>
+{% endblock %}

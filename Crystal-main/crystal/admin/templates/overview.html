@@ -1,0 +1,47 @@
+{% extends "_base.html" %}
+{% block title %}Visão Geral — Crystal Admin{% endblock %}
+{% set active = "overview" %}
+
+{% block content %}
+<h1>Visão <span class="accent">Geral</span></h1>
+
+<div class="stats-grid" id="stats-grid"><div class="empty-state">Carregando…</div></div>
+
+<h2 style="margin:28px 0 12px;">Hoje no <span class="accent">painel</span></h2>
+<div class="stats-grid" id="stats-extra"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const card = (label, valor, hoje) => `
+  <div class="stat-card">
+    <div class="label">${label}</div>
+    <div class="value">${valor}${hoje !== undefined ? ` <span class="today">${hoje}</span>` : ""}</div>
+  </div>`;
+
+async function carregar() {
+  const [s, x] = await Promise.all([getJSON("/api/overview"), getJSON("/api/overview/extra")]);
+
+  if (s.ok) {
+    document.getElementById("stats-grid").innerHTML =
+      card("Comandos executados", fmtNum(s.comandos_total), `+${fmtNum(s.comandos_hoje)} hoje`) +
+      card("Usuários", fmtNum(s.usuarios_total), `+${fmtNum(s.usuarios_hoje)} hoje`) +
+      card("Servidores", fmtNum(s.servidores_total), `+${fmtNum(s.servidores_hoje)} hoje`);
+  } else {
+    document.getElementById("stats-grid").innerHTML = `<div class="empty-state">Não consegui carregar (${esc(s.error || "erro")}).</div>`;
+  }
+
+  if (x.ok) {
+    document.getElementById("stats-extra").innerHTML =
+      card("🎁 Daily resgatados hoje", fmtNum(x.daily_hoje)) +
+      card("🗳️ Votos no top.gg", fmtNum(x.votos_total), `+${fmtNum(x.votos_hoje)} hoje`) +
+      card("👑 VIPs ativos", fmtNum(x.vips_ativos)) +
+      card("🛍️ Instalações no Marketplace", fmtNum(x.instalacoes), `${fmtNum(x.templates)} templates`) +
+      card("⚠️ Comandos com erro hoje", fmtNum(x.comandos_erro_hoje)) +
+      card("🌐 Alterações via dashboard hoje", fmtNum(x.dashboard_hoje)) +
+      card("🛠️ Devs", fmtNum(x.devs));
+  }
+}
+carregar();
+</script>
+{% endblock %}

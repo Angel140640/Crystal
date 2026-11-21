@@ -1,0 +1,318 @@
+{% extends "_base.html" %}
+
+{% set active_page = 'comandos' %}
+{% block title %}My commands Crystal{% endblock %}
+
+{% block extra_style %}
+        /* ── COMANDOS PAGE ───────────────────────────── */
+        .cmd-page { max-width: 1200px; margin: 0 auto; padding: 4rem 1.5rem 4rem; }
+
+        .cmd-header { text-align: center; margin-bottom: 3rem; }
+        .cmd-header .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--card-bg);
+            color: var(--purple);
+            border: 1px solid var(--card-border);
+            border-radius: 999px;
+            font-size: .75rem;
+            font-weight: 600;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            padding: .4rem 1rem;
+            margin-bottom: 1rem;
+        }
+        .cmd-header h1 { font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 900; margin-bottom: .75rem; }
+        .cmd-header p { color: var(--text-muted); font-size: 1.05rem; line-height: 1.6; }
+
+        /* ── SEARCH ──────────────────────────────────── */
+        .cmd-search-wrap {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 2rem;
+        }
+        .cmd-search-box {
+            position: relative;
+            width: 100%;
+            max-width: 480px;
+        }
+        .cmd-search-box i {
+            position: absolute;
+            left: 16px; top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-muted);
+            font-size: 0.95rem;
+        }
+        .cmd-search {
+            width: 100%;
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 999px;
+            padding: .75rem 1.2rem .75rem 2.6rem;
+            color: var(--text);
+            font-size: .95rem;
+            outline: none;
+            transition: border-color .2s;
+        }
+        .cmd-search::placeholder { color: var(--text-muted); }
+        .cmd-search:focus { border-color: var(--purple); }
+
+        /* ── FILTER TABS ─────────────────────────────── */
+        .cmd-filter {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .5rem;
+            justify-content: center;
+            margin-bottom: 3rem;
+        }
+        .filter-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 999px;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: .82rem;
+            font-weight: 500;
+            padding: .5rem 1.1rem;
+            transition: all .2s;
+        }
+        .filter-btn:hover { color: var(--purple); border-color: var(--purple); }
+        .filter-btn.active { background: var(--gradient); color: #fff; border-color: transparent; font-weight: 600; }
+
+        /* ── SECTIONS ────────────────────────────────── */
+        .cmd-section { margin-bottom: 3rem; }
+        .cmd-section-title {
+            display: flex;
+            align-items: center;
+            gap: .75rem;
+            margin-bottom: 1.25rem;
+            padding-bottom: .75rem;
+            border-bottom: 1px solid var(--card-border);
+        }
+        .cmd-section-icon {
+            width: 2.2rem; height: 2.2rem;
+            display: flex; align-items: center; justify-content: center;
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            color: var(--purple);
+            border-radius: 10px;
+            font-size: 1rem;
+        }
+        .cmd-section-title h2 { font-size: 1.15rem; font-weight: 700; color: var(--text); }
+        .cmd-count {
+            margin-left: auto;
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            color: var(--purple);
+            border-radius: 999px;
+            font-size: .72rem;
+            font-weight: 600;
+            padding: .25rem .8rem;
+        }
+
+        /* ── GRID ────────────────────────────────────── */
+        .cmd-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+            gap: 1rem;
+        }
+
+        /* ── CARD ────────────────────────────────────── */
+        .cmd-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 14px;
+            padding: 1.1rem 1.25rem;
+            transition: all .2s;
+            cursor: default;
+        }
+        .cmd-card:hover {
+            border-color: var(--purple);
+            transform: translateY(-2px);
+        }
+        .cmd-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; flex-wrap: wrap; }
+        .cmd-name {
+            font-family: 'Fira Code', 'Courier New', monospace;
+            font-size: .88rem;
+            font-weight: 600;
+            color: var(--purple);
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 6px;
+            padding: .15rem .5rem;
+            white-space: nowrap;
+        }
+        .cmd-badge-premium {
+            display: inline-flex; align-items: center; gap: 4px;
+            font-size: .65rem;
+            font-weight: 700;
+            color: #f59e0b;
+            background: rgba(245,158,11,.12);
+            border: 1px solid rgba(245,158,11,.25);
+            border-radius: 999px;
+            padding: .15rem .5rem;
+            white-space: nowrap;
+        }
+        .cmd-badge-admin {
+            display: inline-flex; align-items: center; gap: 4px;
+            font-size: .65rem;
+            font-weight: 700;
+            color: #ef4444;
+            background: rgba(239,68,68,.1);
+            border: 1px solid rgba(239,68,68,.2);
+            border-radius: 999px;
+            padding: .15rem .5rem;
+            white-space: nowrap;
+        }
+        .cmd-desc { font-size: .84rem; color: var(--text-muted); margin-bottom: .75rem; line-height: 1.5; }
+        .cmd-usage {
+            display: flex;
+            align-items: center;
+            gap: .5rem;
+            flex-wrap: wrap;
+        }
+        .cmd-usage-label { font-size: .68rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; }
+        .cmd-usage code {
+            font-family: 'Fira Code', 'Courier New', monospace;
+            font-size: .78rem;
+            color: var(--blue);
+            background: rgba(79,140,255,.08);
+            border-radius: 5px;
+            padding: .15rem .45rem;
+        }
+        .cmd-aliases { font-size: .72rem; color: var(--text-muted); margin-top: .4rem; }
+
+        /* ── LEGENDA ─────────────────────────────────── */
+        .cmd-legend {
+            display: flex;
+            gap: 1rem;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin-bottom: 2rem;
+            font-size: .78rem;
+            color: var(--text-muted);
+        }
+        .cmd-legend span { display: flex; align-items: center; gap: .4rem; }
+
+        /* ── EMPTY STATE ─────────────────────────────── */
+        .cmd-empty { text-align: center; color: var(--text-muted); padding: 3rem; display: none; }
+        .cmd-empty.visible { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+        .cmd-empty i { font-size: 1.8rem; color: var(--purple); }
+{% endblock %}
+
+{% block content %}
+    <div class="cmd-page">
+
+        <div class="cmd-header">
+            <div class="badge"><i class="fi fi-rr-book-alt"></i> <span data-i18n="cmds.badge">Referência Completa</span></div>
+            <h1 data-i18n="cmds.title">Todos os <span class="gradient-text">Comandos</span></h1>
+            <p data-i18n="cmds.desc">Explore todos os comandos da Crystal, organizados por categoria.<br>Use <strong>/</strong> ou o prefixo <strong>*</strong> para executar qualquer comando.</p>
+        </div>
+
+        <div class="cmd-legend">
+            <span><span class="cmd-badge-premium"><i class="fi fi-rr-crown"></i> Premium</span> <span data-i18n="cmds.legend.premium">Exclusivo para assinantes</span></span>
+            <span><span class="cmd-badge-admin"><i class="fi fi-rr-shield-check"></i> Admin</span> <span data-i18n="cmds.legend.admin">Requer permissão de Admin</span></span>
+        </div>
+
+        <div class="cmd-search-wrap">
+            <div class="cmd-search-box">
+                <i class="fi fi-rr-search"></i>
+                <input type="text" class="cmd-search" id="searchInput" placeholder="Buscar comando por nome ou descrição..." data-i18n-ph="cmds.search">
+            </div>
+        </div>
+
+        <div class="cmd-filter">
+            <button class="filter-btn active" data-cat="all"><i class="fi fi-rr-globe"></i> <span data-i18n="cmds.all">Todos</span></button>
+            {% for key, cat in categorias.items() %}
+            <button class="filter-btn" data-cat="{{ key }}">{{ cat.icone }} {{ cat.nome }}</button>
+            {% endfor %}
+        </div>
+
+        <div class="cmd-empty" id="emptyState">
+            <i class="fi fi-rr-search-alt"></i>
+            <span data-i18n="cmds.empty">Nenhum comando encontrado para essa busca.</span>
+        </div>
+
+        {% for key, cat in categorias.items() %}
+        <div class="cmd-section" data-cat="{{ key }}">
+            <div class="cmd-section-title">
+                <span class="cmd-section-icon">{{ cat.icone }}</span>
+                <h2>{{ cat.nome }}</h2>
+                <span class="cmd-count">{{ cat.comandos|length }} comando{{ 's' if cat.comandos|length != 1 else '' }}</span>
+            </div>
+            <div class="cmd-grid">
+                {% for cmd in cat.comandos %}
+                <div class="cmd-card">
+                    <div class="cmd-card-top">
+                        <span class="cmd-name">/{{ cmd.name }}</span>
+                        {% if cmd.admin %}<span class="cmd-badge-admin"><i class="fi fi-rr-shield-check"></i> Admin</span>{% endif %}
+                        {% if cmd.premium %}<span class="cmd-badge-premium"><i class="fi fi-rr-crown"></i> Premium</span>{% endif %}
+                    </div>
+                    <p class="cmd-desc">{{ cmd.description }}</p>
+                    <div class="cmd-usage"><span class="cmd-usage-label" data-i18n="cmds.usage">Uso</span><code>{{ cmd.usage }}</code></div>
+                    {% if cmd.aliases %}<div class="cmd-aliases">Aliases: {{ cmd.aliases|join(', ') }}</div>{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+
+    </div>
+
+{% endblock %}
+
+{% block extra_script %}
+    <script>
+        const filterBtns = document.querySelectorAll('.filter-btn');
+        const sections = document.querySelectorAll('.cmd-section');
+        const emptyState = document.getElementById('emptyState');
+
+        filterBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                filterBtns.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                const cat = btn.dataset.cat;
+                let anyVisible = false;
+                sections.forEach(s => {
+                    const match = cat === 'all' || s.dataset.cat === cat;
+                    s.style.display = match ? '' : 'none';
+                    if (match) anyVisible = true;
+                });
+                emptyState.classList.toggle('visible', !anyVisible);
+            });
+        });
+
+        const searchInput = document.getElementById('searchInput');
+        searchInput.addEventListener('input', () => {
+            const query = searchInput.value.toLowerCase().trim();
+
+            filterBtns.forEach(b => b.classList.remove('active'));
+            filterBtns[0].classList.add('active');
+
+            if (!query) {
+                sections.forEach(s => s.style.display = '');
+                emptyState.classList.remove('visible');
+                return;
+            }
+
+            let anyVisible = false;
+            sections.forEach(section => {
+                const cards = section.querySelectorAll('.cmd-card');
+                let sectionHasMatch = false;
+                cards.forEach(card => {
+                    const text = card.textContent.toLowerCase();
+                    const matches = text.includes(query);
+                    card.style.display = matches ? '' : 'none';
+                    if (matches) sectionHasMatch = true;
+                });
+                section.style.display = sectionHasMatch ? '' : 'none';
+                if (sectionHasMatch) anyVisible = true;
+            });
+            emptyState.classList.toggle('visible', !anyVisible);
+        });
+    </script>
+{% endblock %}

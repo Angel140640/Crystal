@@ -1,0 +1,58 @@
+{% extends "_docs_base.html" %}
+
+{% block title %}{{ title }} | Crystal Docs{% endblock %}
+{% block meta_description %}{{ description }}{% endblock %}
+
+{% block body %}
+<div class="docs-shell">
+    <aside class="docs-sidebar">
+        <div class="sidebar-section-title">📘 Documentação</div>
+        {% for p in docs_nav %}
+        <a href="/docs/{{ p.slug }}" class="sidebar-link {% if current_slug == p.slug %}active{% endif %}">
+            <span>{{ p.icon }}</span> {{ p.title }}
+        </a>
+        {% endfor %}
+
+        <div class="sidebar-section-title">🛠️ Desenvolvedores</div>
+        {% for p in devs_nav %}
+        <a href="/docs/{{ p.slug }}" class="sidebar-link {% if current_slug == p.slug %}active{% endif %}">
+            <span>{{ p.icon }}</span> {{ p.title }}
+        </a>
+        {% endfor %}
+
+        <div class="sidebar-section-title">💠 Crystal Codes</div>
+        {% for p in crystal_codes_nav %}
+        <a href="/docs/{{ p.slug }}" class="sidebar-link {% if current_slug == p.slug %}active{% endif %}">
+            <span>{{ p.icon }}</span> {{ p.title }}
+        </a>
+        {% endfor %}
+
+        <div class="sidebar-section-title">🔑 Sua conta</div>
+        <a href="/keys" class="sidebar-link"><span>🔑</span> Crystal Keys</a>
+    </aside>
+
+    <main class="docs-main">
+        <div class="docs-content">
+            {{ content_html | safe }}
+
+            <div class="docs-pager">
+                {% if prev_page %}
+                <a href="/docs/{{ prev_page.slug }}" class="pager-link prev">
+                    <span class="pager-label">‹ Anterior</span>
+                    <span class="pager-title">{{ prev_page.icon }} {{ prev_page.title }}</span>
+                </a>
+                {% else %}
+                <div></div>
+                {% endif %}
+
+                {% if next_page %}
+                <a href="/docs/{{ next_page.slug }}" class="pager-link next">
+                    <span class="pager-label">Próximo ›</span>
+                    <span class="pager-title">{{ next_page.icon }} {{ next_page.title }}</span>
+                </a>
+                {% endif %}
+            </div>
+        </div>
+    </main>
+</div>
+{% endblock %}

@@ -1,0 +1,240 @@
+{% extends "_docs_base.html" %}
+ 
+{% block title %}Crystal Keys | Crystal Docs{% endblock %}
+{% block meta_description %}Gerencie suas chaves de acesso à API pública da Crystal.{% endblock %}
+ 
+{% block extra_style %}
+        .keys-shell { max-width: 760px; margin: 0 auto; padding: 48px 20px 100px; }
+        .keys-header { margin-bottom: 32px; }
+        .keys-header h1 { font-size: 1.9rem; font-weight: 900; margin-bottom: 8px; }
+        .keys-header p { color: var(--text-muted); line-height: 1.6; }
+        .keys-header code {
+            background: var(--input-bg); border: 1px solid var(--input-border);
+            border-radius: 5px; padding: 2px 6px; color: var(--purple); font-size: 0.85em;
+        }
+ 
+        .keys-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 16px;
+            padding: 24px;
+            margin-bottom: 20px;
+        }
+        .keys-card-header {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 16px;
+        }
+        .keys-card-header h2 { font-size: 1.1rem; font-weight: 800; }
+ 
+        .key-item {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 14px;
+            padding: 14px 16px;
+            background: var(--input-bg);
+            border: 1px solid var(--input-border);
+            border-radius: 12px;
+            margin-bottom: 10px;
+        }
+        .key-item-info { min-width: 0; }
+        .key-item-name { font-weight: 700; margin-bottom: 2px; }
+        .key-item-meta { font-size: 0.78rem; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; }
+        .key-item-stats { font-size: 0.74rem; color: var(--text-muted); margin-top: 4px; }
+ 
+        .no-keys { text-align: center; padding: 30px 10px; color: var(--text-muted); }
+        .no-keys-icon { font-size: 2rem; margin-bottom: 10px; }
+ 
+        .new-key-form { display: flex; gap: 10px; margin-top: 6px; }
+        .new-key-form input {
+            flex: 1;
+            background: var(--input-bg);
+            border: 1px solid var(--input-border);
+            border-radius: 10px;
+            padding: 10px 14px;
+            color: var(--text);
+            font-family: inherit;
+            font-size: 0.9rem;
+        }
+        .new-key-form input:focus { outline: none; border-color: var(--purple); }
+ 
+        .reveal-box {
+            background: var(--input-bg);
+            border: 1px dashed var(--purple);
+            border-radius: 12px;
+            padding: 18px;
+            margin-top: 16px;
+            display: none;
+        }
+        .reveal-box.show { display: block; }
+        .reveal-box-label { font-size: 0.78rem; color: var(--text-muted); margin-bottom: 8px; }
+        .reveal-key-row { display: flex; gap: 8px; align-items: center; }
+        .reveal-key-value {
+            flex: 1;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            color: var(--purple);
+            background: var(--code-bg);
+            border-radius: 8px;
+            padding: 10px 12px;
+            word-break: break-all;
+        }
+        .reveal-warning { font-size: 0.78rem; color: #f59e0b; margin-top: 10px; }
+ 
+        .login-prompt {
+            text-align: center; padding: 60px 20px;
+        }
+        .login-prompt-icon { font-size: 2.6rem; margin-bottom: 14px; }
+        .login-prompt h2 { margin-bottom: 8px; }
+        .login-prompt p { color: var(--text-muted); margin-bottom: 22px; }
+ 
+        .toast {
+            position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+            background: var(--bg-alt); border: 1px solid var(--card-border);
+            padding: 12px 22px; border-radius: 999px; font-size: 0.85rem; font-weight: 600;
+            opacity: 0; pointer-events: none; transition: all 0.25s ease; z-index: 999;
+        }
+        .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+{% endblock %}
+ 
+{% block body %}
+<div class="keys-shell">
+    <div class="keys-header">
+        <h1>🔑 Crystal Keys</h1>
+        <p>
+            Chaves pessoais para autenticar na API pública da Crystal
+            (<code>api.crystalbot.xyz/v1</code>). Veja como usá-las na
+            <a href="/docs/devs/autenticacao" style="color:var(--purple); font-weight:600;">documentação de autenticação</a>.
+        </p>
+    </div>
+ 
+    <div class="keys-card">
+        <div class="keys-card-header">
+            <h2>Suas chaves ({{ keys|length }}/5)</h2>
+        </div>
+ 
+        <div id="keysList">
+            {% if keys %}
+                {% for k in keys %}
+                <div class="key-item" data-key-id="{{ k.id }}">
+                    <div class="key-item-info">
+                        <div class="key-item-name">{{ k.name }}</div>
+                        <div class="key-item-meta">{{ k.prefix }}</div>
+                        <div class="key-item-stats">
+                            {{ k.requests_count }} requisições
+                            {% if k.last_used_at %}· último uso recente{% else %}· nunca usada{% endif %}
+                        </div>
+                    </div>
+                    <button class="btn-danger" onclick="revokeKey('{{ k.id }}')">Revogar</button>
+                </div>
+                {% endfor %}
+            {% else %}
+                <div class="no-keys" id="noKeysMsg">
+                    <div class="no-keys-icon">🗝️</div>
+                    <p>Você ainda não tem nenhuma Crystal Key.</p>
+                </div>
+            {% endif %}
+        </div>
+ 
+        {% if keys|length < 5 %}
+        <div class="new-key-form">
+            <input type="text" id="newKeyName" placeholder="Nome da chave (ex: Meu bot de testes)" maxlength="60">
+            <button class="btn-primary" onclick="createKey()">+ Nova Key</button>
+        </div>
+        {% else %}
+        <p style="font-size:0.82rem; color:var(--text-muted); margin-top:10px;">Limite de 5 chaves ativas atingido. Revogue uma para criar outra.</p>
+        {% endif %}
+ 
+        <div class="reveal-box" id="revealBox">
+            <div class="reveal-box-label">Sua nova Crystal Key (copie agora — ela não será mostrada de novo):</div>
+            <div class="reveal-key-row">
+                <div class="reveal-key-value" id="revealKeyValue"></div>
+                <button class="btn-secondary" onclick="copyKey()">Copiar</button>
+            </div>
+            <div class="reveal-warning">⚠️ Guarde em um lugar seguro. Se perder, revogue e gere outra.</div>
+        </div>
+    </div>
+</div>
+ 
+<div class="toast" id="toast"></div>
+{% endblock %}
+ 
+{% block extra_script %}
+<script>
+function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2500);
+}
+ 
+async function createKey() {
+    const nameInput = document.getElementById('newKeyName');
+    const name = nameInput.value.trim() || 'Minha Key';
+ 
+    try {
+        const r = await fetch('/api/keys/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+        });
+        const data = await r.json();
+        if (!data.ok) {
+            showToast('❌ ' + (data.error || 'Erro ao criar chave'));
+            return;
+        }
+ 
+        const box = document.getElementById('revealBox');
+        document.getElementById('revealKeyValue').textContent = data.key;
+        box.classList.add('show');
+        nameInput.value = '';
+ 
+        const noKeysMsg = document.getElementById('noKeysMsg');
+        if (noKeysMsg) noKeysMsg.remove();
+ 
+        const list = document.getElementById('keysList');
+        const item = document.createElement('div');
+        item.className = 'key-item';
+        item.dataset.keyId = data.id;
+        item.innerHTML = `
+            <div class="key-item-info">
+                <div class="key-item-name">${data.name}</div>
+                <div class="key-item-meta">${data.key.slice(0, 12)}…</div>
+                <div class="key-item-stats">0 requisições · nunca usada</div>
+            </div>
+            <button class="btn-danger" onclick="revokeKey('${data.id}')">Revogar</button>
+        `;
+        list.appendChild(item);
+ 
+        showToast('✅ Chave criada com sucesso!');
+        // Sem reload automático — a chave crua no reveal-box só é mostrada
+        // uma vez, e a pessoa precisa de tempo pra copiá-la. A lista já foi
+        // atualizada acima manualmente, sem precisar recarregar a página.
+    } catch (e) {
+        showToast('❌ Falha na requisição.');
+    }
+}
+ 
+function copyKey() {
+    const val = document.getElementById('revealKeyValue').textContent;
+    navigator.clipboard.writeText(val)
+        .then(() => showToast('📋 Chave copiada!'))
+        .catch(() => showToast('⚠️ Não foi possível copiar automaticamente — selecione e copie manualmente.'));
+}
+ 
+async function revokeKey(keyId) {
+    if (!confirm('Revogar esta chave? Qualquer integração usando ela vai parar de funcionar imediatamente.')) return;
+    try {
+        const r = await fetch(`/api/keys/${keyId}/revoke`, { method: 'POST' });
+        const data = await r.json();
+        if (data.ok) {
+            document.querySelector(`[data-key-id="${keyId}"]`).remove();
+            showToast('✅ Chave revogada.');
+        } else {
+            showToast('❌ ' + (data.error || 'Erro ao revogar.'));
+        }
+    } catch (e) {
+        showToast('❌ Falha na requisição.');
+    }
+}
+</script>
+{% endblock %}
+

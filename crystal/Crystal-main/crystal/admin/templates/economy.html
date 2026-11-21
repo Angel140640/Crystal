@@ -1,0 +1,101 @@
+{% extends "_base.html" %}
+{% block title %}Economia — Crystal Admin{% endblock %}
+{% set active = "economy" %}
+
+{% block content %}
+<h1>Economia <span class="accent">(Rubis)</span></h1>
+
+<div class="panel">
+  <div class="search-wrap">
+    <input type="text" id="busca-economy" placeholder="Pesquisar usuário por ID ou nome...">
+    <div class="suggestions" id="sugestoes-economy"></div>
+  </div>
+
+  <div id="edit-box" class="panel" style="display:none; background:var(--bg-panel-2); margin-top:16px;">
+    <h2 id="edit-nome">Editando</h2>
+    <p style="color:var(--text-dim);">Carteira atual: <b id="edit-wallet">0</b> 💎</p>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <select id="edit-modo" style="max-width:160px;">
+        <option value="adicionar">Adicionar</option>
+        <option value="remover">Remover</option>
+        <option value="sobrepor">Sobrepor</option>
+      </select>
+      <input type="number" id="edit-quantidade" placeholder="Quantidade" style="max-width:160px;">
+      <button class="btn btn-red btn-sm" id="btn-salvar-economy">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>🏆 Usuários mais ricos</h2>
+  <div id="ranking-lista"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let editandoUserId = null;
+
+function linhaRanking(u, posicao) {
+  return `<tr style="cursor:pointer;" onclick="abrirEdicao(JSON.parse(this.dataset.u))" data-u="${esc(JSON.stringify(u))}">
+    <td>#${posicao}</td>
+    <td>${u.avatar ? `<img src="${esc(u.avatar)}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${esc(u.username)}</td>
+    <td>${esc(u.user_id)}</td>
+    <td>💎 ${u.wallet.toLocaleString("pt-BR")}</td>
+  </tr>`;
+}
+
+async function carregarRanking() {
+  const data = await getJSON("/api/economy/top");
+  const ranking = data.ranking || [];
+  document.getElementById("ranking-lista").innerHTML = ranking.length
+    ? `<table><thead><tr><th>#</th><th>Usuário</th><th>ID</th><th>Rubis</th></tr></thead><tbody>${ranking.map(linhaRanking).join("")}</tbody></table>`
+    : `<div class="empty-state">Nenhum usuário na economia ainda.</div>`;
+}
+
+function abrirEdicao(u) {
+  editandoUserId = u.user_id;
+  document.getElementById("edit-box").style.display = "block";
+  document.getElementById("edit-nome").textContent = `Editando ${u.username} (${u.user_id})`;
+  document.getElementById("edit-wallet").textContent = u.wallet.toLocaleString("pt-BR");
+}
+
+document.getElementById("btn-salvar-economy").addEventListener("click", async () => {
+  if (!editandoUserId) return;
+  const modo = document.getElementById("edit-modo").value;
+  const quantidade = parseInt(document.getElementById("edit-quantidade").value || "0", 10);
+  if (!quantidade || quantidade < 0) {
+    toast("Digite uma quantidade válida.", "erro");
+    return;
+  }
+  const r = await postJSON("/api/economy/edit", { user_id: editandoUserId, modo, quantidade });
+  if (r.ok) {
+    toast(`Carteira atualizada: ${r.wallet} 💎`);
+    document.getElementById("edit-wallet").textContent = r.wallet.toLocaleString("pt-BR");
+    document.getElementById("edit-quantidade").value = "";
+    carregarRanking();
+  } else {
+    toast(r.error || "Erro ao editar.", "erro");
+  }
+});
+
+const inputBusca = document.getElementById("busca-economy");
+const boxSugestoes = document.getElementById("sugestoes-economy");
+
+setupAutocomplete(
+  inputBusca,
+  boxSugestoes,
+  async (q) => {
+    const data = await getJSON("/api/economy/search?q=" + encodeURIComponent(q));
+    return data.results || [];
+  },
+  (r) => `${r.avatar ? `<img src="${esc(r.avatar)}">` : "👤"} ${esc(r.username)} <span style="color:var(--text-dim)">(${esc(r.user_id)}) — 💎 ${esc(r.wallet)}</span>`,
+  (r) => {
+    inputBusca.value = r.username;
+    abrirEdicao(r);
+  }
+);
+
+carregarRanking();
+</script>
+{% endblock %}

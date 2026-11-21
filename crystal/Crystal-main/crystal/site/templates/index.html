@@ -1,0 +1,639 @@
+{% extends "_base.html" %}
+
+{% set active_page = 'home' %}
+{% block title %}Crystal Bot | by arc4NG3Lane{% endblock %}
+
+{% block extra_style %}
+        /* HERO */
+        .hero {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            padding: 110px 8% 130px;
+            overflow: hidden;
+        }
+        .hero-glow {
+            position: absolute;
+            top: -200px; left: 50%;
+            transform: translateX(-50%);
+            width: 700px; height: 700px;
+            background: radial-gradient(circle, rgba(139,92,246,0.35), transparent 70%);
+            filter: blur(40px);
+            z-index: 0;
+        }
+        .hero-content { position: relative; z-index: 1; max-width: 680px; }
+        .hero h1 { font-size: 3.2rem; font-weight: 900; line-height: 1.1; margin-bottom: 20px; }
+        .hero-desc { color: var(--text-muted); font-size: 1.05rem; margin-bottom: 32px; line-height: 1.6; }
+        .hero-buttons { display: flex; gap: 16px; justify-content: center; }
+
+        /* STATS */
+        .stats-section { padding: 40px 8% 80px; }
+        .stats-inner {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+        }
+        .stat-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 18px;
+            padding: 30px;
+            text-align: center;
+        }
+        .stat-icon { font-size: 1.6rem; margin-bottom: 8px; color: var(--purple); }
+        .stat-number { font-size: 2rem; font-weight: 900; }
+        .stat-card p { color: var(--text-muted); font-size: 0.9rem; margin-top: 4px; }
+
+        /* FEATURES */
+        .features-section { padding: 60px 8% 100px; }
+        .section-header { text-align: center; max-width: 600px; margin: 0 auto 50px; }
+        .section-header h2 { font-size: 2.2rem; font-weight: 900; margin-bottom: 12px; }
+        .section-header p { color: var(--text-muted); }
+
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 20px;
+        }
+        .feature-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 18px;
+            padding: 28px;
+            transition: transform 0.25s ease, border-color 0.25s ease;
+        }
+        .feature-card:hover {
+            transform: translateY(-6px);
+            border-color: var(--purple);
+        }
+        .feature-icon { font-size: 1.6rem; margin-bottom: 12px; color: var(--purple); }
+        .feature-card h3 { font-size: 1.05rem; margin-bottom: 8px; }
+        .feature-card p { color: var(--text-muted); font-size: 0.88rem; line-height: 1.5; }
+
+        /* MASCOTE */
+        .hero-mascot {
+            position: relative;
+            z-index: 1;
+            width: min(360px, 78vw);
+            height: auto;
+            margin-top: 46px;
+            filter: drop-shadow(0 18px 30px rgba(139, 92, 246, 0.35));
+            animation: mascot-float 5s ease-in-out infinite;
+        }
+        @keyframes mascot-float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        /* DEMO — exemplos de comandos (janela estilo Discord) */
+        .demo-section { padding: 40px 8% 100px; }
+        .demo-tabs {
+            display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+            max-width: 760px; margin: 0 auto 22px;
+        }
+        .demo-tab {
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 10px 18px; border-radius: 999px;
+            background: var(--card-bg); border: 1px solid var(--card-border);
+            color: var(--text-muted); font: inherit; font-size: 0.9rem; font-weight: 600;
+            cursor: pointer; transition: border-color .2s, color .2s, background .2s;
+        }
+        .demo-tab i { color: var(--purple); }
+        .demo-tab:hover { border-color: var(--purple); color: var(--text); }
+        .demo-tab.active { background: var(--gradient); border-color: transparent; color: #fff; }
+        .demo-tab.active i { color: #fff; }
+
+        .dc-window {
+            max-width: 760px; margin: 0 auto;
+            background: #313338; color: #dbdee1;
+            border: 1px solid rgba(139, 92, 246, 0.25);
+            border-radius: 18px; overflow: hidden;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255,255,255,0.02);
+            font-family: 'Inter', sans-serif; text-align: left;
+        }
+        .dc-head {
+            display: flex; align-items: center; gap: 10px;
+            padding: 16px 22px; background: #2b2d31; border-bottom: 1px solid #1e1f22;
+            font-weight: 700; color: #f2f3f5;
+        }
+        .dc-head .dc-hash { color: #80848e; font-size: 1.3rem; font-weight: 500; }
+        .dc-head .dc-sub { margin-left: auto; color: #949ba4; font-size: 0.8rem; font-weight: 500; }
+        .dc-body { padding: 18px 22px 22px; min-height: 250px; }
+        .dc-panel { display: none; }
+        .dc-panel.active { display: block; }
+        .dc-panel.active .dc-msg { animation: dc-in .45s ease both; }
+        .dc-panel.active .dc-msg:nth-child(2) { animation-delay: .35s; }
+        @keyframes dc-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        @media (prefers-reduced-motion: reduce) {
+            .dc-panel.active .dc-msg, .hero-mascot { animation: none; }
+        }
+        .dc-msg { display: flex; gap: 14px; padding: 8px 0; }
+        .dc-avatar {
+            flex: 0 0 42px; width: 42px; height: 42px; border-radius: 50%; object-fit: cover;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; color: #fff; font-size: 1rem;
+        }
+        .dc-av-a { background: linear-gradient(135deg, #f97316, #ef4444); }
+        .dc-av-b { background: linear-gradient(135deg, #10b981, #0ea5e9); }
+        .dc-main { min-width: 0; flex: 1; }
+        .dc-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+        .dc-name { font-weight: 600; color: #f2f3f5; }
+        .dc-bot { background: #5865f2; color: #fff; font-size: 0.62rem; font-weight: 700; padding: 2px 6px; border-radius: 4px; letter-spacing: .02em; }
+        .dc-time { color: #949ba4; font-size: 0.75rem; }
+        .dc-cmdline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; line-height: 1.9; }
+        .dc-pill { background: #4752c4; color: #fff; font-weight: 600; padding: 3px 10px; border-radius: 6px; font-size: 0.9rem; }
+        .dc-arg { color: #949ba4; font-size: 0.9rem; }
+        .dc-mention { background: rgba(88, 101, 242, 0.3); color: #c9cdfb; padding: 1px 6px; border-radius: 4px; font-weight: 500; }
+        .dc-val { color: #f2f3f5; font-weight: 600; }
+        .dc-embed {
+            position: relative; max-width: 460px;
+            background: #2b2d31; border-left: 4px solid var(--c, #a78bfa);
+            border-radius: 4px 8px 8px 4px; padding: 12px 16px 14px;
+        }
+        .dc-embed-title { font-weight: 700; color: #f2f3f5; font-size: 1rem; margin-bottom: 6px; }
+        .dc-embed-desc { color: #dbdee1; font-size: 0.92rem; line-height: 1.5; }
+        .dc-embed-desc strong { color: #fff; }
+        .dc-embed-foot { margin-top: 10px; color: #949ba4; font-size: 0.75rem; }
+        .dc-field { margin-top: 10px; }
+        .dc-field-name { font-weight: 700; font-size: 0.85rem; color: #f2f3f5; }
+        .dc-field-val { font-size: 0.9rem; color: #dbdee1; }
+        .dc-field-val code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-size: 0.8rem; }
+        .dc-thumb { position: absolute; top: 12px; right: 12px; width: 54px; height: 54px; border-radius: 8px; }
+        .dc-btn {
+            display: inline-flex; align-items: center; gap: 8px; margin-top: 10px;
+            background: #4e5058; color: #fff; padding: 7px 14px; border-radius: 8px;
+            font-size: 0.85rem; font-weight: 600;
+        }
+        .dc-btn i { font-size: 0.8rem; opacity: .8; }
+        .dc-text { color: #dbdee1; font-size: 1rem; line-height: 1.5; }
+        .dc-subtext { color: #949ba4; font-size: 0.75rem; margin-top: 2px; }
+        .dc-removed .dc-avatar, .dc-removed .dc-name, .dc-removed .dc-text { opacity: .55; }
+        .dc-removed .dc-text { text-decoration: line-through; text-decoration-color: rgba(237,66,69,.7); }
+        .dc-tag { color: #ed4245; font-size: 0.72rem; font-weight: 600; }
+        .dc-sep { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; color: #949ba4; font-size: 0.75rem; font-weight: 600; }
+        .dc-sep::before, .dc-sep::after { content: ""; flex: 1; height: 1px; background: #3f4147; }
+        .dc-code { margin: 6px 0 8px; background: #1e1f22; border-radius: 6px; padding: 10px 12px; color: #dbdee1; font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
+        .dc-embed-desc code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-size: 0.8rem; }
+        .dc-slot { display: flex; justify-content: center; align-items: center; gap: 18px; margin: 8px 0 10px; padding: 12px 10px; background: #1e1f22; border: 3px double #80848e; border-radius: 6px; font-size: 1.5rem; }
+        .dc-slot i { font-style: normal; color: #80848e; font-size: 1.1rem; }
+        .dc-fields { display: flex; flex-wrap: wrap; gap: 6px 26px; margin-top: 10px; }
+        .dc-fields .dc-field { margin-top: 0; }
+        .dc-btn-green { background: #248046; }
+        .dc-body { max-height: 540px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #1e1f22 transparent; }
+        .dc-av-v { background: linear-gradient(135deg, #5865f2, #8b5cf6); }
+        .dc-input { display: flex; gap: 10px; padding: 12px 16px 16px; background: #313338; }
+        .dc-input input {
+            flex: 1; min-width: 0; background: #383a40; border: 1px solid transparent; color: #dbdee1;
+            border-radius: 10px; padding: 12px 14px; font: inherit; font-size: 0.95rem; outline: none;
+        }
+        .dc-input input::placeholder { color: #80848e; }
+        .dc-input input:focus { border-color: #5865f2; }
+        .dc-send { flex: 0 0 44px; border: 0; border-radius: 10px; background: #5865f2; color: #fff; font-size: 1rem; cursor: pointer; }
+        .dc-send:hover { background: #4752c4; }
+        .dc-chips { max-width: 760px; margin: 14px auto 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+        .dc-chips button {
+            background: var(--card-bg); border: 1px solid var(--card-border); color: var(--text-muted);
+            border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        }
+        .dc-chips button:hover { border-color: var(--purple); color: var(--purple); }
+        .demo-hint { text-align: center; color: var(--text-muted); font-size: 0.85rem; margin-top: 12px; }
+        .dc-text code { background: #1e1f22; padding: 1px 5px; border-radius: 4px; font-size: 0.85rem; }
+        .dc-typing { display: inline-flex; gap: 4px; padding: 6px 0; }
+        .dc-typing i { width: 7px; height: 7px; border-radius: 50%; background: #949ba4; animation: dc-dot 1s infinite ease-in-out; }
+        .dc-typing i:nth-child(2) { animation-delay: .15s; } .dc-typing i:nth-child(3) { animation-delay: .3s; }
+        @keyframes dc-dot { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
+        #liveLog .dc-msg { animation: dc-in .35s ease both; }
+        .dc-thumb-img { position: absolute; top: 12px; right: 12px; width: 54px; height: 54px; border-radius: 50%; object-fit: cover; }
+        .demo-note { text-align: center; color: var(--text-muted); font-size: 0.85rem; margin-top: 18px; }
+
+        /* CTA FINAL */
+        .cta-section { padding: 10px 8% 110px; }
+        .cta-card {
+            position: relative; overflow: hidden; max-width: 960px; margin: 0 auto;
+            display: flex; align-items: center; justify-content: space-between; gap: 30px;
+            background: var(--card-bg); border: 1px solid var(--card-border);
+            border-radius: 28px; padding: 44px 48px;
+        }
+        .cta-card::before {
+            content: ""; position: absolute; width: 420px; height: 420px; right: -120px; top: -160px;
+            background: radial-gradient(circle, rgba(139,92,246,0.3), transparent 70%); pointer-events: none;
+        }
+        .cta-text { position: relative; max-width: 460px; }
+        .cta-text h2 { font-size: 2rem; font-weight: 900; line-height: 1.15; margin-bottom: 12px; }
+        .cta-text p { color: var(--text-muted); line-height: 1.6; margin-bottom: 24px; }
+        .cta-mascot { position: relative; width: min(300px, 42%); height: auto; filter: drop-shadow(0 14px 24px rgba(139,92,246,0.3)); }
+
+        @media (max-width: 900px) {
+            .hero { flex-direction: column; text-align: center; padding: 70px 6% 60px; }
+            .hero-content { max-width: 100%; }
+            .hero-buttons { justify-content: center; }
+            .stats-inner { grid-template-columns: 1fr; }
+            .features-grid { grid-template-columns: repeat(2, 1fr); }
+            .cta-card { flex-direction: column-reverse; text-align: center; padding: 36px 26px; }
+            .cta-mascot { width: min(260px, 70%); }
+            .demo-section { padding: 30px 5% 80px; }
+        }
+        @media (max-width: 480px) {
+            .dc-body { padding: 14px 14px 18px; }
+            .dc-avatar { flex-basis: 36px; width: 36px; height: 36px; }
+            .dc-thumb { display: none; }
+            .hero h1 { font-size: 2.3rem; }
+            .features-grid { grid-template-columns: 1fr; }
+        }
+{% endblock %}
+
+{% block content %}
+    {% macro bot_av() %}<img class="dc-avatar" src="{{ perfis.bot.avatar }}" alt="{{ perfis.bot.name }}" onerror="this.onerror=null;this.src='/crystal.png'">{% endmacro %}
+    {% macro dev_av() %}{% if perfis.dev.avatar %}<img class="dc-avatar" src="{{ perfis.dev.avatar }}" alt="{{ perfis.dev.name }}" onerror="this.onerror=null;this.style.visibility='hidden'">{% else %}<div class="dc-avatar dc-av-b">{{ perfis.dev.name[:1]|upper }}</div>{% endif %}{% endmacro %}
+    <section id="home" class="hero">
+        <div class="hero-glow"></div>
+        <div class="hero-content">
+            <div class="badge"><i class="fi fi-rr-sparkles"></i> <span data-i18n="hero.badge">Bot para Discord</span></div>
+            <h1 data-i18n="hero.title">Conheça a <span class="gradient-text">Crystal</span></h1>
+            <p class="hero-desc" data-i18n="hero.desc">
+                Um bot completo focado em <strong>diversão</strong>, <strong>economia</strong> e <strong>comunidade</strong> para o seu servidor Discord.
+            </p>
+            <div class="hero-buttons">
+                <a href="https://discord.com/oauth2/authorize?client_id=1467485433289248952" class="btn-primary"><i class="fi fi-rr-gift"></i> <span data-i18n="btn.add">Adicionar ao Discord</span></a>
+                <a href="#features" class="btn-secondary"><i class="fi fi-rr-apps"></i> <span data-i18n="hero.features">Ver Recursos</span></a>
+            </div>
+        </div>
+        <img class="hero-mascot" src="/static/images/mascote.png" alt="Mascote da Crystal deitada com um sorrisinho" width="900" height="508" data-i18n-alt="hero.mascot_alt">
+    </section>
+
+    <section id="stats" class="stats-section">
+        <div class="stats-inner">
+            <div class="stat-card">
+                <div class="stat-icon"><i class="fi fi-rr-users"></i></div>
+                <h3 class="stat-number">{{ users }}</h3>
+                <p data-i18n="stats.users">Usuários</p>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon"><i class="fi fi-rr-globe"></i></div>
+                <h3 class="stat-number">{{ servers }}</h3>
+                <p data-i18n="stats.servers">Servidores</p>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon"><i class="fi fi-rr-terminal"></i></div>
+                <h3 class="stat-number">{{ commands }}</h3>
+                <p data-i18n="stats.commands">Comandos</p>
+            </div>
+        </div>
+    </section>
+
+    <section id="features" class="features-section">
+        <div class="section-header">
+            <div class="badge"><i class="fi fi-rr-apps"></i> <span data-i18n="feat.badge">Recursos</span></div>
+            <h2 data-i18n="feat.title">Tudo que você precisa <span class="gradient-text">em um só bot</span></h2>
+            <p data-i18n="feat.desc">A Crystal reúne os melhores recursos para tornar seu servidor único.</p>
+        </div>
+        <div class="features-grid">
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-gem"></i></div>
+                <h3 data-i18n="feat.1.t">Economia com Rubis</h3>
+                <p data-i18n="feat.1.d">Sistema completo com banco, daily, trabalho, mineração e muito mais.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-dice"></i></div>
+                <h3 data-i18n="feat.2.t">Cassino</h3>
+                <p data-i18n="feat.2.d">Apostas e jogos de sorte para deixar o servidor animado.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-star"></i></div>
+                <h3 data-i18n="feat.3.t">Sistema de XP</h3>
+                <p data-i18n="feat.3.d">Recompense os membros mais ativos com níveis e cargos automáticos.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-ticket"></i></div>
+                <h3 data-i18n="feat.4.t">Tickets de Suporte</h3>
+                <p data-i18n="feat.4.d">Abra tickets com um clique para atendimento privado e organizado.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-shield-check"></i></div>
+                <h3 data-i18n="feat.5.t">Moderação</h3>
+                <p data-i18n="feat.5.d">Ferramentas completas para manter seu servidor seguro e organizado.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-gifts"></i></div>
+                <h3 data-i18n="feat.6.t">Sorteios</h3>
+                <p data-i18n="feat.6.d">Crie sorteios facilmente e engaje sua comunidade.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-door-open"></i></div>
+                <h3 data-i18n="feat.7.t">Entrada e Saída</h3>
+                <p data-i18n="feat.7.d">Crie e configure sistema de entradas e saídas no seu servidor.</p>
+            </div>
+            <div class="feature-card">
+                <div class="feature-icon"><i class="fi fi-rr-add"></i></div>
+                <h3 data-i18n="feat.8.t">E muito mais!</h3>
+                <p data-i18n="feat.8.d">Veja e use todas as funcionalidades do bot para melhorar em 1000% seu servidor.</p>
+            </div>
+        </div>
+    </section>
+
+    <section id="demo" class="demo-section">
+        <div class="section-header">
+            <div class="badge"><i class="fi fi-rr-terminal"></i> <span data-i18n="demo.badge">Exemplos</span></div>
+            <h2 data-i18n="demo.title">Veja a Crystal <span class="gradient-text">em ação</span></h2>
+            <p data-i18n="demo.desc">Alguns comandos de exemplo, do jeito que aparecem no seu servidor.</p>
+        </div>
+
+        <div class="demo-tabs" role="tablist">
+            <button type="button" class="demo-tab active" role="tab" data-demo="iamod"><i class="fi fi-rr-shield-check"></i> <span data-i18n="demo.tab.iamod">IA Moderação</span></button>
+            <button type="button" class="demo-tab" role="tab" data-demo="slot"><i class="fi fi-rr-dice"></i> <span data-i18n="demo.tab.slot">Cassino</span></button>
+            <button type="button" class="demo-tab" role="tab" data-demo="giveaway"><i class="fi fi-rr-gifts"></i> <span data-i18n="demo.tab.giveaway">Sorteios</span></button>
+            <button type="button" class="demo-tab" role="tab" data-demo="translate"><i class="fi fi-rr-language"></i> <span data-i18n="demo.tab.translate">Tradução</span></button>
+            <button type="button" class="demo-tab" role="tab" data-demo="live"><i class="fi fi-rr-keyboard"></i> <span data-i18n="demo.tab.live">Teste você mesmo</span></button>
+        </div>
+
+        <div class="dc-window" aria-label="Exemplo de conversa no Discord" data-i18n-aria="demo.aria">
+            <div class="dc-head">
+                <span class="dc-hash">#</span> chat-geral
+                <span class="dc-sub">Crystal • bot</span>
+            </div>
+            <div class="dc-body">
+
+                <!-- Moderação por IA (automática) -->
+                <div class="dc-panel active" id="demo-iamod">
+                    <div class="dc-msg dc-removed">
+                        <div class="dc-avatar dc-av-a">V</div>
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">Visitante</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span><span class="dc-tag" data-i18n="demo.iamod.removed">🗑️ removida pela IA</span></div>
+                            <div class="dc-text" data-i18n="demo.iamod.spam">Ganhe Nitro grátis! 🎁 Entra no meu servidor: discord.gg/nitro-gratis</div>
+                        </div>
+                    </div>
+                    <div class="dc-msg">
+                        {{ bot_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-text" data-i18n="demo.iamod.warn">⚠️ <span class="dc-mention">@Visitante</span>, sua mensagem foi removida pela moderação de IA.<br><strong>Motivo:</strong> Divulgação de convite / spam<br><strong>Status:</strong> 1º aviso — próximos avisos resultarão em punição maior</div>
+                        </div>
+                    </div>
+                    <div class="dc-sep"><span># logs-moderação</span></div>
+                    <div class="dc-msg">
+                        {{ bot_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-embed" style="--c:#ed4245">
+                                <div class="dc-embed-title" data-i18n="demo.iamod.log.title">🤖 Moderação por IA</div>
+                                <div class="dc-embed-desc" data-i18n="demo.iamod.log.desc"><strong>Usuário:</strong> <span class="dc-mention">@Visitante</span> (<code>482915730164</code>)<br><strong>Canal:</strong> <span class="dc-mention">#chat-geral</span><br><strong>Motivo:</strong> Divulgação de convite / spam<br><strong>Avisos totais:</strong> 1/3<br><strong>Ação:</strong> silenciado por 60 minutos<br><strong>Conteúdo removido:</strong> Ganhe Nitro grátis! 🎁 Entra no meu servidor: discord.gg/nitro-gratis</div>
+                                <div class="dc-embed-foot">Crystal IA Mod</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- /cassino slot -->
+                <div class="dc-panel" id="demo-slot">
+                    <div class="dc-msg">
+                        {{ dev_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.dev.name }}</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-cmdline"><span class="dc-pill">/cassino slot</span><span class="dc-arg">aposta:</span><span class="dc-val">1000</span></div>
+                        </div>
+                    </div>
+                    <div class="dc-msg">
+                        {{ bot_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-embed" style="--c:#f1c40f">
+                                <div class="dc-embed-title" data-i18n="demo.slot.title">🎰 Caça-Níquel Crystal</div>
+                                <div class="dc-slot"><span>💎</span><i>|</i><span>💎</span><i>|</i><span>💎</span></div>
+                                <div class="dc-embed-desc" data-i18n="demo.slot.win">🎉 <strong>JACKPOT! 3 iguais!</strong> <strong>+3,600 💎</strong></div>
+                                <div class="dc-embed-foot" data-i18n="demo.slot.foot">2 iguais = +900 💎 │ 3 iguais = +3,600 💎 │ A casa retém 10%</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Sorteios -->
+                <div class="dc-panel" id="demo-giveaway">
+                    <div class="dc-msg">
+                        {{ bot_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-embed" style="--c:#57f287">
+                                <div class="dc-embed-title" data-i18n="demo.giveaway.title">🎁 Sorteio de 100.000 💎 Rubis</div>
+                                <div class="dc-embed-desc" data-i18n="demo.giveaway.desc">Clique no botão abaixo para participar. Boa sorte a todos!</div>
+                                <div class="dc-fields">
+                                    <div class="dc-field"><div class="dc-field-name" data-i18n="demo.giveaway.winners">🏆 Vencedores</div><div class="dc-field-val">3</div></div>
+                                    <div class="dc-field"><div class="dc-field-name" data-i18n="demo.giveaway.ends">⏰ Termina em</div><div class="dc-field-val" data-i18n="demo.giveaway.ends_v">em 2 horas</div></div>
+                                    <div class="dc-field"><div class="dc-field-name" data-i18n="demo.giveaway.channel">📢 Canal</div><div class="dc-field-val"><span class="dc-mention">#sorteios</span></div></div>
+                                </div>
+                            </div>
+                            <span class="dc-btn dc-btn-green" data-i18n="demo.giveaway.btn">🎉 Participar</span>
+                        </div>
+                    </div>
+                    <div class="dc-msg">
+                        {{ dev_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.dev.name }}</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-text" data-i18n="demo.giveaway.nina">Participei! Quero muito esses rubis 🤞</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Teste você mesmo (chat ao vivo) -->
+                <div class="dc-panel" id="demo-live">
+                    <div id="liveLog">
+                        <div class="dc-msg">
+                            {{ bot_av() }}
+                            <div class="dc-main">
+                                <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span></div>
+                                <div class="dc-text" data-i18n="demo.live.welcome">👋 Oi! Este é um chat de demonstração. Digite <code>/ajuda</code> para ver o que dá pra testar.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- /mensagem traduzir -->
+                <div class="dc-panel" id="demo-translate">
+                    <div class="dc-msg">
+                        {{ dev_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.dev.name }}</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-cmdline">
+                                <span class="dc-pill">/mensagem traduzir</span>
+                                <span class="dc-arg">linguagem:</span><span class="dc-val">Japonês</span>
+                                <span class="dc-arg">texto:</span><span class="dc-val">Bom dia, pessoal!</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dc-msg">
+                        {{ bot_av() }}
+                        <div class="dc-main">
+                            <div class="dc-meta"><span class="dc-name">{{ perfis.bot.name }}</span><span class="dc-bot">BOT</span><span class="dc-time" data-i18n="demo.time">hoje às 20:41</span></div>
+                            <div class="dc-text" lang="ja">おはようございます、みなさん！</div>
+                            <div class="dc-subtext">🌐 → Japanese</div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+            <form class="dc-input" id="demoForm" autocomplete="off">
+                <input id="demoInput" type="text" maxlength="200" spellcheck="false" placeholder="Mensagem para #chat-geral" data-i18n-ph="demo.input_ph" aria-label="Mensagem para #chat-geral" data-i18n-aria="demo.input_ph">
+                <button type="submit" class="dc-send" aria-label="Enviar">➤</button>
+            </form>
+        </div>
+        <div class="dc-chips" id="demoChips">
+            <button type="button" data-cmd="/ajuda">/ajuda</button>
+            <button type="button" data-cmd="/rubis trabalhar">/rubis trabalhar</button>
+            <button type="button" data-cmd="/cassino slot 1000">/cassino slot 1000</button>
+            <button type="button" data-cmd="/mod kick @Visitante spam">/mod kick @Visitante spam</button>
+            <button type="button" data-cmd="/mensagem traduzir inglês bom dia">/mensagem traduzir inglês bom dia</button>
+            <button type="button" data-cmd="/info">/info</button>
+            <button type="button" data-cmd="Entra no meu servidor: discord.gg/golpe">discord.gg/golpe</button>
+        </div>
+        <p class="demo-hint" data-i18n="demo.hint">Digite um comando começando com <strong>/</strong> — ou mande um link e veja a moderação por IA agir.</p>
+        <p class="demo-note" data-i18n="demo.note">Use <strong>/</strong> ou o prefixo do servidor. Veja a lista completa na página de <a href="/comandos" style="color:var(--purple);text-decoration:underline;">Comandos</a>.</p>
+    </section>
+
+    <section id="cta" class="cta-section">
+        <div class="cta-card">
+            <div class="cta-text">
+                <h2 data-i18n="cta.title">Pronto para deixar seu servidor <span class="gradient-text">mais vivo?</span></h2>
+                <p data-i18n="cta.desc">Adicione a Crystal em poucos cliques e comece a usar economia, moderação, tickets e muito mais.</p>
+                <a href="https://discord.com/oauth2/authorize?client_id=1467485433289248952" class="btn-primary"><i class="fi fi-rr-gift"></i> <span data-i18n="btn.add">Adicionar ao Discord</span></a>
+            </div>
+            <img class="cta-mascot" src="/static/images/mascote.png" alt="Mascote da Crystal" width="900" height="508" loading="lazy" data-i18n-alt="cta.mascot_alt">
+        </div>
+    </section>
+
+{% endblock %}
+
+{% block extra_script %}
+    <script>
+        // Os termos e a política agora têm página própria: links antigos (/#termos, /#privacidade) continuam funcionando.
+        if (location.hash === '#termos') location.replace('/termos');
+        if (location.hash === '#privacidade') location.replace('/privacidade');
+
+        // Exemplos de comandos (abas)
+        (function () {
+            const tabs = document.querySelectorAll('.demo-tab');
+            const panels = document.querySelectorAll('.dc-panel');
+            tabs.forEach(tab => tab.addEventListener('click', () => {
+                tabs.forEach(t => t.classList.toggle('active', t === tab));
+                panels.forEach(p => p.classList.toggle('active', p.id === 'demo-' + tab.dataset.demo));
+            }));
+        })();
+
+        // Chat interativo (simulado, 100% no navegador)
+        window.CRYSTAL_PERFIS = {{ perfis|tojson }};
+        (function () {
+            const P = window.CRYSTAL_PERFIS || {};
+            const bot = P.bot || {name: 'Crystal ★', avatar: '/crystal.png'};
+            const dev = P.dev || {name: 'arc4NG3Lane', avatar: ''};
+            const form = document.getElementById('demoForm'), input = document.getElementById('demoInput');
+            const log = document.getElementById('liveLog'), body = document.querySelector('.dc-body');
+            if (!form || !log) return;
+            const lang = () => (window.crystalI18n && window.crystalI18n.get && window.crystalI18n.get()) || 'pt';
+            const T = (o) => o[lang()] || o.pt;
+            const esc = (t) => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+            const md = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+            const rnd = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+            let rubis = 1000;
+
+            function avatar(p, cls) {
+                const src = p.avatar ? esc(p.avatar) : '';
+                if (src) return '<img class="dc-avatar" src="' + src + '" alt="" onerror="this.onerror=null;this.src=\'/crystal.png\'">';
+                return '<div class="dc-avatar ' + cls + '">' + esc((p.name || '?').charAt(0).toUpperCase()) + '</div>';
+            }
+            function add(p, html, isBot, cls) {
+                const d = document.createElement('div');
+                d.className = 'dc-msg';
+                d.innerHTML = avatar(p, cls || 'dc-av-v') + '<div class="dc-main"><div class="dc-meta"><span class="dc-name">' + esc(p.name) +
+                    '</span>' + (isBot ? '<span class="dc-bot">BOT</span>' : '') + '</div><div class="dc-text">' + html + '</div></div>';
+                log.appendChild(d); body.scrollTop = body.scrollHeight; return d;
+            }
+            const visitor = {name: 'Visitante', avatar: ''};
+
+            const L = {
+                help: {pt: '**Comandos para testar:**\n`/rubis trabalhar` · `/rubis saldo`\n`/cassino slot <valor>`\n`/mod kick @user motivo` · `/mod ban @user motivo`\n`/mensagem traduzir <idioma> <texto>`\n`/info` · `/ping`\nOu envie um link de convite para ver a moderação por IA.',
+                       en: '**Commands to try:**\n`/rubis trabalhar` · `/rubis saldo`\n`/cassino slot <amount>`\n`/mod kick @user reason` · `/mod ban @user reason`\n`/mensagem traduzir <language> <text>`\n`/info` · `/ping`\nOr send an invite link to see AI moderation.',
+                       es: '**Comandos para probar:**\n`/rubis trabalhar` · `/rubis saldo`\n`/cassino slot <valor>`\n`/mod kick @user motivo` · `/mod ban @user motivo`\n`/mensagem traduzir <idioma> <texto>`\n`/info` · `/ping`\nO envía un enlace de invitación para ver la moderación por IA.'},
+                unknown: {pt: 'Comando não encontrado. Digite `/ajuda`.', en: 'Command not found. Type `/help`.', es: 'Comando no encontrado. Escribe `/ayuda`.'},
+                work: (v) => ({pt: '💼 Você trabalhou e ganhou **' + v + '** rubis! Saldo: **' + rubis + '**', en: '💼 You worked and earned **' + v + '** rubies! Balance: **' + rubis + '**', es: '💼 ¡Trabajaste y ganaste **' + v + '** rubíes! Saldo: **' + rubis + '**'}),
+                bal: () => ({pt: '💎 Seu saldo: **' + rubis + '** rubis.', en: '💎 Your balance: **' + rubis + '** rubies.', es: '💎 Tu saldo: **' + rubis + '** rubíes.'}),
+                nofunds: {pt: '❌ Saldo insuficiente.', en: '❌ Insufficient balance.', es: '❌ Saldo insuficiente.'},
+                badamt: {pt: '❌ Informe um valor válido. Ex: `/cassino slot 100`', en: '❌ Enter a valid amount. E.g. `/cassino slot 100`', es: '❌ Indica un valor válido. Ej: `/cassino slot 100`'},
+                ping: () => ({pt: '🏓 Pong! **' + rnd(18, 45) + 'ms**', en: '🏓 Pong! **' + rnd(18, 45) + 'ms**', es: '🏓 ¡Pong! **' + rnd(18, 45) + 'ms**'}),
+                info: {pt: 'ℹ️ **' + esc(bot.name) + '** — moderação, economia, XP, sorteios, tradução e muito mais. Desenvolvido por **' + esc(dev.name) + '**.',
+                       en: 'ℹ️ **' + esc(bot.name) + '** — moderation, economy, XP, giveaways, translation and more. Built by **' + esc(dev.name) + '**.',
+                       es: 'ℹ️ **' + esc(bot.name) + '** — moderación, economía, XP, sorteos, traducción y más. Creado por **' + esc(dev.name) + '**.'},
+                mod: (a, u, r) => ({pt: '🔨 **' + u + '** foi ' + (a === 'ban' ? 'banido' : 'expulso') + '. Motivo: ' + r, en: '🔨 **' + u + '** was ' + (a === 'ban' ? 'banned' : 'kicked') + '. Reason: ' + r, es: '🔨 **' + u + '** fue ' + (a === 'ban' ? 'baneado' : 'expulsado') + '. Motivo: ' + r}),
+                modusage: {pt: '❌ Uso: `/mod kick @user motivo`', en: '❌ Usage: `/mod kick @user reason`', es: '❌ Uso: `/mod kick @user motivo`'},
+                aimod: {pt: '🛡️ **Moderação por IA:** mensagem de <@Visitante> removida — *divulgação de convite não autorizada*. Aviso enviado.', en: '🛡️ **AI moderation:** message from <@Visitor> removed — *unauthorized invite advertising*. Warning sent.', es: '🛡️ **Moderación por IA:** mensaje de <@Visitante> eliminado — *publicidad de invitaciones no autorizada*. Aviso enviado.'},
+                trusage: {pt: '❌ Uso: `/mensagem traduzir <idioma> <texto>`', en: '❌ Usage: `/mensagem traduzir <language> <text>`', es: '❌ Uso: `/mensagem traduzir <idioma> <texto>`'}
+            };
+            const TR = {
+                'bom dia': {en: 'Good morning', es: 'Buenos días', fr: 'Bonjour', de: 'Guten Morgen', it: 'Buongiorno', ja: 'おはようございます'},
+                'obrigado': {en: 'Thank you', es: 'Gracias', fr: 'Merci', de: 'Danke', it: 'Grazie', ja: 'ありがとう'},
+                'olá': {en: 'Hello', es: 'Hola', fr: 'Bonjour', de: 'Hallo', it: 'Ciao', ja: 'こんにちは'},
+                'boa noite': {en: 'Good night', es: 'Buenas noches', fr: 'Bonne nuit', de: 'Gute Nacht', it: 'Buonanotte', ja: 'おやすみなさい'}
+            };
+            const LN = {'inglês': 'en', 'ingles': 'en', 'english': 'en', 'inglés': 'en', 'espanhol': 'es', 'español': 'es', 'spanish': 'es', 'francês': 'fr', 'frances': 'fr', 'french': 'fr', 'francés': 'fr', 'alemão': 'de', 'german': 'de', 'alemán': 'de', 'italiano': 'it', 'italian': 'it', 'japonês': 'ja', 'japanese': 'ja', 'japonés': 'ja'};
+
+            function reply(raw) {
+                const t = raw.trim(), low = t.toLowerCase();
+                if (/discord\.gg\/|discord\.com\/invite\//.test(low)) return T(L.aimod);
+                if (t[0] !== '/') return null;
+                const parts = t.slice(1).split(/\s+/), cmd = parts[0].toLowerCase(), a = parts.slice(1);
+                if (cmd === 'ajuda' || cmd === 'help') return T(L.help);
+                if (cmd === 'ping') return T(L.ping());
+                if (cmd === 'info') return T(L.info);
+                if (cmd === 'rubis') {
+                    const s = (a[0] || '').toLowerCase();
+                    if (s === 'trabalhar') { const v = rnd(120, 480); rubis += v; return T(L.work(v)); }
+                    if (s === 'saldo') return T(L.bal());
+                    return T(L.unknown);
+                }
+                if (cmd === 'cassino') {
+                    if ((a[0] || '').toLowerCase() !== 'slot') return T(L.unknown);
+                    const v = parseInt(a[1], 10);
+                    if (!v || v < 1) return T(L.badamt);
+                    if (v > rubis) return T(L.nofunds);
+                    const sy = ['💎', '🍒', '🍋', '⭐', '7️⃣'], r = [0, 0, 0].map(() => sy[rnd(0, 4)]);
+                    const win = r[0] === r[1] && r[1] === r[2], two = !win && (r[0] === r[1] || r[1] === r[2] || r[0] === r[2]);
+                    const delta = win ? v * 4 : two ? v : -v; rubis += delta;
+                    const line = r.join(' ');
+                    const msg = win ? {pt: '🎉 **JACKPOT!** +' + delta, en: '🎉 **JACKPOT!** +' + delta, es: '🎉 **¡JACKPOT!** +' + delta}
+                        : two ? {pt: '✨ Quase! Você recuperou a aposta (+' + delta + ').', en: '✨ Close! You got your bet back (+' + delta + ').', es: '✨ ¡Casi! Recuperaste tu apuesta (+' + delta + ').'}
+                        : {pt: '😢 Você perdeu **' + v + '** rubis.', en: '😢 You lost **' + v + '** rubies.', es: '😢 Perdiste **' + v + '** rubíes.'};
+                    return '<div class="dc-slot">' + line + '</div>' + T(msg) + '<br>' + T(L.bal());
+                }
+                if (cmd === 'mod') {
+                    const act = (a[0] || '').toLowerCase();
+                    if ((act !== 'kick' && act !== 'ban') || !a[1]) return T(L.modusage);
+                    return T(L.mod(act, a[1].replace(/^@/, '@'), a.slice(2).join(' ') || '—'));
+                }
+                if (cmd === 'mensagem') {
+                    if ((a[0] || '').toLowerCase() !== 'traduzir' || a.length < 3) return T(L.trusage);
+                    const code = LN[a[1].toLowerCase()] || a[1].toLowerCase(), txt = a.slice(2).join(' ');
+                    const hit = TR[txt.toLowerCase()];
+                    const out = hit && hit[code] ? hit[code] : '…';
+                    return '🌐 **' + a[1] + '**\n' + out;
+                }
+                return T(L.unknown);
+            }
+            function renderBot(r) { return r.indexOf('<div class="dc-slot">') === 0 ? r.replace(/<br>/g, '<br>') : md(r); }
+
+            function send(text) {
+                text = text.trim(); if (!text) return;
+                const tab = document.querySelector('.demo-tab[data-demo="live"]'); if (tab) tab.click();
+                add(dev, md(text), false, 'dc-av-v');
+                const r = reply(text);
+                if (r === null) return;
+                const typing = add(bot, '<span class="dc-typing"><i></i><i></i><i></i></span>', true);
+                setTimeout(() => {
+                    typing.querySelector('.dc-text').innerHTML = r.indexOf('<div class="dc-slot">') === 0 ? r.replace(/\n/g, '<br>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>') : md(r).replace(/&lt;@(\w+)&gt;/g, '@$1');
+                    body.scrollTop = body.scrollHeight;
+                }, rnd(450, 900));
+            }
+            form.addEventListener('submit', (e) => { e.preventDefault(); const v = input.value; input.value = ''; send(v); });
+            document.querySelectorAll('#demoChips button').forEach(b => b.addEventListener('click', () => send(b.dataset.cmd)));
+        })();
+    </script>
+{% endblock %}

@@ -5,3 +5,6 @@ __pycache__/
 *.service
 setup_crystal.sh
 setup_nginx.sh
+.env
+.env.*
+!.env.example

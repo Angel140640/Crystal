@@ -1,0 +1,115 @@
+{% extends "_base.html" %}
+
+{% set active_page = active_page_override|default('dashboard') %}
+{% set destino = destino|default('/dashboard') %}
+{% set modo_mkt = (destino != '/dashboard') %}
+{% block title %}{{ 'Marketplace' if modo_mkt else 'Dashboard' }} | Crystal Bot{% endblock %}
+
+{% block extra_style %}
+        .nav-user { display: flex; align-items: center; gap: 10px; margin-right: 4px; }
+        .nav-avatar { width: 32px; height: 32px; border-radius: 999px; object-fit: cover; }
+        .nav-avatar-default {
+            display: flex; align-items: center; justify-content: center;
+            background: var(--gradient); color: #fff; font-weight: 700; font-size: 0.9rem;
+        }
+        .nav-username { font-size: 0.88rem; font-weight: 600; color: var(--text); }
+        .nav-logout { font-size: 0.8rem; color: var(--text-muted); border: 1px solid var(--card-border); border-radius: 999px; padding: 6px 14px; }
+        .nav-logout:hover { color: var(--purple); border-color: var(--purple); }
+        @media (max-width: 900px) { .nav-user { display: none; } }
+
+        .dash-page { max-width: 1000px; margin: 0 auto; padding: 90px 20px 80px; }
+        .dash-header { text-align: center; margin-bottom: 40px; }
+        .dash-header h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); font-weight: 900; margin: 10px 0; }
+        .dash-header p { color: var(--text-muted); max-width: 560px; margin: 0 auto; line-height: 1.6; }
+
+        .guild-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+        .guild-card {
+            display: flex; align-items: center; gap: 14px;
+            background: var(--card-bg); border: 1px solid var(--card-border);
+            border-radius: 16px; padding: 16px 18px;
+            transition: transform 0.2s ease, border-color 0.2s ease;
+        }
+        .guild-card:hover { transform: translateY(-3px); border-color: var(--purple); }
+        .guild-icon img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+        .guild-icon-placeholder {
+            width: 48px; height: 48px; border-radius: 50%; background: var(--gradient);
+            display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff;
+        }
+        .guild-info { flex: 1; min-width: 0; }
+        .guild-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .guild-meta { font-size: 0.8rem; color: var(--text-muted); }
+        .guild-arrow { font-size: 1.4rem; color: var(--text-muted); }
+
+        .dash-empty { text-align: center; padding: 60px 20px; }
+        .dash-empty-icon { font-size: 2.6rem; margin-bottom: 12px; }
+        .dash-empty h3 { margin-bottom: 8px; }
+        .dash-empty p { color: var(--text-muted); }
+{% endblock %}
+
+{% block nav_links %}
+            <li><a href="/dashboard" class="{{ '' if modo_mkt else 'nav-active' }}">Dashboard</a></li>
+            <li><a href="/marketplace" class="{{ 'nav-active' if modo_mkt else '' }}">Marketplace</a></li>
+{% endblock %}
+
+{% block nav_cta %}{% endblock %}
+
+{% block nav_extra %}
+        <div class="nav-user">
+            {% if user.avatar %}
+            <img class="nav-avatar" src="https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png" alt="avatar">
+            {% else %}
+            <div class="nav-avatar nav-avatar-default">{{ user.username[0] }}</div>
+            {% endif %}
+            <span class="nav-username">{{ user.username }}</span>
+            <a href="/logout" class="nav-logout">Sair</a>
+        </div>
+{% endblock %}
+
+{% block drawer_links %}
+            <a href="/dashboard" class="drawer-link {{ '' if modo_mkt else 'nav-active' }}"><i class="fi fi-rr-settings"></i> Dashboard</a>
+            <a href="/marketplace" class="drawer-link {{ 'nav-active' if modo_mkt else '' }}"><i class="fi fi-rr-shopping-bag"></i> Marketplace</a>
+{% endblock %}
+
+{% block drawer_cta %}{% endblock %}
+
+{% block drawer_extra %}
+        <a href="/logout" class="drawer-link" style="color:#f87171; margin-top: 10px;"><i class="fi fi-rr-sign-out-alt"></i> Sair</a>
+{% endblock %}
+
+{% block content %}
+    <div class="dash-page">
+        <div class="dash-header">
+            <div class="badge"><i class="fi fi-rr-{{ 'shopping-bag' if modo_mkt else 'settings' }}"></i> {{ 'Marketplace' if modo_mkt else 'Dashboard' }}</div>
+            <h1>{{ 'Escolha onde' if modo_mkt else 'Seus' }} <span class="gradient-text">{{ 'instalar' if modo_mkt else 'Servidores' }}</span></h1>
+            <p>{{ 'Selecione o servidor que vai receber os templates do Marketplace.' if modo_mkt else 'Selecione um servidor para configurar o Crystal.' }} Apenas servidores onde você é <strong>Administrador</strong> e o bot está presente aparecem aqui.</p>
+        </div>
+
+        {% if guilds %}
+        <div class="guild-grid">
+            {% for g in guilds %}
+            <a class="guild-card" href="{{ destino }}/{{ g.id }}">
+                <div class="guild-icon">
+                    {% if g.icon_url %}
+                    <img src="{{ g.icon_url }}" alt="{{ g.name }}">
+                    {% else %}
+                    <div class="guild-icon-placeholder">{{ g.name[0] }}</div>
+                    {% endif %}
+                </div>
+                <div class="guild-info">
+                    <div class="guild-name">{{ g.name }}</div>
+                    <div class="guild-meta">{{ 'Abrir biblioteca' if modo_mkt else 'Configurar' }}</div>
+                </div>
+                <span class="guild-arrow">›</span>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="dash-empty">
+            <div class="dash-empty-icon">🔍</div>
+            <h3>Nenhum servidor encontrado</h3>
+            <p>Não encontramos servidores onde você é administrador <strong>e</strong> o Crystal está presente.</p>
+            <a href="https://discord.com/oauth2/authorize?client_id=1467485433289248952&permissions=8&scope=bot+applications.commands" class="btn-primary" style="display:inline-block;margin-top:20px;">Adicionar o Crystal</a>
+        </div>
+        {% endif %}
+    </div>
+{% endblock %}

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Crystal Admin{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">Crystal<span>Admin</span></div>
+
+      <a class="nav-item {% if active == 'overview' %}active{% endif %}" href="/overview">📊 Visão Geral</a>
+      <a class="nav-item {% if active == 'logs' %}active{% endif %}" href="/logs">📜 Logs</a>
+      <a class="nav-item {% if active == 'bans' %}active{% endif %}" href="/bans">🚫 Banimentos</a>
+      <a class="nav-item {% if active == 'economy' %}active{% endif %}" href="/economy">💎 Economia</a>
+      <a class="nav-item {% if active == 'vips' %}active{% endif %}" href="/vips">👑 VIPs</a>
+      <a class="nav-item {% if active == 'servers' %}active{% endif %}" href="/servers">🌐 Servidores</a>
+      <a class="nav-item {% if active == 'daily' %}active{% endif %}" href="/daily">🎁 Daily</a>
+      <a class="nav-item {% if active == 'votes' %}active{% endif %}" href="/votes">🗳️ Votos (top.gg)</a>
+      <a class="nav-item {% if active == 'marketplace' %}active{% endif %}" href="/marketplace">🛍️ Marketplace</a>
+      <a class="nav-item {% if active == 'sistema' %}active{% endif %}" href="/sistema">🛠️ Sistema</a>
+
+      {% if user %}
+      <div class="user-box">
+        {% if user.avatar %}
+          <img src="https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png" alt="">
+        {% endif %}
+        <div>
+          <div>{{ user.username }}</div>
+          <a class="logout" href="/logout">Sair</a>
+        </div>
+      </div>
+      {% endif %}
+    </aside>
+
+    <main class="main">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
