@@ -78,7 +78,7 @@ class Eventos(commands.Cog):
             f" A Janja quer me colocar no Vasco 😭"
         ]
 
-        activity = discord.ActivityType(name=status_list[self.index])
+        activity = discord.Activity(type=discord.ActivityType.playing, name=status_list[self.index])
         await self.bot.change_presence(activity=activity)
         self.index = (self.index + 1) % len(status_list)
 
