@@ -65,7 +65,7 @@ def montar() -> dict[str, types.ModuleType]:
                    SeparatorSpacing=cui._Spacing, MediaGalleryItem=cui.MediaGalleryItem,
                    VoiceState=eventos.VoiceState, RawReactionActionEvent=eventos.RawReactionActionEvent,
                    PartialEmoji=eventos._PartialEmoji, Emoji=models.Emoji, GuildSticker=models.GuildSticker, Poll=models.Poll,
-                   StageChannel=canais.StageChannel, StickerFormatType=enums.StickerFormatType, WebhookMessage=models.Message, Reaction=eventos.Reaction, Client=cbot.Bot)
+                   StageChannel=canais.StageChannel, StickerFormatType=enums.StickerFormatType, WebhookMessage=models.Message, InteractionMessage=models.Message, Webhook=interaction._Followup, Reaction=eventos.Reaction, Client=cbot.Bot)
     for k, v in _extras().items():
         setattr(discord, k, v)
     mods = {"discord": discord, "discord.ext": ext, "discord.ext.commands": commands, "discord.ext.tasks": tasks,
