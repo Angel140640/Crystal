@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crystal-gateway"
-version = "0.1.0"
-description = "Experimental Discord Gateway client for Crystal"
+version = "0.6.0"
+description = "Independent Discord Gateway, REST, commands, interactions and UI framework for Crystal"
 requires-python = ">=3.10"
 dependencies = ["aiohttp>=3.9"]
 

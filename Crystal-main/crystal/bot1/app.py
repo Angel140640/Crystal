@@ -17,7 +17,6 @@ from dotenv import load_dotenv
 from utils.db import prefixes, shards, bot_status
 from utils.cache import cached_find_one, invalidate
 from utils.shard_account import create_shard_stats
-from utils.metrics import ProcessMetrics
 
 load_dotenv()
 
@@ -86,8 +85,6 @@ bot = commands.AutoShardedBot(
     max_messages=200,  # padrão 1000: menos mensagens em cache = menos RAM
     shard_ids=[0, 1]
 )
-
-bot.metrics = ProcessMetrics()
 
 bot.shard_stats = create_shard_stats(bot)
 
@@ -245,31 +242,6 @@ async def ensure_indexes():
         print(f"⚠️ Erro ao criar índices do Mongo: {e}")
 
 
-@bot.listen("on_socket_response")
-async def _crystal_count_gateway_event(payload):
-    """Conta payloads recebidos sem armazenar o conteúdo dos eventos."""
-    bot.metrics.record_gateway_event(payload)
-
-
-@tasks.loop(seconds=60)
-async def crystal_metrics_publisher():
-    """Publica métricas agregadas; não registra conteúdo de mensagens."""
-    try:
-        snapshot = bot.metrics.snapshot()
-        await bot_status.update_one(
-            {"_id": f"metrics:{INSTANCE_ID}"},
-            {"$set": snapshot},
-            upsert=True,
-        )
-        print(
-            f"[Crystal Metrics:{INSTANCE_ID}] "
-            f"RAM={snapshot['rss_mb']} MB CPU={snapshot['cpu_percent']}% "
-            f"GatewayEvents={snapshot['gateway_events_total']}"
-        )
-    except Exception as exc:
-        print(f"[Crystal Metrics:{INSTANCE_ID}] falha ao publicar: {exc}")
-
-
 @bot.event
 async def on_ready():
     if not hasattr(bot, "_shard_stats_started"):
@@ -292,9 +264,6 @@ async def on_ready():
 
     if not status_publisher.is_running():
         status_publisher.start()
-
-    if not crystal_metrics_publisher.is_running():
-        crystal_metrics_publisher.start()
 
     print(f"Crystal ligada como {bot.user}")
 
