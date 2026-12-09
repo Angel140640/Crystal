@@ -100,6 +100,11 @@ class _Followup:
     """interaction.followup — webhook do token da interação."""
     def __init__(self, interaction): self._i = interaction
 
+    @property
+    def token(self): return self._i._token
+    @property
+    def application_id(self): return self._i.application_id
+
     def _base(self): return f"/webhooks/{self._i.application_id}/{self._i._token}"
 
     async def send(self, content=None, *, embed=_NAO, embeds=_NAO, view=_NAO, tts=False, ephemeral=False,
@@ -161,10 +166,13 @@ class Interaction:
         if data.get("message"):
             self.message = Message(state=state, channel=self.channel or self._canal_parcial(), data=data["message"])
         self.response = InteractionResponse(self)
-        self.followup = _Followup(self)
+        self._followup = _Followup(self)
         self.command = None; self.namespace = None; self.extras: dict = {}
         self._respondida_com: str | None = None; self._deferida = False
         self.entitlements = []
+
+    @property
+    def followup(self): return self._followup            # propriedade de classe: cogs (lang.py) a envolvem como no discord.py
 
     # ---- derivados
     @property
