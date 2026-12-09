@@ -58,7 +58,9 @@ class Bot(ComandosMixin, Traducao):
     def _sessao(self):
         return self._core._sessao() if self._core else None
     @property
-    def session(self): return self._sessao()
+    def session(self): return getattr(self, "_sessao_usuario", None) or self._sessao()
+    @session.setter
+    def session(self, v): self._sessao_usuario = v     # app.py faz `bot.session = sessao_http()` (sessão HTTP própria dos cogs)
     @property
     def rest(self): return self._core.rest
     @property

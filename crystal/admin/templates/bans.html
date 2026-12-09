@@ -1,0 +1,132 @@
+{% extends "_base.html" %}
+{% block title %}Banimentos — Crystal Admin{% endblock %}
+{% set active = "bans" %}
+
+{% block content %}
+<h1>Banimentos <span class="accent">de uso do bot</span></h1>
+
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="label">Usuários banidos</div>
+    <div class="value" id="qtd-users-banidos">—</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Servidores banidos</div>
+    <div class="value" id="qtd-servers-banidos">—</div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="tabs">
+    <button class="active" data-tab="user">Usuários</button>
+    <button data-tab="server">Servidores</button>
+  </div>
+
+  <div style="display:flex; gap:12px; margin-bottom:16px;">
+    <div class="search-wrap" style="flex:1;">
+      <input type="text" id="busca-ban" placeholder="Pesquisar por ID ou nome...">
+      <div class="suggestions" id="sugestoes-ban"></div>
+    </div>
+    <button class="btn btn-red" id="btn-banir">🚫 Banir por ID</button>
+  </div>
+
+  <div id="ban-lista"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let tab = "user"; // "user" ou "server"
+
+document.querySelectorAll(".tabs button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    tab = btn.dataset.tab;
+    document.getElementById("busca-ban").value = "";
+    carregarLista();
+  });
+});
+
+async function carregarOverview() {
+  const s = await getJSON("/api/bans/overview");
+  if (!s.ok) return;
+  document.getElementById("qtd-users-banidos").textContent = s.usuarios_banidos;
+  document.getElementById("qtd-servers-banidos").textContent = s.servidores_banidos;
+}
+
+function linhaUser(u) {
+  return `<tr>
+    <td>${u.avatar ? `<img src="${esc(u.avatar)}" style="width:22px;height:22px;border-radius:50%;vertical-align:middle;margin-right:6px;">` : ""}${esc(u.username)}</td>
+    <td>${esc(u.user_id)}</td>
+    <td><button class="btn btn-green btn-sm" onclick="desbanir('user', '${esc(u.user_id)}')">Desbanir</button></td>
+  </tr>`;
+}
+
+function linhaServer(s) {
+  return `<tr>
+    <td>${esc(s.name)}</td>
+    <td>${esc(s.server_id)}</td>
+    <td>${esc(s.member_count ?? "-")}</td>
+    <td><button class="btn btn-green btn-sm" onclick="desbanir('server', '${esc(s.server_id)}')">Desbanir</button></td>
+  </tr>`;
+}
+
+async function carregarLista() {
+  const q = document.getElementById("busca-ban").value.trim();
+  const container = document.getElementById("ban-lista");
+
+  if (tab === "user") {
+    const data = await getJSON("/api/bans/users?q=" + encodeURIComponent(q));
+    const banned = data.banned || [];
+    container.innerHTML = banned.length
+      ? `<table><thead><tr><th>Usuário</th><th>ID</th><th></th></tr></thead><tbody>${banned.map(linhaUser).join("")}</tbody></table>`
+      : `<div class="empty-state">Nenhum usuário banido${q ? " nessa busca" : ""}.</div>`;
+  } else {
+    const data = await getJSON("/api/bans/servers?q=" + encodeURIComponent(q));
+    const banned = data.banned || [];
+    container.innerHTML = banned.length
+      ? `<table><thead><tr><th>Servidor</th><th>ID</th><th>Membros</th><th></th></tr></thead><tbody>${banned.map(linhaServer).join("")}</tbody></table>`
+      : `<div class="empty-state">Nenhum servidor banido${q ? " nessa busca" : ""}.</div>`;
+  }
+}
+
+async function desbanir(tipo, id) {
+  const path = tipo === "user" ? "/api/bans/user" : "/api/bans/server";
+  const body = tipo === "user" ? { user_id: id, action: "unban" } : { server_id: id, action: "unban" };
+  const r = await postJSON(path, body);
+  if (r.ok) {
+    toast("Desbanido com sucesso.");
+    carregarOverview();
+    carregarLista();
+  } else {
+    toast(r.error || "Erro ao desbanir.", "erro");
+  }
+}
+
+document.getElementById("busca-ban").addEventListener("input", debounce(carregarLista, 300));
+
+document.getElementById("btn-banir").addEventListener("click", async () => {
+  const raw = document.getElementById("busca-ban").value.trim();
+  if (!raw || !/^\d+$/.test(raw)) {
+    toast("Digite um ID numérico válido pra banir.", "erro");
+    return;
+  }
+  const id = raw;  // string: IDs do Discord passam de 2^53 (o painel converte pra int)
+  const path = tab === "user" ? "/api/bans/user" : "/api/bans/server";
+  const body = tab === "user" ? { user_id: id, action: "ban" } : { server_id: id, action: "ban" };
+  const r = await postJSON(path, body);
+  if (r.ok) {
+    toast("Banido com sucesso.");
+    document.getElementById("busca-ban").value = "";
+    carregarOverview();
+    carregarLista();
+  } else {
+    toast(r.error || "Erro ao banir.", "erro");
+  }
+});
+
+carregarOverview();
+carregarLista();
+</script>
+{% endblock %}

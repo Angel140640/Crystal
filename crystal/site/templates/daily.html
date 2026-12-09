@@ -1,0 +1,171 @@
+{% extends "_base.html" %}
+
+{% set active_page = 'daily' %}
+{% block title %}Daily Reward | Crystal{% endblock %}
+
+{% block extra_style %}
+        /* Tailwind cobre o cartão em si; aqui só garantimos que ele fique
+           alinhado à paleta --purple/--gradient da Crystal (em vez do
+           violet/indigo padrão do Tailwind). */
+        .daily-wrap { display: flex; justify-content: center; padding: 60px 16px 80px; }
+        .glass {
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--card-border);
+        }
+        .streak-glow { box-shadow: 0 0 20px rgba(139, 92, 246, 0.35); }
+        .daily-gradient-btn { background: var(--gradient) !important; }
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+        .animate-float { animation: float 3s ease-in-out infinite; }
+{% endblock %}
+
+{% block content %}
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+
+    <div class="daily-wrap">
+    <div class="max-w-md w-full glass rounded-3xl p-8 text-center shadow-2xl relative overflow-hidden" style="color: var(--text);">
+        <div class="absolute -top-24 -right-24 w-48 h-48 rounded-full blur-3xl" style="background: rgba(139,92,246,0.2);"></div>
+        <div class="absolute -bottom-24 -left-24 w-48 h-48 rounded-full blur-3xl" style="background: rgba(79,140,255,0.2);"></div>
+
+        <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-semibold text-sm mb-6 streak-glow" style="background: rgba(139,92,246,0.15); border: 1px solid rgba(139,92,246,0.3); color: var(--purple);">
+            <i class="fas fa-fire animate-pulse"></i>
+            <span>STREAK: {{ streak }} DIAS</span>
+        </div>
+
+        <h1 class="text-3xl font-bold mb-2 gradient-text">
+            Recompensa Diária
+        </h1>
+        <p class="mb-8" style="color: var(--text-muted);">Resgate seus rubis e aumente sua fortuna no Crystal!</p>
+
+        {% if can_claim %}
+            <div class="space-y-6">
+                <div class="flex flex-col items-center gap-2">
+                    <p class="text-xs font-medium uppercase tracking-widest" style="color: var(--text-muted);">Verificação de Segurança</p>
+                    <div class="cf-turnstile"
+                         data-sitekey="0x4AAAAAAD84cT5gcAySCkKx"
+                         data-callback="onCaptchaSuccess"
+                         data-theme="dark"
+                         data-appearance="always"></div>
+                </div>
+
+                <button id="claimBtn"
+                        class="daily-gradient-btn w-full py-4 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-bold text-lg transition-all transform hover:scale-[1.02] active:scale-95 shadow-lg"
+                        style="color: #fff;"
+                        disabled>
+                    <i class="fas fa-gem mr-2"></i> Resgatar Rubis
+                </button>
+            </div>
+        {% else %}
+            <div class="p-6 rounded-2xl mb-6" style="background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.2);">
+                <div class="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4" style="background: rgba(16,185,129,0.2);">
+                    <i class="fas fa-check text-2xl" style="color: #34d399;"></i>
+                </div>
+                <h3 class="font-bold text-lg mb-1" style="color: #34d399;">Tudo pronto por hoje!</h3>
+                <p class="text-sm" style="color: var(--text-muted);">Você já coletou sua recompensa.<br>Volte amanhã para manter seu streak!</p>
+                <p class="text-xs mt-4 italic" style="color: var(--text-muted);">Último resgate: {{ last_daily }}</p>
+            </div>
+            <a href="/dashboard" class="inline-block transition-colors text-sm font-medium" style="color: var(--text-muted);">
+                <i class="fas fa-arrow-left mr-1"></i> Voltar ao Dashboard
+            </a>
+        {% endif %}
+
+        <div id="statusMsg" class="mt-6 hidden p-4 rounded-xl text-sm font-medium"></div>
+
+        <div class="mt-10 pt-8 text-left space-y-4" style="border-top: 1px solid var(--card-border);">
+            <div class="flex gap-3">
+                <div class="mt-1" style="color: var(--purple);"><i class="fas fa-shield-halved"></i></div>
+                <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider" style="color: var(--text);">Segurança & Anti-Alt</h4>
+                    <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                        O uso de contas alternativas (alts) para resgatar recompensas múltiplas é estritamente proibido e resultará em banimento permanente.
+                    </p>
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <div class="mt-1" style="color: var(--blue);"><i class="fas fa-network-wired"></i></div>
+                <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider" style="color: var(--text);">Coleta de Dados</h4>
+                    <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                        Para sua segurança e prevenção de fraudes, registramos seu endereço IP e ID do Discord durante o resgate.
+                    </p>
+                </div>
+            </div>
+            <div class="flex gap-3">
+                <div class="mt-1" style="color: #f59e0b;"><i class="fas fa-chart-line"></i></div>
+                <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider" style="color: var(--text);">Sistema de Streak</h4>
+                    <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                        Cada dia consecutivo aumenta seu bônus em 5% (máximo de 50%). Não perca um dia ou o streak voltará a 1!
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+    </div>
+{% endblock %}
+
+{% block extra_script %}
+    <script>
+        const claimBtn = document.getElementById('claimBtn');
+        const statusMsg = document.getElementById('statusMsg');
+        let captchaToken = "";
+
+        function onCaptchaSuccess(token) {
+            captchaToken = token;
+            claimBtn.disabled = false;
+        }
+
+        if (claimBtn) {
+            claimBtn.onclick = async () => {
+                if (!captchaToken) return;
+
+                claimBtn.disabled = true;
+                claimBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> Processando...';
+
+                try {
+                    const response = await fetch('/api/daily/claim', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ captcha_token: captchaToken })
+                    });
+
+                    const data = await response.json();
+
+                    statusMsg.classList.remove('hidden');
+                    if (data.ok) {
+                        statusMsg.className = 'mt-6 p-4 rounded-xl text-sm font-medium';
+                        statusMsg.style.background = 'rgba(16,185,129,0.1)';
+                        statusMsg.style.color = '#34d399';
+                        statusMsg.style.border = '1px solid rgba(16,185,129,0.2)';
+                        statusMsg.innerHTML = `🎉 <b>Sucesso!</b> Você recebeu <b>${data.reward.toLocaleString()} Rubis</b>! Seu streak agora é de <b>${data.streak} dias</b>.`;
+                        claimBtn.style.display = 'none';
+                        document.querySelector('.cf-turnstile').style.display = 'none';
+                    } else {
+                        statusMsg.className = 'mt-6 p-4 rounded-xl text-sm font-medium';
+                        statusMsg.style.background = 'rgba(239,68,68,0.1)';
+                        statusMsg.style.color = '#f87171';
+                        statusMsg.style.border = '1px solid rgba(239,68,68,0.2)';
+                        statusMsg.innerText = data.error || 'Ocorreu um erro ao resgatar.';
+                        claimBtn.disabled = false;
+                        claimBtn.innerHTML = '<i class="fas fa-gem mr-2"></i> Tentar Novamente';
+                    }
+                } catch (err) {
+                    statusMsg.classList.remove('hidden');
+                    statusMsg.className = 'mt-6 p-4 rounded-xl text-sm font-medium';
+                    statusMsg.style.background = 'rgba(239,68,68,0.1)';
+                    statusMsg.style.color = '#f87171';
+                    statusMsg.style.border = '1px solid rgba(239,68,68,0.2)';
+                    statusMsg.innerText = 'Erro de conexão com o servidor.';
+                    claimBtn.disabled = false;
+                    claimBtn.innerHTML = '<i class="fas fa-gem mr-2"></i> Tentar Novamente';
+                }
+            };
+        }
+    </script>
+{% endblock %}

@@ -1,0 +1,26 @@
+{
+  "ts": 1796842980.8250058,
+  "uptime_s": 347,
+  "ram_mb": 62.1,
+  "cpu_pct": 2.7,
+  "threads": 31,
+  "eventos": {
+    "recebidos": 453,
+    "processados": 396,
+    "descartados": 57
+  },
+  "ws": {
+    "conexoes": 2,
+    "resumes": 0,
+    "zumbis": 0,
+    "heartbeats": 16,
+    "fallbacks": 0
+  },
+  "http": {
+    "discordpy": 0,
+    "crystal": 62,
+    "cache_hits": 0,
+    "rate_limit_429": 0
+  },
+  "cache_proprio": {}
+}

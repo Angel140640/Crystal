@@ -1,39 +1,26 @@
 {
-  "ts": 1796824591.2704995,
-  "uptime_s": 12,
-  "ram_mb": 88.9,
-  "cpu_pct": 9.8,
-  "threads": 19,
+  "ts": 1796843160.1439202,
+  "uptime_s": 63,
+  "ram_mb": 41.7,
+  "cpu_pct": 1.0,
+  "threads": 31,
   "eventos": {
-    "recebidos": 0,
-    "processados": 0,
-    "descartados": 0
+    "recebidos": 160,
+    "processados": 155,
+    "descartados": 5
   },
   "ws": {
-    "conexoes": 0,
+    "conexoes": 2,
     "resumes": 0,
     "zumbis": 0,
-    "heartbeats": 0,
-    "fallbacks": 0,
-    "abertos": 2
+    "heartbeats": 3,
+    "fallbacks": 0
   },
   "http": {
     "discordpy": 0,
-    "crystal": 0,
+    "crystal": 54,
     "cache_hits": 0,
     "rate_limit_429": 0
   },
-  "cache_proprio": {},
-  "latencia_ms": {
-    "0": 150,
-    "1": 5004
-  },
-  "cache_discordpy": {
-    "guilds": 96,
-    "canais": 3003,
-    "membros": 6811,
-    "usuarios": 6497,
-    "mensagens": 1,
-    "emojis": 1037
-  }
+  "cache_proprio": {}
 }
