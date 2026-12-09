@@ -564,6 +564,12 @@ class HybridCommand(Command):
         if self.with_app_command:
             self.app_command = _AppHibrido(name=self.name, description=self.description or attrs.get("description") or "…", callback=func, nsfw=attrs.get("nsfw", False))
             self.app_command.hybrid = self
+    def autocomplete(self, param):
+        """@hibrido.autocomplete("param") — delega ao comando slash."""
+        def deco(cb):
+            if self.app_command is None: raise TypeError("comando híbrido sem app_command não tem autocomplete")
+            self.app_command.autocomplete(param)(cb); return cb
+        return deco
     def _bind(self, cog, parent=None):
         c = super()._bind(cog, parent)
         if self.app_command is not None:
