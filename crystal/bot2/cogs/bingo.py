@@ -109,7 +109,7 @@ class NumberButton(discord.ui.Button):
         )
 
         self.style = discord.ButtonStyle.success
-        self.label = f"{number}"
+        self.label = f"{self.number}"
         self.disabled = True
 
         card_doc = await cards_col.find_one({"channel_id": view.channel_id, "player_id": view.player_id})
