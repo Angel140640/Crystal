@@ -45,7 +45,13 @@ def montar(state, *, content=_NAO_DADO, embed=_NAO_DADO, embeds=_NAO_DADO, view=
         p["attachments"] = [{"id": i, "filename": f.filename, **({"description": f.description} if f.description else {})}
                             for i, f in enumerate(arqs)]
     elif attachments is not _NAO_DADO:
-        p["attachments"] = [{"id": a.id} if hasattr(a, "id") else a for a in (attachments or [])]
+        # como no discord.py: Attachment => mantém (id); File => novo upload (ids 0..n-1 casam com files[i])
+        itens = list(attachments or [])
+        novos = [x for x in itens if isinstance(x, File)]
+        p["attachments"] = [{"id": x.id} if hasattr(x, "id") else x for x in itens if not isinstance(x, File)]
+        arqs = novos
+        p["attachments"] += [{"id": i, "filename": f.filename, **({"description": f.description} if f.description else {})}
+                             for i, f in enumerate(novos)]
     base = getattr(state, "allowed_mentions", None)
     am = allowed_mentions
     if am is not None and base is not None: am = base.merge(am)

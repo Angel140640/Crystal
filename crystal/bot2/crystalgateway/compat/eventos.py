@@ -292,6 +292,10 @@ class Traducao:
         for i in d["ids"]:
             await self._gwe_message_delete({"id": i, "channel_id": d["channel_id"], "guild_id": d.get("guild_id")}, sid)
 
+    async def _gwe_invite_create(self, d, sid): self.dispatch("invite_create", Invite(self, d))
+
+    async def _gwe_invite_delete(self, d, sid): self.dispatch("invite_delete", Invite(self, d))
+
     async def _gwe_message_reaction_add(self, d, sid):
         p = RawReactionActionEvent(d, "REACTION_ADD", self); self.dispatch("raw_reaction_add", p)
         c = self._msgs.get(p.message_id)
@@ -327,3 +331,24 @@ class Traducao:
         i = Interaction(state=self, data=d)
         self.dispatch("interaction", i)
         await self._rotear_interacao(i)
+
+
+class Invite:
+    """Convite (INVITE_CREATE/INVITE_DELETE). Campos principais do discord.py."""
+    def __init__(self, state, d: dict):
+        self._state = state
+        self.code = d["code"]; self.id = self.code
+        self.guild_id = int(d["guild_id"]) if d.get("guild_id") else None
+        self.channel_id = int(d["channel_id"]) if d.get("channel_id") else None
+        self.guild = state.get_guild(self.guild_id) if self.guild_id else None
+        self.channel = (self.guild.get_channel(self.channel_id) if self.guild is not None else None) or state.get_channel(self.channel_id)
+        self.inviter = state._user_de_payload(d["inviter"]) if d.get("inviter") else None
+        self.max_age = d.get("max_age"); self.max_uses = d.get("max_uses"); self.uses = d.get("uses", 0)
+        self.temporary = d.get("temporary", False)
+        self.created_at = _dt(d.get("created_at"))
+    @property
+    def url(self): return f"https://discord.gg/{self.code}"
+    def __str__(self): return self.url
+    def __repr__(self): return f"<Invite code={self.code!r}>"
+    def __eq__(self, o): return isinstance(o, Invite) and o.code == self.code
+    def __hash__(self): return hash(self.code)

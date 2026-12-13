@@ -84,6 +84,16 @@ class _Mensageavel:
         for m in velhos: await m.delete()
         return alvos
 
+    async def delete_messages(self, messages, *, reason=None):
+        msgs = list(messages)
+        if not msgs: return
+        if len(msgs) == 1: await msgs[0].delete(); return
+        for i in range(0, len(msgs), 100):
+            lote = msgs[i:i + 100]
+            if len(lote) == 1: await lote[0].delete()
+            else: await _req(self._state, "POST", f"/channels/{self.id}/messages/bulk-delete",
+                             json={"messages": [str(m.id) for m in lote]}, reason=reason)
+
     def typing(self): return _Digitando(self)
     async def trigger_typing(self): await _req(self._state, "POST", f"/channels/{self.id}/typing")
 
@@ -215,6 +225,7 @@ class _Convite:
 
 
 class TextChannel(_CanalGuild, _Mensageavel):
+    def is_news(self): return self.type == ChannelType.news
     def permissions_for(self, membro) -> Permissions:
         # canal de texto: sem permissões de voz (igual ao discord.py)
         return Permissions(super().permissions_for(membro).value & ~Permissions.voice().value)
@@ -303,6 +314,8 @@ class Guild(_Snow):
         self.features = d.get("features", []); self.description = d.get("description")
         self.premium_tier = d.get("premium_tier", 0)
         self.premium_subscription_count = d.get("premium_subscription_count", 0)
+        self._system_channel_id = int(d["system_channel_id"]) if d.get("system_channel_id") else getattr(self, "_system_channel_id", None)
+        if "incidents_data" in d: self._incidents = d.get("incidents_data") or {}
         self.preferred_locale = d.get("preferred_locale"); self.large = d.get("large", False)
         from .models import Emoji, GuildSticker
         self.emojis = [Emoji(guild=self, data=e) for e in d.get("emojis", [])]
@@ -341,7 +354,16 @@ class Guild(_Snow):
         u = self._state.user
         return self.get_member(u.id) if u else None
     @property
-    def system_channel(self): return None
+    def system_channel(self): return self.get_channel(self._system_channel_id) if getattr(self, "_system_channel_id", None) else None
+    @property
+    def filesize_limit(self): return {2: 50, 3: 100}.get(self.premium_tier, 10) * 1024 * 1024
+    @property
+    def invites_paused_until(self):
+        import datetime
+        v = (getattr(self, "_incidents", None) or {}).get("invites_disabled_until")
+        if not v: return None
+        t = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return t if t > datetime.datetime.now(datetime.timezone.utc) else None
     @property
     def chunked(self): return False
     def get_channel(self, i): return self._channels.get(int(i)) if i is not None else None
@@ -417,6 +439,16 @@ class Guild(_Snow):
         if after: params["after"] = getattr(after, "id", after)
         for d in await _req(self._state, "GET", f"/guilds/{self.id}/members", params=params):
             yield self._guardar_membro(d)
+    async def query_members(self, query=None, *, limit=5, user_ids=None, presences=False, cache=True):
+        """Busca por prefixo de nome/apelido (REST oficial: /members/search)."""
+        if user_ids:
+            return [m for m in [await self.fetch_member(i) for i in list(user_ids)[:100]] if m is not None]
+        ds = await _req(self._state, "GET", f"/guilds/{self.id}/members/search", params={"query": query or "", "limit": max(1, min(limit, 1000))})
+        return [self._guardar_membro(d) for d in ds]
+
+    def audit_logs(self, *, limit=100, before=None, after=None, oldest_first=None, user=None, action=None):
+        return _AuditLogs(self, limit=limit, before=before, after=after, oldest_first=oldest_first, user=user, action=action)
+
     async def fetch_channels(self):
         return [novo_canal(self, c) for c in await _req(self._state, "GET", f"/guilds/{self.id}/channels")]
     async def fetch_roles(self):
@@ -466,3 +498,56 @@ class Guild(_Snow):
 
 class _Ban:
     def __init__(self, user, reason): self.user, self.reason = user, reason
+
+
+
+class AuditLogEntry:
+    def __init__(self, guild, d: dict, usuarios: dict):
+        from .misc import Object
+        from .models import snowflake_time
+        self.guild = guild; self.id = int(d["id"])
+        self._raw_action = d.get("action_type")
+        self.reason = d.get("reason"); self.extra = d.get("options") or {}
+        self.changes = d.get("changes") or []
+        uid = int(d["user_id"]) if d.get("user_id") else None
+        self.user_id = uid
+        self.user = (guild.get_member(uid) if uid else None) or (usuarios.get(uid) if uid else None) or (Object(uid) if uid else None)
+        tid = int(d["target_id"]) if d.get("target_id") else None
+        self.target_id = tid
+        self.target = (usuarios.get(tid) or guild.get_member(tid) or guild.get_channel(tid) or guild.get_role(tid) or Object(tid)) if tid else None
+        self.created_at = snowflake_time(self.id)
+    @property
+    def action(self):
+        import discord
+        try: return discord.AuditLogAction(self._raw_action)
+        except Exception: return self._raw_action
+    def __repr__(self): return f"<AuditLogEntry id={self.id} action={self._raw_action}>"
+
+
+class _AuditLogs:
+    """async for entry in guild.audit_logs(limit=..., action=..., user=...)."""
+    def __init__(self, guild, *, limit, before, after, oldest_first, user, action):
+        self.guild, self.limit, self.before, self.after = guild, limit, before, after
+        self.oldest_first, self.user, self.action = oldest_first, user, action
+
+    def __aiter__(self): return self._gerar()
+
+    async def _gerar(self):
+        restante = self.limit if self.limit is not None else float("inf")
+        antes = getattr(self.before, "id", self.before)
+        depois = getattr(self.after, "id", self.after)
+        while restante > 0:
+            params = {"limit": int(min(100, restante))}
+            if self.user is not None: params["user_id"] = getattr(self.user, "id", self.user)
+            if self.action is not None: params["action_type"] = getattr(self.action, "value", self.action)
+            if antes: params["before"] = antes
+            if depois and not antes: params["after"] = depois
+            d = await _req(self.guild._state, "GET", f"/guilds/{self.guild.id}/audit-logs", params=params)
+            ents = d.get("audit_log_entries", [])
+            if not ents: return
+            usuarios = {int(u["id"]): self.guild._state._user_de_payload(u) for u in d.get("users", [])}
+            for e in ents:
+                yield AuditLogEntry(self.guild, e, usuarios); restante -= 1
+                if restante <= 0: return
+            antes = int(ents[-1]["id"])
+            if len(ents) < params["limit"]: return

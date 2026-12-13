@@ -36,6 +36,7 @@ _ELEVADA = 1118570553406
 
 class Permissions:
     __slots__ = ("value",)
+    VALID_FLAGS = FLAGS            # como no discord.py: nome -> bit
 
     def __init__(self, permissions: int = 0, **kw):
         if not isinstance(permissions, int):

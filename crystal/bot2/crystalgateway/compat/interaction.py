@@ -78,7 +78,7 @@ class InteractionResponse:
         i = self._i
         p, arqs = montar(i._state, content=content, embed=embed, embeds=embeds, view=view,
                          attachments=attachments, allowed_mentions=allowed_mentions, suppress_embeds=suppress_embeds)
-        await self._callback(CB_UPDATE, p)
+        await self._callback(CB_UPDATE, p, form_arqs=arqs or None)
         if view not in (_NAO, None) and i.message is not None:
             i._state._registrar_view(view, i.message.id)
         if delete_after is not None:

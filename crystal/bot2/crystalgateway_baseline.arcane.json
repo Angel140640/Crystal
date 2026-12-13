@@ -1,24 +1,24 @@
 {
-  "ts": 1796842980.8250058,
-  "uptime_s": 347,
-  "ram_mb": 62.1,
-  "cpu_pct": 2.7,
+  "ts": 1796860935.2807138,
+  "uptime_s": 151,
+  "ram_mb": 31.6,
+  "cpu_pct": 4.1,
   "threads": 31,
   "eventos": {
-    "recebidos": 453,
-    "processados": 396,
-    "descartados": 57
+    "recebidos": 388,
+    "processados": 351,
+    "descartados": 37
   },
   "ws": {
     "conexoes": 2,
     "resumes": 0,
     "zumbis": 0,
-    "heartbeats": 16,
+    "heartbeats": 8,
     "fallbacks": 0
   },
   "http": {
     "discordpy": 0,
-    "crystal": 62,
+    "crystal": 70,
     "cache_hits": 0,
     "rate_limit_429": 0
   },
