@@ -130,7 +130,7 @@ def _build_panel_view(panel_data: dict, guild_id: int, panel_id: str = "legacy",
             )
 
             async def _cb(interaction: discord.Interaction, _cat=btn_data.get("categoria"), _label=btn_data["label"]):
-                await _open_ticket(interaction, motivo=_label, categoria_override=_cat)
+                await _abrir_fluxo(interaction, _label, _cat, guild_id, panel_id)
 
             btn.callback = _cb
             view.add_item(btn)
@@ -140,6 +140,7 @@ def _build_panel_view(panel_data: dict, guild_id: int, panel_id: str = "legacy",
 class _TicketPanelSelect(discord.ui.Select):
     def __init__(self, options: list[dict], guild_id: int, panel_id: str = "legacy"):
         self.guild_id = guild_id
+        self.panel_id = panel_id
         usados: set = set()
 
         def _valor_unico(rotulo: str) -> str:
@@ -162,7 +163,7 @@ class _TicketPanelSelect(discord.ui.Select):
         super().__init__(placeholder="Selecione o tipo de suporte...", options=opts, custom_id=f"ticket_select_{guild_id}_{panel_id}")
 
     async def callback(self, interaction: discord.Interaction):
-        await _open_ticket(interaction, motivo=self.values[0])
+        await _abrir_fluxo(interaction, self.values[0], None, self.guild_id, self.panel_id)
 
 
 async def _staff_ids(guild_id: int) -> list[int]:
@@ -186,12 +187,184 @@ async def _conteudo_boas_vindas(guild: discord.Guild, author: discord.Member) ->
     return texto, discord.AllowedMentions(users=[author], roles=cargos)
 
 
-async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem motivo", categoria_override: str | None = None):
+# ══════════════════════════════════════════════════════════════════
+# MODAL DE PERGUNTAS (Components V2) — configurado por painel na dashboard
+# ══════════════════════════════════════════════════════════════════
+TIPOS_PERGUNTA = ("short", "paragraph", "select", "file")
+MAX_PERGUNTAS = 5
+MAX_ANEXOS_BYTES = 20 * 1024 * 1024
+
+
+def normalizar_perguntas(brutas, com_intro: bool = False) -> list[dict]:
+    """Valida/limita as perguntas vindas do banco (ou da API). Nunca levanta."""
+    limite = MAX_PERGUNTAS - (1 if com_intro else 0)
+    out: list[dict] = []
+    for q in (brutas if isinstance(brutas, list) else []):
+        if not isinstance(q, dict) or q.get("type") not in TIPOS_PERGUNTA:
+            continue
+        rot = str(q.get("label") or "").strip()[:45]
+        if not rot:
+            continue
+        item = {
+            "id": str(q.get("id") or f"q{len(out)}")[:40], "type": q["type"], "label": rot,
+            "description": str(q.get("description") or "").strip()[:100],
+            "required": bool(q.get("required", True)),
+            "placeholder": str(q.get("placeholder") or "").strip()[:100],
+        }
+        if q["type"] in ("short", "paragraph"):
+            mx = q.get("max_length")
+            item["max_length"] = max(1, min(int(mx), 4000)) if isinstance(mx, (int, float)) else (100 if q["type"] == "short" else 1000)
+            if q["type"] == "short":
+                item["max_length"] = min(item["max_length"], 400)
+        elif q["type"] == "select":
+            ops = []
+            for o in (q.get("options") or [])[:25]:
+                lab = str((o.get("label") if isinstance(o, dict) else o) or "").strip()[:100]
+                if lab:
+                    ops.append({"label": lab, "value": str((o.get("value") if isinstance(o, dict) else None) or lab)[:100]})
+            if not ops:
+                continue
+            item["options"] = ops
+        elif q["type"] == "file":
+            mx = q.get("max_files")
+            item["max_files"] = max(1, min(int(mx), 5)) if isinstance(mx, (int, float)) else 1
+        out.append(item)
+        if len(out) >= limite:
+            break
+    return out
+
+
+async def _config_modal(guild_id: int, panel_id: str) -> dict:
+    """{titulo, intro, perguntas} do painel clicado (vazio se não houver)."""
+    cfg = await ticket_config.find_one({"guild_id": guild_id}) or {}
+    panel = None
+    for e in cfg.get("paineis", []) or []:
+        if str(e.get("id", "legacy")) == str(panel_id):
+            panel = e.get("panel") or {}
+            break
+    if panel is None and panel_id == "legacy":
+        panel = cfg.get("panel") or {}
+    panel = panel or {}
+    intro = str(panel.get("modal_intro") or "").strip()[:1500]
+    return {
+        "titulo": str(panel.get("modal_title") or "Abrir ticket").strip()[:45] or "Abrir ticket",
+        "intro": intro,
+        "perguntas": normalizar_perguntas(panel.get("modal_questions"), com_intro=bool(intro)),
+    }
+
+
+class TicketQuestionsModal(discord.ui.Modal):
+    """Modal montado em tempo de execução a partir das perguntas do painel."""
+
+    def __init__(self, conf: dict, motivo: str, categoria: str | None):
+        super().__init__(title=conf["titulo"], timeout=900)
+        self.motivo, self.categoria = motivo, categoria
+        self.perguntas = conf["perguntas"]
+        self._widgets: list = []
+        if conf["intro"]:
+            self.add_item(discord.ui.TextDisplay(conf["intro"]))
+        for q in self.perguntas:
+            if q["type"] in ("short", "paragraph"):
+                w = discord.ui.TextInput(
+                    style=discord.TextStyle.short if q["type"] == "short" else discord.TextStyle.paragraph,
+                    placeholder=q["placeholder"] or None, required=q["required"], max_length=q["max_length"])
+            elif q["type"] == "select":
+                w = discord.ui.Select(
+                    placeholder=q["placeholder"] or "Selecione...", required=q["required"],
+                    min_values=1 if q["required"] else 0, max_values=1,
+                    options=[discord.SelectOption(label=o["label"], value=o["value"]) for o in q["options"]])
+            else:
+                w = discord.ui.FileUpload(required=q["required"], min_values=1 if q["required"] else 0,
+                                          max_values=q["max_files"])
+            self._widgets.append(w)
+            self.add_item(discord.ui.Label(text=q["label"], description=q["description"] or None, component=w))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        respostas = []
+        for q, w in zip(self.perguntas, self._widgets):
+            r = {"pergunta": q["label"], "tipo": q["type"]}
+            if q["type"] in ("short", "paragraph"):
+                r["resposta"] = (w.value or "").strip()
+            elif q["type"] == "select":
+                escolhido = (w.values or [None])[0]
+                r["resposta"] = next((o["label"] for o in q["options"] if o["value"] == escolhido), "") if escolhido else ""
+            else:
+                anexos = list(w.values or [])
+                r["arquivos"] = [{"nome": a.filename, "tamanho": a.size} for a in anexos]
+                r["_anexos"] = anexos
+            respostas.append(r)
+        await _open_ticket(interaction, motivo=self.motivo, categoria_override=self.categoria, respostas=respostas)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        traceback.print_exception(type(error), error, error.__traceback__)
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send("❌ Não consegui abrir o ticket agora. Tente de novo.", ephemeral=True)
+            else:
+                await interaction.response.send_message("❌ Não consegui abrir o ticket agora. Tente de novo.", ephemeral=True)
+        except Exception:
+            pass
+
+
+async def _abrir_fluxo(interaction: discord.Interaction, motivo: str, categoria: str | None,
+                       guild_id: int, panel_id: str):
+    """Clique no painel: se houver perguntas configuradas abre o modal; senão abre o ticket direto."""
+    try:
+        conf = await _config_modal(guild_id, panel_id)
+    except Exception:
+        traceback.print_exc()
+        conf = {"perguntas": []}
+    if conf.get("perguntas"):
+        return await interaction.response.send_modal(TicketQuestionsModal(conf, motivo, categoria))
+    await _open_ticket(interaction, motivo=motivo, categoria_override=categoria)
+
+
+def _embed_das_respostas(respostas: list | None):
+    if not respostas:
+        return None
+    emb = discord.Embed(title="📝 Respostas do formulário", color=discord.Color.blurple())
+    for r in respostas[:25]:
+        if r.get("tipo") == "file":
+            nomes = [a["nome"] for a in r.get("arquivos", [])]
+            valor = "\n".join(f"📎 {n}" for n in nomes) if nomes else "—"
+        else:
+            valor = r.get("resposta") or "—"
+        emb.add_field(name=str(r.get("pergunta", "?"))[:256], value=str(valor)[:1024], inline=False)
+    return emb
+
+
+async def _reenviar_anexos(canal: discord.TextChannel, respostas: list | None):
+    """Os links de anexo de modal expiram: copia os arquivos para o canal do ticket."""
+    anexos = [a for r in (respostas or []) for a in r.get("_anexos", [])]
+    if not anexos:
+        return
+    arquivos, total, ignorados = [], 0, []
+    for a in anexos[:10]:
+        if total + (a.size or 0) > MAX_ANEXOS_BYTES:
+            ignorados.append(a.filename)
+            continue
+        try:
+            arquivos.append(await a.to_file())
+            total += a.size or 0
+        except Exception:
+            ignorados.append(a.filename)
+    try:
+        if arquivos:
+            await canal.send("📎 **Anexos enviados no formulário:**", files=arquivos)
+        if ignorados:
+            await canal.send("⚠️ Não consegui copiar (grande demais ou indisponível): " + ", ".join(ignorados[:10]))
+    except Exception:
+        traceback.print_exc()
+
+
+async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem motivo", categoria_override: str | None = None,
+                       respostas: list | None = None):
     # Defer IMEDIATAMENTE: criar categoria/canal + gravar no banco pode passar
     # dos 3 segundos que o Discord dá pra responder uma interação, o que fazia
     # aparecer "não respondeu a tempo" pro usuário. Com o defer, o Discord já
     # considera a interação respondida e esperamos o followup com calma.
-    await interaction.response.defer(ephemeral=True)
+    if not interaction.response.is_done():
+        await interaction.response.defer(ephemeral=True)
 
     guild = interaction.guild
     author = interaction.user
@@ -226,6 +399,9 @@ async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem moti
         "numero": await _novo_numero_ticket(guild.id),
         "motivo": motivo, "status": "aberto", "opened_at": ts, "claimed_by": None,
     }
+    respostas = respostas or []
+    if respostas:
+        ticket_doc["respostas"] = [{k: v for k, v in r.items() if k != "_anexos"} for r in respostas]
     await tickets_db.insert_one(ticket_doc)
     embed = discord.Embed(
         title="🎫 Ticket Criado",
@@ -236,8 +412,11 @@ async def _open_ticket(interaction: discord.Interaction, motivo: str = "Sem moti
     embed.add_field(name="📅 Aberto em", value=f"<t:{ts}:F>", inline=True)
     embed.set_thumbnail(url=author.display_avatar.url)
     embed.set_footer(text="Crystal Tickets")
+    _embed_respostas = _embed_das_respostas(respostas)
     _txt, _am = await _conteudo_boas_vindas(guild, author)
-    await canal.send(content=_txt, embed=embed, view=CloseTicketView(), allowed_mentions=_am)
+    await canal.send(content=_txt, embeds=[embed] + ([_embed_respostas] if _embed_respostas else []),
+                     view=CloseTicketView(), allowed_mentions=_am)
+    await _reenviar_anexos(canal, respostas)
     await interaction.followup.send(f"✅ Ticket criado: {canal.mention}", ephemeral=True)
     # Crystal Codes: evento `ticket_aberto` (depois da mensagem de boas-vindas,
     # pra mensagem do script cair depois dela no canal do ticket)
