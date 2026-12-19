@@ -472,6 +472,15 @@ class Utilidades(commands.Cog):
 
         await msg.edit(content=None, embed=embed)
 
+    @crystal.command(name="apelo", description="「 Utilitário 」Peça a revisão de um banimento (da Crystal ou do servidor dela)", aliases=["appeal", "apelar"])
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def crystal_apelo(self, ctx: commands.Context):
+        # SEM @not_banned: quem está banido precisa conseguir apelar.
+        cog = self.bot.get_cog("Apelo")
+        if cog is None:
+            return await ctx.reply("⚖️ O sistema de apelos está indisponível no momento.", mention_author=False)
+        await cog.iniciar(ctx)
+
     @crystal.command(name="site", description="「 Utilitário 」Acesse o website da Crystal", aliases=["dash", "web", "website", "dashboard"])
     @not_banned()
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
