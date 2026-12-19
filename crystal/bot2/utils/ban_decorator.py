@@ -65,6 +65,11 @@ def not_banned():
 
     # PREFIXO
     async def prefix_check(ctx: commands.Context):
+        # `*crystal apelo` precisa funcionar para banidos (o grupo /crystal tem este check)
+        if ctx.command is not None and ctx.command.qualified_name == "crystal":
+            resto = ctx.view.buffer[ctx.view.index:].strip().split(" ")[0].lower()
+            if resto in ("apelo", "appeal", "apelar"):
+                return True
         ban = await get_user_ban(ctx.author.id)
         if ban:
             await ctx.reply(
