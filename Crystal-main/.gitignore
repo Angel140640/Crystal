@@ -1,7 +1,0 @@
-.env
-.venv/
-__pycache__/
-*.pyc
-*.service
-setup_crystal.sh
-setup_nginx.sh

@@ -1,6 +1,0 @@
-Metadata-Version: 2.4
-Name: crystal-gateway
-Version: 0.6.0
-Summary: Independent Discord Gateway, REST, commands, interactions and UI framework for Crystal
-Requires-Python: >=3.10
-Requires-Dist: aiohttp>=3.9
