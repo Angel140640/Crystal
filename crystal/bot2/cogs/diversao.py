@@ -13,6 +13,7 @@ Comandos disponíveis (todos dentro do grupo /jogar):
     /jogar forca          → Forca contra o bot
     /jogar adivinhacao    → Adivinhe o número secreto
     /jogar dado           → Rolagem de dados estilo RPG
+    /jogar truco paulista|mineiro → Truco contra a Crystal ou outra pessoa
 """
 
 import asyncio
@@ -240,6 +241,37 @@ class Diversao(commands.Cog):
         if cog is None:
             return await interaction.response.send_message("♟️ O xadrez está indisponível no momento.", ephemeral=True)
         await cog.iniciar(interaction, oponente, dificuldade, cor)
+
+    # ---------------- TRUCO ----------------
+    truco = app_commands.Group(name="truco", description="Jogue truco contra a Crystal ou contra outra pessoa! 🃏", parent=jogar)
+
+    _OPT_DIF = [app_commands.Choice(name="Fácil", value="facil"),
+                app_commands.Choice(name="Médio", value="medio"),
+                app_commands.Choice(name="Difícil", value="dificil")]
+
+    async def _truco(self, interaction: discord.Interaction, modalidade: str, oponente, dificuldade: str):
+        cog = self.bot.get_cog("TrucoJogo")
+        if cog is None:
+            return await interaction.response.send_message("🃏 O truco está indisponível no momento.", ephemeral=True)
+        await cog.iniciar(interaction, modalidade, oponente, dificuldade)
+
+    @truco.command(name="paulista", description="Truco Paulista (a vira define a manilha) 🃏")
+    @app_commands.describe(oponente="Quem vai jogar contra você (vazio = contra a Crystal)",
+                           dificuldade="Nível da Crystal (só vale contra o bot)")
+    @app_commands.choices(dificuldade=_OPT_DIF)
+    @not_banned()
+    async def truco_paulista(self, interaction: discord.Interaction, oponente: discord.Member | None = None,
+                             dificuldade: str = "medio"):
+        await self._truco(interaction, "paulista", oponente, dificuldade)
+
+    @truco.command(name="mineiro", description="Truco Mineiro (manilhas fixas: zap, copeta, espadilha e pica-fumo) 🃏")
+    @app_commands.describe(oponente="Quem vai jogar contra você (vazio = contra a Crystal)",
+                           dificuldade="Nível da Crystal (só vale contra o bot)")
+    @app_commands.choices(dificuldade=_OPT_DIF)
+    @not_banned()
+    async def truco_mineiro(self, interaction: discord.Interaction, oponente: discord.Member | None = None,
+                            dificuldade: str = "medio"):
+        await self._truco(interaction, "mineiro", oponente, dificuldade)
 
     # ---------------- JOGO DA VELHA ----------------
     @jogar.command(name="jogo-da-velha", description="Desafie alguém para o jogo da velha!")
