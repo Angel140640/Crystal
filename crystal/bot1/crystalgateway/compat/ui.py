@@ -18,6 +18,7 @@ from .enums import ButtonStyle, ChannelType, TextStyle
 
 T_ROW, T_BUTTON, T_SELECT, T_INPUT, T_USER, T_ROLE, T_MENT, T_CHANNEL = 1, 2, 3, 4, 5, 6, 7, 8
 T_SECTION, T_TEXT, T_THUMB, T_GALLERY, T_FILE, T_SEP, T_CONT = 9, 10, 11, 12, 13, 14, 17
+T_LABEL, T_FILEUPLOAD = 18, 19
 
 
 def _novo_id() -> str:
@@ -225,6 +226,54 @@ class TextInput(_Interativo):
         if self.default is not None: d["value"] = self.default
         if self.min_length is not None: d["min_length"] = self.min_length
         if self.max_length is not None: d["max_length"] = self.max_length
+        return d
+
+
+# ------------------------------------------------------------------ Modais com Components V2
+class FileUpload(_Interativo):
+    """Seletor de arquivos (tipo 19). Só funciona dentro de um Label num Modal."""
+    _tipo = T_FILEUPLOAD
+
+    def __init__(self, *, custom_id=None, required=True, min_values=None, max_values=None, id=None):
+        super().__init__(custom_id=custom_id)
+        self.required, self.min_values, self.max_values, self.id = required, min_values, max_values, id
+        self._values: list = []
+
+    @property
+    def values(self): return self._values
+    @property
+    def width(self): return 5
+
+    def to_component_dict(self):
+        d: dict[str, Any] = {"type": T_FILEUPLOAD, "custom_id": self.custom_id, "required": self.required}
+        if self.min_values is not None: d["min_values"] = self.min_values
+        if self.max_values is not None: d["max_values"] = self.max_values
+        if self.id is not None: d["id"] = self.id
+        return d
+
+
+class Label(Item):
+    """Rótulo (tipo 18) que envolve um componente de modal: TextInput, Select ou FileUpload."""
+    _tipo = T_LABEL
+
+    def __init__(self, *, text, component, description=None, id=None):
+        super().__init__()
+        self.text, self.description, self.id = str(text), description, id
+        self.component = self._registrar(component)
+
+    def _registrar(self, it):
+        it._parent = self
+        return it
+
+    def _todos(self): return [self.component]
+
+    def to_component_dict(self):
+        c = dict(self.component.to_component_dict())
+        c.pop("label", None)            # dentro de Label o TextInput não leva "label"
+        if isinstance(self.component, _Select): c.pop("disabled", None)
+        d: dict[str, Any] = {"type": T_LABEL, "label": self.text[:45], "component": c}
+        if self.description: d["description"] = str(self.description)[:100]
+        if self.id is not None: d["id"] = self.id
         return d
 
 
@@ -534,17 +583,36 @@ class Modal(_Base):
     async def on_submit(self, interaction): pass
 
     def to_dict(self):
-        return {"custom_id": self.custom_id, "title": self.title,
-                "components": [{"type": T_ROW, "components": [c.to_component_dict()]} for c in self.children]}
+        comps = []
+        for c in self.children:
+            if isinstance(c, (Label, TextDisplay)): comps.append(c.to_component_dict())
+            else: comps.append({"type": T_ROW, "components": [c.to_component_dict()]})
+        return {"custom_id": self.custom_id, "title": self.title, "components": comps}
+
+    @staticmethod
+    def _achatar_submit(componentes):
+        """Devolve {custom_id: dado} percorrendo ActionRow (1), Label (18) e itens soltos."""
+        out = {}
+        for c in componentes or []:
+            t = c.get("type")
+            if t == T_ROW: out.update(Modal._achatar_submit(c.get("components")))
+            elif t == T_LABEL: out.update(Modal._achatar_submit([c.get("component") or {}]))
+            elif c.get("custom_id") is not None: out[c["custom_id"]] = c
+        return out
 
     async def _despachar_submit(self, interaction):
         try:
-            valores = {}
-            for linha in interaction.data.get("components", []):
-                for c in linha.get("components", [linha]):
-                    valores[c.get("custom_id")] = c.get("value")
+            dados = self._achatar_submit(interaction.data.get("components", []))
+            anexos = ((interaction.data.get("resolved") or {}).get("attachments")) or {}
             for c in self.walk_children():
-                if isinstance(c, TextInput): c._value = valores.get(c.custom_id)
+                d = dados.get(getattr(c, "custom_id", None))
+                if d is None: continue
+                if isinstance(c, TextInput): c._value = d.get("value")
+                elif isinstance(c, FileUpload):
+                    from .models import Attachment
+                    c._values = [Attachment(data=anexos[str(i)], state=interaction._state)
+                                 for i in d.get("values", []) if str(i) in anexos]
+                elif isinstance(c, _Select): c._values = list(d.get("values", []))
             if not await self.interaction_check(interaction): return
             await self.on_submit(interaction)
         except Exception as e:  # noqa: BLE001
