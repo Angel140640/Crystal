@@ -442,7 +442,24 @@ def command(*, name=None, description="…", nsfw=False, auto_locale_strings=Tru
 
 
 class ContextMenu(_BaseApp):
-    def __init__(self, *, name, callback, type=2, nsfw=False, **kw):
+    @staticmethod
+    def _inferir_tipo(callback) -> int:
+        """Como o discord.py: o tipo vem da anotação do 2º parâmetro (Message → 3; Member/User → 2)."""
+        try:
+            params = [p for p in inspect.signature(callback).parameters.values()]
+            alvo = params[1] if len(params) > 1 and params[0].name not in ("interaction",) and params[0].name in ("self", "cls") else (params[1] if len(params) > 1 else None)
+            if alvo is not None:
+                ann = alvo.annotation
+                txt = ann if isinstance(ann, str) else getattr(ann, "__name__", "") or str(ann)
+                if "Message" in str(txt): return 3
+                if "Member" in str(txt) or "User" in str(txt): return 2
+        except (TypeError, ValueError):
+            pass
+        return 3 if "message" in str(getattr(callback, "__name__", "")).lower() else 2
+
+    def __init__(self, *, name, callback, type=None, nsfw=False, **kw):
+        if type is None: type = self._inferir_tipo(callback)
+        type = int(getattr(type, "value", type))
         self.name, self.callback, self.type, self.nsfw, self.parent, self.checks, self.binding = name, callback, type, nsfw, None, [], None
         self._guild_only = getattr(callback, "_guild_only", None); self._contexts = getattr(callback, "_contexts", None)
         self._installs = getattr(callback, "_installs", None); self._default_perms = None
@@ -501,8 +518,7 @@ class CommandTree:
         return deco
     def context_menu(self, *, name=None, nsfw=False, guild=None, guilds=None, **kw):
         def deco(f):
-            tipo = 2 if "member" in str(inspect.signature(f)) or "user" in str(inspect.signature(f)) else 3
-            c = ContextMenu(name=name or f.__name__, callback=f, type=tipo, nsfw=nsfw); self.add_command(c, guild=guild, guilds=guilds); return c
+            c = ContextMenu(name=name or f.__name__, callback=f, type=None, nsfw=nsfw); self.add_command(c, guild=guild, guilds=guilds); return c
         return deco
 
     def _payload(self, cmds): return [c.to_dict(self) for c in cmds]
