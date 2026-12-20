@@ -129,8 +129,8 @@ def _build_panel_view(panel_data: dict, guild_id: int, panel_id: str = "legacy",
                 custom_id=cid[:100],
             )
 
-            async def _cb(interaction: discord.Interaction, _cat=btn_data.get("categoria"), _label=btn_data["label"]):
-                await _abrir_fluxo(interaction, _label, _cat, guild_id, panel_id)
+            async def _cb(interaction: discord.Interaction, _cat=btn_data.get("categoria"), _label=btn_data["label"], _pos=pos):
+                await _abrir_fluxo(interaction, _label, _cat, guild_id, panel_id, "buttons", _pos)
 
             btn.callback = _cb
             view.add_item(btn)
@@ -143,12 +143,15 @@ class _TicketPanelSelect(discord.ui.Select):
         self.panel_id = panel_id
         usados: set = set()
 
+        self._mapa: dict[str, int] = {}
+
         def _valor_unico(rotulo: str) -> str:
             v, i = rotulo[:100], 2
             while v in usados:
                 sufixo = f" ({i})"
                 v, i = rotulo[:100 - len(sufixo)] + sufixo, i + 1
             usados.add(v)
+            self._mapa[v] = len(usados) - 1
             return v
 
         opts = [
@@ -163,7 +166,7 @@ class _TicketPanelSelect(discord.ui.Select):
         super().__init__(placeholder="Selecione o tipo de suporte...", options=opts, custom_id=f"ticket_select_{guild_id}_{panel_id}")
 
     async def callback(self, interaction: discord.Interaction):
-        await _abrir_fluxo(interaction, self.values[0], None, self.guild_id, self.panel_id)
+        await _abrir_fluxo(interaction, self.values[0], None, self.guild_id, self.panel_id, "select", self._mapa.get(self.values[0], -1))
 
 
 async def _staff_ids(guild_id: int) -> list[int]:
@@ -234,8 +237,8 @@ def normalizar_perguntas(brutas, com_intro: bool = False) -> list[dict]:
     return out
 
 
-async def _config_modal(guild_id: int, panel_id: str) -> dict:
-    """{titulo, intro, perguntas} do painel clicado (vazio se não houver)."""
+async def _config_modal(guild_id: int, panel_id: str, tipo: str = "buttons", idx: int = -1) -> dict:
+    """{titulo, intro, perguntas} do BOTÃO/OPÇÃO clicado (cada item tem o seu formulário)."""
     cfg = await ticket_config.find_one({"guild_id": guild_id}) or {}
     panel = None
     for e in cfg.get("paineis", []) or []:
@@ -243,13 +246,15 @@ async def _config_modal(guild_id: int, panel_id: str) -> dict:
             panel = e.get("panel") or {}
             break
     if panel is None and panel_id == "legacy":
-        panel = cfg.get("panel") or {}
+        panel = cfg.get("panel") or cfg
     panel = panel or {}
-    intro = str(panel.get("modal_intro") or "").strip()[:1500]
+    itens = panel.get("select_options" if tipo == "select" else "buttons") or []
+    item = itens[idx] if 0 <= idx < len(itens) and isinstance(itens[idx], dict) else {}
+    intro = str(item.get("modal_intro") or "").strip()[:1500]
     return {
-        "titulo": str(panel.get("modal_title") or "Abrir ticket").strip()[:45] or "Abrir ticket",
+        "titulo": str(item.get("modal_title") or "Abrir ticket").strip()[:45] or "Abrir ticket",
         "intro": intro,
-        "perguntas": normalizar_perguntas(panel.get("modal_questions"), com_intro=bool(intro)),
+        "perguntas": normalizar_perguntas(item.get("modal_questions"), com_intro=bool(intro)),
     }
 
 
@@ -307,15 +312,26 @@ class TicketQuestionsModal(discord.ui.Modal):
 
 
 async def _abrir_fluxo(interaction: discord.Interaction, motivo: str, categoria: str | None,
-                       guild_id: int, panel_id: str):
+                       guild_id: int, panel_id: str, tipo: str = "buttons", idx: int = -1):
     """Clique no painel: se houver perguntas configuradas abre o modal; senão abre o ticket direto."""
     try:
-        conf = await _config_modal(guild_id, panel_id)
+        conf = await _config_modal(guild_id, panel_id, tipo, idx)
     except Exception:
         traceback.print_exc()
         conf = {"perguntas": []}
     if conf.get("perguntas"):
-        return await interaction.response.send_modal(TicketQuestionsModal(conf, motivo, categoria))
+        try:
+            modal = TicketQuestionsModal(conf, motivo, categoria)
+            return await interaction.response.send_modal(modal)
+        except Exception:
+            traceback.print_exc()          # sem isso o clique ficava mudo
+            try:
+                if not interaction.response.is_done():
+                    return await interaction.response.send_message(
+                        "❌ Não consegui abrir o formulário. Avise a equipe do servidor.", ephemeral=True)
+            except Exception:
+                pass
+            return
     await _open_ticket(interaction, motivo=motivo, categoria_override=categoria)
 
 
