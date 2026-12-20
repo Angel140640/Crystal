@@ -435,10 +435,19 @@ class Guild(_Snow):
         d = await _req(self._state, "GET", f"/guilds/{self.id}/members/{int(uid)}")
         return self._guardar_membro(d)
     async def fetch_members(self, *, limit=1000, after=None):
-        params = {"limit": min(limit, 1000)}
-        if after: params["after"] = getattr(after, "id", after)
-        for d in await _req(self._state, "GET", f"/guilds/{self.id}/members", params=params):
-            yield self._guardar_membro(d)
+        """Itera os membros paginando de 1000 em 1000 (limit=None → todos), como o discord.py."""
+        restante = None if limit is None else int(limit)
+        cursor = getattr(after, "id", after) or 0
+        while restante is None or restante > 0:
+            params = {"limit": 1000 if restante is None else max(1, min(restante, 1000))}
+            if cursor: params["after"] = cursor
+            lote = await _req(self._state, "GET", f"/guilds/{self.id}/members", params=params)
+            if not lote: break
+            for d in lote:
+                yield self._guardar_membro(d)
+            cursor = int(lote[-1]["user"]["id"])
+            if restante is not None: restante -= len(lote)
+            if len(lote) < params["limit"]: break
     async def query_members(self, query=None, *, limit=5, user_ids=None, presences=False, cache=True):
         """Busca por prefixo de nome/apelido (REST oficial: /members/search)."""
         if user_ids:
