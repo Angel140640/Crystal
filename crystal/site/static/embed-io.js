@@ -105,6 +105,31 @@
     if (d.title || d.description || d.fields || d.image) return [d];   // embed solto
     return null;
   }
+  // Container (Components V2) → embed, para os editores que só suportam embed.
+  // texto → descrição (a 1ª linha "# Título" vira o título); 1ª imagem → imagem; separadores são ignorados.
+  function containerParaEmbed(c) {
+    const textos = [], imgs = [];
+    for (const b of (Array.isArray(c.blocks) ? c.blocks : [])) {
+      if (!b) continue;
+      if (b.tipo === 'texto' && b.conteudo) textos.push(String(b.conteudo));
+      else if (b.tipo === 'imagem' && isUrl(b.url)) imgs.push(b.url);
+    }
+    const e = { color: normColor(c.accent_color) || '#5865f2' };
+    if (textos.length) {
+      const m = textos[0].match(/^\s*#{1,3}\s+(.+?)\s*(?:\n([\s\S]*))?$/);
+      if (m) { e.title = m[1]; textos[0] = (m[2] || '').trim(); }
+      const desc = textos.filter(Boolean).join('\n\n');
+      if (desc) e.description = desc;
+    }
+    if (imgs.length) e.image = imgs[0];
+    return e;
+  }
+  function extrairContainers(d) {
+    if (Array.isArray(d.containers)) return d.containers.filter(x => x && typeof x === 'object');
+    if (Array.isArray(d.blocks)) return [d];            // um container solto
+    return null;
+  }
+
   function validarContainers(d) {
     const out = [];
     for (const c of (d.containers || []).slice(0, MAX_CONTAINERS)) {
@@ -170,7 +195,7 @@
     bar.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px';
     const mk = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = t; b.onclick = fn; bar.appendChild(b); };
     mk('📤 Exportar embed', onExp);
-    mk('📥 Importar embed', onImp);
+    mk('📥 Importar embed/container', onImp);
     return bar;
   }
 
@@ -186,14 +211,17 @@
         baixar(`embed-${nome}.json`, txt);
         toast((await copiar(txt)) ? 'Embed exportada (arquivo baixado e copiada).' : 'Embed exportada (arquivo baixado).');
       },
-      () => abrirImport('📥 Importar embed', (txt) => {
-        const d = parse(txt), arr = extrairEmbeds(d);
+      () => abrirImport('📥 Importar embed ou container', (txt) => {
+        const d = parse(txt);
+        let arr = extrairEmbeds(d), eraContainer = false;
         if (!arr || !arr.length) {
-          if (d.containers) throw new Error('Isto é um container, não uma embed. Use o editor de container (Verificação → modo JSON).');
-          throw new Error('Nenhuma embed encontrada no JSON.');
+          const cs = extrairContainers(d);
+          if (!cs || !cs.length) throw new Error('Nenhuma embed ou container encontrado no JSON.');
+          arr = cs.map(containerParaEmbed); eraContainer = true;
         }
         const av = aplicarEmbed(p, arr[0]);
-        let msg = 'Embed importada! Revise e salve.';
+        if (eraContainer) av.unshift('container convertido em embed (texto → descrição, 1ª imagem → imagem; separadores ignorados)');
+        let msg = (eraContainer ? 'Container importado como embed!' : 'Embed importada!') + ' Revise e salve.';
         if (arr.length > 1) msg += ' (usada só a 1ª de ' + arr.length + ')';
         if (av.length) msg += ' Avisos: ' + av.join('; ') + '.';
         return msg;
@@ -218,7 +246,8 @@
       () => abrirImport('📥 Importar embed / container', (txt) => {
         const d = parse(txt);
         let out;
-        if (Array.isArray(d.containers)) out = { containers: validarContainers(d) };
+        if (Array.isArray(d.blocks)) out = { containers: validarContainers({ containers: [d] }) };
+        else if (Array.isArray(d.containers)) out = { containers: validarContainers(d) };
         else { const arr = extrairEmbeds(d); if (!arr) throw new Error('JSON sem "embeds" nem "containers".'); out = { embeds: arr }; }
         if (!(out.containers || out.embeds).length) throw new Error('Nada válido para importar.');
         ta.value = JSON.stringify(out, null, 2);
@@ -242,5 +271,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 
-  window.CrystalEmbedIO = { lerEmbed, aplicarEmbed, parse, extrairEmbeds, validarContainers, normColor };
+  window.CrystalEmbedIO = { lerEmbed, aplicarEmbed, parse, extrairEmbeds, extrairContainers, containerParaEmbed, validarContainers, normColor };
 })();
