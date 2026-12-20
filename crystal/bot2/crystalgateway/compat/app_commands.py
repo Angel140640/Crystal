@@ -344,9 +344,11 @@ class Command(_BaseApp):
         return kwargs
 
     async def _checar(self, interaction):
-        cadeia = []
-        p = self
-        while p is not None: cadeia.append(p); p = p.parent
+        # Igual ao discord.py: checks do grupo RAIZ não valem para os subcomandos (cada um tem os seus);
+        # só grupos aninhados (que têm pai) repassam os checks.
+        cadeia = [self]
+        p = self.parent
+        while p is not None and getattr(p, "parent", None) is not None: cadeia.append(p); p = p.parent
         if self._guild_only_efetivo and interaction.guild_id is None: raise NoPrivateMessage()
         for c in reversed(cadeia):
             for pred in getattr(c, "checks", []):
