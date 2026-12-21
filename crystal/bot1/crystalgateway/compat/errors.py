@@ -15,7 +15,23 @@ class HTTPException(DiscordException):
         if isinstance(message, dict):
             self.code = message.get("code", code)
             self.text = message.get("message", text)
+        detalhe = self._achatar(message.get("errors")) if isinstance(message, dict) else ""
+        if detalhe: self.text = f"{self.text}\n{detalhe}"
         super().__init__(f"{self.status} (código {self.code}): {self.text}")
+
+    @staticmethod
+    def _achatar(erros, caminho="") -> str:
+        """Como o discord.py: 'In permission_overwrites.0.id: mensagem' (diz QUAL campo o Discord recusou)."""
+        linhas = []
+        if isinstance(erros, dict):
+            if "_errors" in erros:
+                for e in erros["_errors"]:
+                    linhas.append(f"In {caminho or 'body'}: {e.get('message', e)}")
+            for k, v in erros.items():
+                if k != "_errors": 
+                    sub = HTTPException._achatar(v, f"{caminho}.{k}" if caminho else str(k))
+                    if sub: linhas.append(sub)
+        return "\n".join(linhas)
 
 
 class Forbidden(HTTPException):
