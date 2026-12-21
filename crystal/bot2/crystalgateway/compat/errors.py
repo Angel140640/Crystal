@@ -51,4 +51,7 @@ class RateLimited(DiscordException):
 def de_resterror(e) -> HTTPException:
     """Converte o RESTError do CrystalREST na exceção que as cogs já tratam (`except discord.Forbidden`...)."""
     cls = {403: Forbidden, 404: NotFound}.get(getattr(e, "status", 0), HTTPException)
+    erros = getattr(e, "erros", None)
+    if erros:   # mostra QUAL campo o Discord recusou (ex.: "In permission_overwrites.0.id: ...")
+        return cls(None, {"code": getattr(e, "codigo", 0), "message": str(getattr(e, "mensagem", "")), "errors": erros}, status=e.status)
     return cls(status=e.status, code=getattr(e, "codigo", 0), text=str(getattr(e, "mensagem", "")))
