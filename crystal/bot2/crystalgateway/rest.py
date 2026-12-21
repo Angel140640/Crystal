@@ -25,9 +25,9 @@ _NAO_ENCONTRADO = object()
 class RESTError(Exception):
     """Erro HTTP do Discord (status + mensagem; sem dados sensíveis)."""
 
-    def __init__(self, status: int, mensagem: str = "", codigo: int = 0):
+    def __init__(self, status: int, mensagem: str = "", codigo: int = 0, erros=None):
         super().__init__(f"{status}: {mensagem}")
-        self.status, self.mensagem, self.codigo = status, mensagem, codigo
+        self.status, self.mensagem, self.codigo, self.erros = status, mensagem, codigo, erros
 
 
 def chave_rota(metodo: str, caminho: str) -> str:
@@ -167,7 +167,8 @@ class CrystalREST:
                                 corpo = await r.json()
                             except Exception:
                                 corpo = {}
-                            raise RESTError(r.status, str(corpo.get("message", "")), int(corpo.get("code", 0) or 0))
+                            raise RESTError(r.status, str(corpo.get("message", "")), int(corpo.get("code", 0) or 0),
+                                            corpo.get("errors") if isinstance(corpo.get("errors"), dict) else None)
                         return await r.json()
                 except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                     ultimo = RESTError(0, type(e).__name__)
