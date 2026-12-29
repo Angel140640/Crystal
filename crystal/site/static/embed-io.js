@@ -217,6 +217,13 @@
         if (!arr || !arr.length) {
           const cs = extrairContainers(d);
           if (!cs || !cs.length) throw new Error('Nenhuma embed ou container encontrado no JSON.');
+          // editor com modo container (painel de ticket): mantém como CONTAINER, sem converter
+          const jt = $(p + '-json-text');
+          if (jt && window.tpMsgModo) {
+            jt.value = JSON.stringify({ containers: validarContainers({ containers: cs }) }, null, 2);
+            window.tpMsgModo('json');
+            return 'Container importado como container! Revise e salve.';
+          }
           arr = cs.map(containerParaEmbed); eraContainer = true;
         }
         const av = aplicarEmbed(p, arr[0]);
@@ -231,8 +238,9 @@
     grid.parentNode.insertBefore(bar, grid);
   }
 
-  function plugarJsonVerif() {
-    const ta = $('verif-json-text');
+  function plugarJsonVerif(id, arquivo) {
+    id = id || 'verif-json-text'; arquivo = arquivo || 'mensagem-verificacao.json';
+    const ta = $(id);
     if (!ta || ta.parentNode.querySelector('.eio-bar')) return;
     const bar = toolbar(
       async () => {
@@ -240,7 +248,7 @@
         const d = parse(txt);
         if (!d.embeds && !d.containers) throw new Error('nada');
         const out = JSON.stringify(d, null, 2);
-        baixar('mensagem-verificacao.json', out);
+        baixar(arquivo, out);
         toast((await copiar(out)) ? 'Exportado (arquivo baixado e copiado).' : 'Exportado (arquivo baixado).');
       },
       () => abrirImport('📥 Importar embed / container', (txt) => {
@@ -268,6 +276,7 @@
       tp: 'ticket', pt: 'parceria', cc: 'comando', verif: 'verificacao', am: 'mensagem-automatica' };
     Object.keys(editores).forEach(p => plugarEmbed(p, editores[p]));
     plugarJsonVerif();
+    plugarJsonVerif('tp-json-text', 'painel-ticket.json');
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 
