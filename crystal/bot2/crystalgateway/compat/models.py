@@ -134,6 +134,7 @@ class User(_Snow):
     def __repr__(self): return f"<User id={self.id} name={self.name!r} bot={self.bot}>"
 
     async def create_dm(self):
+        from .canais import DMChannel  # import tardio: canais.py importa models.py
         d = await _req(self._state, "POST", "/users/@me/channels", json={"recipient_id": str(self.id)})
         return DMChannel(state=self._state, data=d)
 
