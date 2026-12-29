@@ -134,6 +134,7 @@ class User(_Snow):
     def __repr__(self): return f"<User id={self.id} name={self.name!r} bot={self.bot}>"
 
     async def create_dm(self):
+        from .canais import DMChannel  # import tardio: canais.py importa models.py
         d = await _req(self._state, "POST", "/users/@me/channels", json={"recipient_id": str(self.id)})
         return DMChannel(state=self._state, data=d)
 
@@ -363,6 +364,37 @@ class MessageReference:
         return d
 
 
+class MessageFlags:
+    """Flags de mensagem (como no discord.py): .crossposted, .ephemeral, .suppress_embeds ... e .value."""
+    VALID_FLAGS = {'crossposted': 1, 'is_crossposted': 2, 'suppress_embeds': 4, 'source_message_deleted': 8, 'urgent': 16, 'has_thread': 32, 'ephemeral': 64, 'loading': 128, 'failed_to_mention_some_roles_in_thread': 256, 'suppress_notifications': 4096, 'silent': 4096, 'voice': 8192, 'forwarded': 16384, 'components_v2': 32768}
+    __slots__ = ("value",)
+
+    def __init__(self, value: int = 0, **kw):
+        object.__setattr__(self, "value", int(value))
+        for k, v in kw.items():
+            if k not in self.VALID_FLAGS: raise TypeError(f"{k!r} não é uma flag válida")
+            setattr(self, k, v)
+
+    def __getattr__(self, nome):
+        if nome in MessageFlags.VALID_FLAGS:
+            b = MessageFlags.VALID_FLAGS[nome]; return (self.value & b) == b
+        raise AttributeError(nome)
+
+    def __setattr__(self, nome, v):
+        if nome in MessageFlags.VALID_FLAGS:
+            b = MessageFlags.VALID_FLAGS[nome]
+            object.__setattr__(self, "value", (self.value | b) if v else (self.value & ~b)); return
+        object.__setattr__(self, nome, v)
+
+    def __int__(self): return self.value
+    def __index__(self): return self.value
+    def __eq__(self, o): return (isinstance(o, MessageFlags) and o.value == self.value) or (isinstance(o, int) and o == self.value)
+    def __hash__(self): return hash(self.value)
+    def __iter__(self):
+        for n, b in self.VALID_FLAGS.items(): yield n, (self.value & b) == b
+    def __repr__(self): return f"<MessageFlags value={self.value}>"
+
+
 class Message(_Snow):
     _eq_tipo = "mensagem"
 
@@ -388,7 +420,10 @@ class Message(_Snow):
         self.role_mentions = ([r for r in (self.guild.get_role(int(i)) for i in d.get("mention_roles", [])) if r] if self.guild else [])
         self.mention_everyone = d.get("mention_everyone", False)
         self.pinned = d.get("pinned", False); self.tts = d.get("tts", False)
-        self.type = d.get("type", 0); self.flags = d.get("flags", 0)
+        from .enums import MessageType as _MT
+        try: self.type = _MT(d.get("type", 0))
+        except ValueError: self.type = d.get("type", 0)         # tipo novo ainda desconhecido: mantém o inteiro
+        self.flags = MessageFlags(d.get("flags", 0) or 0)
         self.created_at_str = None
         self._ts = _dt(d.get("timestamp")); self.edited_at = _dt(d.get("edited_timestamp"))
         self.components = d.get("components", [])
@@ -411,7 +446,13 @@ class Message(_Snow):
     def jump_url(self): return f"https://discord.com/channels/{getattr(self.guild, 'id', '@me')}/{self.channel.id}/{self.id}"
     @property
     def system_content(self): return self.content
-    def is_system(self): return self.type not in (0, 19, 20, 23)
+    async def publish(self):
+        await self._json("POST", f"/channels/{self.channel.id}/messages/{self.id}/crosspost")
+        return self
+
+    def is_system(self):
+        from .enums import MessageType as T
+        return self.type not in (T.default, T.reply, T.chat_input_command, T.context_menu_command, T.thread_starter_message, T.poll_result)
     def to_reference(self, **kw): return MessageReference.from_message(self, **kw).to_reference()
     def __repr__(self): return f"<Message id={self.id} channel={self.channel.id}>"
 
