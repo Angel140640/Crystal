@@ -33,6 +33,10 @@ from utils.db import (
     punicoes_log, warns, mod_config, crystal_codes_files, agente_admin_log, config_servidores,
 )
 
+from utils.agente_ext import (
+    ExtMixin, ExtErro as AcaoErro, TOOLS_EXT, NOMES_CONSULTA_EXT, TOOLS_INFO_EXT, PROMPT_EXT,
+)
+
 try:  # só pra validar o .cc antes de publicar
     from crystalcodes import compile_program
 except Exception:  # pragma: no cover
@@ -227,7 +231,8 @@ TOOLS = [
     _t("cc_propor", "Propõe criar/substituir um arquivo .cc do Crystal Codes. Valida o código; se estiver ok, pede confirmação para publicar e (opcionalmente) reiniciar.",
        {"nome": _S, "codigo": _S, "descricao": _S}, ["nome", "codigo"]),
 ]
-NOMES_CONSULTA = {"info_servidor", "buscar_membro", "listar_cargos", "listar_canais", "ver_cargo",
+TOOLS = TOOLS + TOOLS_EXT
+NOMES_CONSULTA = NOMES_CONSULTA_EXT | {"info_servidor", "buscar_membro", "listar_cargos", "listar_canais", "ver_cargo",
                   "punicoes_membro", "cc_listar", "cc_ler", "listar_banidos", "listar_mutados",
                   "membros_do_cargo", "avisos_membro", "cc_status", "cc_referencia"}
 
@@ -238,15 +243,14 @@ TOOLS_INFO = [
     ("📁 Canais", "criar canal/categoria (inclusive privados), editar, slowmode, trancar/destrancar, apagar, limpar mensagens"),
     ("💬 Outros", "mudar apelido, enviar mensagem em canal"),
     ("💠 Crystal Codes", "escreve um `.cc` completo, valida, e pergunta *publicar?* + *reiniciar a Crystal Codes?* na mesma confirmação; também lista/lê/apaga arquivos e liga/para a Crystal Codes"),
-]
+] + TOOLS_INFO_EXT
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # HELPERS
 # ─────────────────────────────────────────────────────────────────────────────
 
-class AcaoErro(Exception):
-    """Erro 'esperado' de uma ação — volta para a IA como {"erro": ...}."""
+# AcaoErro = "erro esperado" de uma ação (volta para a IA como {"erro": ...}); vive em utils/agente_ext.py
 
 
 def _slug(texto: str, limite: int = 18) -> str:
@@ -492,7 +496,7 @@ class ConfirmarAcoes(discord.ui.View):
 # COG
 # ─────────────────────────────────────────────────────────────────────────────
 
-class AgenteAdmin(commands.Cog):
+class AgenteAdmin(ExtMixin, commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.sessoes: dict[int, Sessao] = {}
@@ -689,7 +693,7 @@ class AgenteAdmin(commands.Cog):
             sessao.ultima = time.time()
 
     def _system(self, guild: discord.Guild, admin: discord.Member) -> str:
-        return (SYSTEM_PROMPT
+        return ((SYSTEM_PROMPT + PROMPT_EXT)
                 .replace("@@GUILD@@", _limpo(guild.name, 80))
                 .replace("@@ADMIN@@", _limpo(admin.display_name, 40))
                 .replace("@@ADMIN_ID@@", str(admin.id))
