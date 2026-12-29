@@ -710,6 +710,11 @@ class Tickets(commands.Cog):
                 ephemeral=True,
             )
 
+        if (panel or {}).get("modo") == "container":
+            return await interaction.followup.send(
+                "ℹ️ Esse painel usa **container (Components V2)** e já está com os botões/menu corretos. "
+                "Para alterá-lo, edite pela dashboard.", ephemeral=True)
+
         # Reconstrói já com custom_ids novos (idv=2: por posição, sempre únicos)
         # e grava isso, assim o painel não precisa mais ser corrigido depois.
         new_view = _build_panel_view(panel, interaction.guild_id, panel_id, idv=2 if eh_novo else 1)
