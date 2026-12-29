@@ -21,6 +21,7 @@ import io
 import logging
 import random
 import time
+import traceback
 from collections import Counter
 from typing import Dict, Optional, Set
 
@@ -350,6 +351,11 @@ class VoteTurnView(discord.ui.View):
         self.alvo = int(self.select.values[0])
         restante = self.fim - asyncio.get_event_loop().time()
         await interaction.response.send_modal(MotivoModal(self, self.options[self.alvo], restante))
+        try:  # recarrega o menu: sem isso, se a pessoa fechar o modal, não consegue escolher a mesma opção de novo
+            if interaction.message is not None and not self.is_finished():
+                await interaction.message.edit(view=self)
+        except discord.HTTPException:
+            pass
 
 
 # ──────────────────────────────────────────────────────────────
@@ -376,11 +382,16 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
             msg = "❌ Você precisa da permissão **Gerenciar Servidor** para usar este comando."
         else:
             log.exception("Erro no cidade-dorme", exc_info=error)
-            msg = "❌ Ocorreu um erro inesperado."
-        if interaction.response.is_done():
-            await interaction.followup.send(msg, ephemeral=True)
-        else:
-            await interaction.response.send_message(msg, ephemeral=True)
+            traceback.print_exception(type(error), error, error.__traceback__)
+            orig = getattr(error, "original", error)
+            msg = f"❌ Ocorreu um erro inesperado (`{type(orig).__name__}`)."
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except discord.HTTPException:
+            pass
 
     # ── config ──────────────────────────────────────────────
 
@@ -629,7 +640,8 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
             nomes = ", ".join(game.players[u].mention for u in falhas)
             return await interaction.followup.send(
                 f"❌ Não consegui enviar DM para: {nomes}.\n"
-                "Essas pessoas precisam liberar as DMs do servidor. A sala continua aberta, tente começar de novo!"
+                "Essas pessoas precisam liberar as DMs do servidor. A sala continua aberta, tente começar de novo!\n"
+                "⚠️ **Ignorem os papéis que já chegaram na DM**: o sorteio será refeito quando a partida começar."
             )
 
         game.started = True
@@ -730,10 +742,11 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
                 await asyncio.sleep(4)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             log.exception("Erro na partida de Cidade Dorme")
+            traceback.print_exc()
             try:
-                await game.channel.send("⚠️ Ocorreu um erro inesperado e a partida foi encerrada.")
+                await game.channel.send(f"⚠️ Ocorreu um erro inesperado (`{type(exc).__name__}`) e a partida foi encerrada.")
             except discord.HTTPException:
                 pass
         finally:
@@ -880,7 +893,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
                 log.error("Erro em ação noturna", exc_info=res)
                 continue
             kind, ator, alvo = res
-            if alvo is None:
+            if alvo is None or ator in game.left:   # quem abandonou no meio da noite não age
                 continue
             rec[{"kill": "kills", "save": "saves", "detect": "detects"}[kind]].append((ator, alvo))
             if alvo not in game.alive:
