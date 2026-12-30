@@ -29,7 +29,7 @@ from utils.db import (
 from crystalflow import spec as flow_spec
 
 API_URL = os.getenv("API_URL", "https://api.crystalbot.xyz").rstrip("/")
-API_KEY = os.getenv("INTERNAL_API_KEY", "2444666668888888000000000")
+API_KEY = os.getenv("INTERNAL_API_KEY", "")
 MAX_FLOW_PROJETOS = 10
 FLOW_NOME = re.compile(r"^[\w\- ]{1,40}$", re.UNICODE)
 
