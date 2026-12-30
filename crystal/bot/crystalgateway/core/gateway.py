@@ -127,6 +127,7 @@ class Shard:
             codigo = self._ws.close_code
             if not self._ws.closed:
                 await self._ws.close(code=4000 if self.session_id else 1000)
+        self.log(f"[gw {self.id}] conexão fechada (código {codigo}); reconectando")
         if codigo in FATAL:
             raise GatewayFatal(f"shard {self.id}: gateway fechou com {codigo}")
         if codigo in (4007, 4009):                       # seq inválida / sessão expirou
@@ -156,6 +157,7 @@ class Shard:
         elif op == OP_RECONNECT:
             return True
         elif op == OP_INVALID:
+            self.log(f"[gw {self.id}] INVALID_SESSION (resumível={bool(p.get('d'))}); reidentificando")
             if not p.get("d"):
                 self._limpar_sessao()
             await asyncio.sleep(random.uniform(1, 5))
@@ -179,6 +181,7 @@ class Shard:
                  "compress": False, "large_threshold": self.large_threshold,
                  "shard": [self.id, self.count]}
             if self.presence: d["presence"] = self.presence
+            self.log(f"[gw {self.id}] IDENTIFY enviado")
             await self.enviar({"op": OP_IDENTIFY, "d": d})
             await asyncio.sleep(5.0 if self.count > 1 else 0.0)
 
@@ -216,6 +219,7 @@ class Shard:
             self.session_id = d["session_id"]
             self.resume_url = d.get("resume_gateway_url") or self.url
             self.pronto.set()
+            self.log(f"[gw {self.id}] READY (shard {self.id}/{self.count})")
         elif nome == "RESUMED":
             self.pronto.set()
         if nome in self.ignorados or (self.permitidos is not None and nome not in self.permitidos):
