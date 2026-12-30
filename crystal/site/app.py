@@ -33,10 +33,7 @@ app = Flask(
     static_folder="static"
 )
 
-app.secret_key = os.getenv(
-    "FLASK_SECRET",
-    "crystal-default-secret-2026"
-)
+app.secret_key = (os.getenv("FLASK_SECRET") or __import__("secrets").token_hex(32))
 
 
 API_URL = os.getenv(
