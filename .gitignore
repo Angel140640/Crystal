@@ -8,3 +8,12 @@ setup_nginx.sh
 .env
 .env.*
 !.env.example
+venv/
+env/
+*.egg-info/
+*.bak
+*.log
+crystalgateway_baseline.*.json
+.DS_Store
+.idea/
+.vscode/

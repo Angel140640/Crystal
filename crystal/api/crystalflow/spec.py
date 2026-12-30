@@ -2,7 +2,7 @@
 Crystal Flow — catálogo de blocos (fonte única da verdade).
 
 Este arquivo é usado em DOIS lugares (cópia idêntica):
-  • bot1/bot2 → o motor confere se todo bloco tem implementação;
+  • crystal/arcane → o motor confere se todo bloco tem implementação;
   • api       → entrega o catálogo ao editor visual (Blockly) da dashboard e
                 valida o que o usuário salva.
 

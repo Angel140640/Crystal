@@ -1,6 +1,6 @@
 # Crystal Metrics
 
-Os processos `bot1` e `bot2` agora coletam métricas agregadas a cada 60 segundos.
+Os processos instâncias `INSTANCE=1` (crystal) e `INSTANCE=2` (arcane) agora coletam métricas agregadas a cada 60 segundos.
 
 - `rss_mb`: memória residente atual do processo (RSS), quando o sistema permite medir.
 - `cpu_percent`: estimativa de CPU consumida no intervalo desde a amostra anterior; pode ultrapassar 100% em processos multithread.

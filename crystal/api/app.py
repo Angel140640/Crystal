@@ -2688,7 +2688,7 @@ def admin_vips_remove():
     return jsonify({"ok": True, "servidores_afetados": cascade.modified_count})
 
 
-# ─── SERVIDORES (por cluster: bot1 / bot2 / etc — via INSTANCE_ID) ──────────
+# ─── SERVIDORES (por cluster: crystal / arcane — via INSTANCE) ──────────
 
 @app.route("/internal/admin/servers/list")
 @require_internal_key
