@@ -18,7 +18,7 @@ from flask import Flask
 load_dotenv()
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
-app.secret_key = os.getenv("FLASK_SECRET", "crystal-admin-default-secret-2026")
+app.secret_key = os.getenv("FLASK_SECRET") or __import__("secrets").token_hex(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
