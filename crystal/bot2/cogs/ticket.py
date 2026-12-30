@@ -745,6 +745,18 @@ class Tickets(commands.Cog):
             ephemeral=True,
         )
 
+    async def recarregar_paineis(self, guild_id: int) -> str:
+        """Registra de novo as views dos painéis de UM servidor (painel criado/editado pela dashboard
+        ou pelo Agente Admin depois que o bot já ligou — sem isso, o botão responde 'interação expirou')."""
+        cfg = await ticket_config.find_one({"guild_id": guild_id}) or {}
+        n = 0
+        for entrada in cfg.get("paineis", []):
+            panel = entrada.get("panel")
+            if panel:
+                self.bot.add_view(_build_panel_view(panel, guild_id, entrada.get("id", "legacy"), entrada.get("idv", 1)))
+                n += 1
+        return f"{n} painel(éis) de ticket reconectado(s)."
+
     async def _load_persistent_panels(self):
         await self.bot.wait_until_ready()
         registrados = 0
