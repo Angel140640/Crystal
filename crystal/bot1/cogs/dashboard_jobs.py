@@ -78,6 +78,12 @@ class DashboardJobs(commands.Cog):
                 return await eng.validar(guild)
             await eng._console(guild.id, "info", f"↻ {job.get('nome') or 'Reinício'} solicitado pelo painel.")
             return await eng.reiniciar(guild)
+        if tipo == "ticket_reload":
+            tk = self.bot.get_cog("Ticket") or self.bot.get_cog("TicketCog") or next(
+                (c for c in self.bot.cogs.values() if hasattr(c, "recarregar_paineis")), None)
+            if not tk:
+                raise RuntimeError("Cog de tickets não carregado neste bot.")
+            return await tk.recarregar_paineis(guild.id)
         if tipo == "flow_reload":
             fl = self.bot.get_cog("CrystalFlow")
             if not fl:
