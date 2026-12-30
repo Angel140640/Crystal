@@ -26,7 +26,7 @@ from content_loader import render_markdown_file
 load_dotenv()
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
-app.secret_key = os.getenv("FLASK_SECRET", "crystal-docs-default-secret-2026")
+app.secret_key = os.getenv("FLASK_SECRET") or __import__("secrets").token_hex(32)
 
 API_URL = os.getenv("API_URL", "http://api:8001")
 INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
