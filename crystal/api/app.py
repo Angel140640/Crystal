@@ -60,8 +60,8 @@ DISCORD_API = "https://discord.com/api/v10"
 BOT_TOKEN = os.getenv("TOKEN")
 CLIENT_ID = os.getenv("CLIENT_ID")
 CLIENT_SECRET = os.getenv("CLIENT_SECRET")
-INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "2444666668888888000000000")
-TURNSTILE_SECRET = os.getenv("TURNSTILE_SECRET", "0x4AAAAAAD84cXP7wvVgH1oxAsrkKPeFq2Q")
+INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY")
+TURNSTILE_SECRET = os.getenv("TURNSTILE_SECRET")
 
 
 def _bot_headers():
@@ -3101,5 +3101,5 @@ _admin_extra.register(app, require_internal_key=require_internal_key, day_start_
 
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", "8001"))
+    port = int(os.getenv("PORT"))
     app.run(host="0.0.0.0", port=port, use_reloader=False, threaded=True)
