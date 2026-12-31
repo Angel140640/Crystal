@@ -11,7 +11,7 @@ Documento (um por servidor):
         "assassinos": int,
         "detetives": int,
         "anjos": int,
-        "tempo_acao": int,      # segundos (DM da noite)
+        "tempo_acao": int,      # segundos (botão Agir da noite)
         "tempo_votacao": int,   # segundos que CADA pessoa tem para votar (votação do dia)
     }
 """
@@ -49,16 +49,16 @@ ROLE_INFO = {
     "assassino": (
         "🔪 Assassino",
         "Seu objetivo é eliminar os inocentes até sobrar só **1** além de você, sem ser descoberto.\n"
-        "Toda noite eu vou te perguntar aqui na DM quem você quer matar.",
+        "Toda noite, no canal do jogo, clique em **🌙 Agir** para escolher quem você quer matar (só você vê o menu).",
     ),
     "detetive": (
         "🕵️ Detetive",
         "Seu objetivo é descobrir quem é o assassino.\n"
-        "Toda noite você escolhe uma pessoa para investigar e eu te conto aqui na DM se ela é o assassino ou não.",
+        "Toda noite, no canal do jogo, clique em **🌙 Agir** e escolha quem investigar; eu te conto aqui na DM se a pessoa é o assassino ou não.",
     ),
     "anjo": (
         "😇 Anjo",
-        "Toda noite você escolhe uma pessoa (pode ser você mesmo) para proteger do atentado.\n"
+        "Toda noite, no canal do jogo, clique em **🌙 Agir** e escolha uma pessoa (pode ser você mesmo) para proteger do atentado.\n"
         "Se o assassino tentar matar quem você salvou, a pessoa sobrevive.",
     ),
     "vitima": (
@@ -259,6 +259,7 @@ class Game:
         self.presos: Set[int] = set()      # presos pela votação
         self.left: Set[int] = set()        # abandonaram no meio da partida
         self.history: list = []            # registro por rodada (usado pelo *cdadm utils)
+        self.pend: Dict[int, dict] = {}    # ação noturna pendente por jogador (botão 🌙 Agir)
 
     def mention(self, uid: int) -> str:
         return self.players[uid].mention
@@ -293,6 +294,50 @@ class TargetView(discord.ui.View):
             view=self,
         )
         self.stop()
+
+
+class NightActView(discord.ui.View):
+    """Botão '🌙 Agir' no canal do jogo.
+
+    Antes o menu da noite era enviado na DM, mas o Discord entrega cliques de componentes de
+    DM SEMPRE ao shard 0. Com dois clusters (crystal = shards 0/1, arcane = shards 2/3) um jogo
+    num servidor do arcane tinha a view na memória de um processo e o clique chegava ao outro
+    -> "Essa interação expirou!". Pelo canal do servidor o clique volta ao shard certo.
+    """
+
+    def __init__(self, game: "Game", timeout: float):
+        super().__init__(timeout=timeout)
+        self.game = game
+        self.btn = discord.ui.Button(label="Agir", emoji="🌙", style=discord.ButtonStyle.primary)
+        self.btn.callback = self.on_click
+        self.add_item(self.btn)
+
+    async def on_click(self, interaction: discord.Interaction):
+        game = self.game
+        uid = interaction.user.id
+        p = game.pend.get(uid)
+        if p is None:
+            return await interaction.response.send_message(
+                "🌙 Você não tem nenhuma ação esta noite (ou o tempo já acabou).", ephemeral=True)
+        if p["fut"].done():
+            return await interaction.response.send_message("✅ Você já agiu esta noite.", ephemeral=True)
+        restante = max(5.0, p["fim"] - asyncio.get_event_loop().time())
+        tv = TargetView(p["opts"], restante)
+        await interaction.response.send_message(p["text"], view=tv, ephemeral=True)
+
+        async def _esperar():
+            await tv.wait()
+            if tv.choice is not None:
+                if not p["fut"].done():
+                    p["fut"].set_result(tv.choice)
+            else:
+                try:
+                    tv.select.disabled = True
+                    await interaction.edit_original_response(
+                        content=p["text"] + "\n\n⏰ Tempo esgotado, você não agiu esta noite.", view=tv)
+                except discord.HTTPException:
+                    pass
+        asyncio.create_task(_esperar())
 
 
 class MotivoModal(discord.ui.Modal):
@@ -421,7 +466,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
         e.add_field(name="🔪 Assassinos", value=str(cfg["assassinos"]))
         e.add_field(name="🕵️ Detetives", value=str(cfg["detetives"]))
         e.add_field(name="😇 Anjos", value=str(cfg["anjos"]))
-        e.add_field(name="🌙 Tempo da noite (DM)", value=f"{cfg['tempo_acao']}s")
+        e.add_field(name="🌙 Tempo da noite", value=f"{cfg['tempo_acao']}s")
         e.add_field(name="🗳️ Tempo de voto (por pessoa)", value=f"{cfg['tempo_votacao']}s")
         return e
 
@@ -455,7 +500,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
         assassinos="Quantidade de assassinos (1-3)",
         detetives="Quantidade de detetives (0-3)",
         anjos="Quantidade de anjos (0-3)",
-        tempo_acao="Segundos para agir na DM durante a noite (30-180)",
+        tempo_acao="Segundos para agir durante a noite (30-180)",
         tempo_votacao="Segundos que CADA pessoa tem para votar durante o dia (15-180)",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -508,7 +553,7 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
                 "Use `/cidade-dorme entrar` para participar.\n"
                 f"Mínimo de **{MIN_PLAYERS}** jogadores. Quando estiverem prontos, "
                 "o criador usa `/cidade-dorme começar`.\n\n"
-                "⚠️ Deixe suas **DMs abertas**: as ações da noite são feitas por lá."
+                "⚠️ Deixe suas **DMs abertas**: os papéis e avisos chegam por lá (as ações da noite são pelo botão **🌙 Agir** no canal)."
             ),
             color=discord.Color.dark_purple(),
         )
@@ -816,19 +861,23 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
         opts = {u: game.players[u].display_name for u in options}
         if not opts:
             return None
-        view = TargetView(opts, timeout)
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        game.pend[uid] = {"text": text, "opts": opts, "fut": fut, "fim": loop.time() + timeout}
         try:
-            msg = await game.players[uid].send(text, view=view)
-        except (discord.Forbidden, discord.HTTPException):
-            return None
-        await view.wait()
-        if view.choice is None:
-            view.select.disabled = True
+            # a DM virou só um aviso (sem componentes): o menu abre pelo botão 🌙 Agir no canal
             try:
-                await msg.edit(content=text + "\n\n⏰ Tempo esgotado, você não agiu esta noite.", view=view)
-            except discord.HTTPException:
+                await game.players[uid].send(
+                    f"{text}\n\n👉 Vá até {game.channel.mention} e clique em **🌙 Agir** "
+                    f"(só você vê o menu). Você tem **{timeout}s**.")
+            except (discord.Forbidden, discord.HTTPException):
                 pass
-        return view.choice
+            try:
+                return await asyncio.wait_for(asyncio.shield(fut), timeout)
+            except asyncio.TimeoutError:
+                return None
+        finally:
+            game.pend.pop(uid, None)
 
     async def _night(self, game: Game):
         cfg = game.cfg
@@ -836,10 +885,12 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
         e = discord.Embed(
             title=f"🌙 Noite {game.round}",
             description=f"{random.choice(NOITES_INICIO)}\n\n"
-                        f"Quem tem poderes tem **{cfg['tempo_acao']}s** para agir na DM.",
+                        f"Quem tem poderes tem **{cfg['tempo_acao']}s**: clique em **🌙 Agir** abaixo "
+                        f"(o menu aparece só para você).",
             color=discord.Color.dark_blue(),
         )
-        await game.channel.send(embed=e)
+        night_view = NightActView(game, cfg["tempo_acao"] + 15)
+        night_msg = await game.channel.send(embed=e, view=night_view)
 
         nao_assassinos = [u for u in alive if game.roles[u] != "assassino"]
         tag = f"**Noite {game.round}**"
@@ -884,6 +935,12 @@ class SleepCity(commands.GroupCog, group_name="cidade-dorme", group_description=
             elif r == "detetive":
                 coros.append(do_detect(u))
         results = await asyncio.gather(*coros, return_exceptions=True)
+        night_view.btn.disabled = True
+        night_view.stop()
+        try:
+            await night_msg.edit(view=night_view)
+        except discord.HTTPException:
+            pass
 
         kills: Set[int] = set()
         saves: Set[int] = set()
