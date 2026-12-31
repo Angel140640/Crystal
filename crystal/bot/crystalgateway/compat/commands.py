@@ -762,6 +762,12 @@ class ComandosMixin:
             if isinstance(obj, Command):
                 if obj.parent is not None: continue            # subcomando: entra pelo grupo
                 b = obj._bind(cog); self.add_command(b); regs.append(("p", b))
+                # no discord.py de verdade cada cog tem a SUA cópia do comando como atributo da
+                # instância (self.sub_comando(ctx) chama a cópia ligada ao cog). Sem isso,
+                # self.perfil_ver(ctx) caía no objeto da classe, sem cog -> 'missing ctx'.
+                for _c in (b, *(b.walk_commands() if isinstance(b, Group) else ())):
+                    try: setattr(cog, _c.callback.__name__, _c)
+                    except Exception: pass
                 if isinstance(b, (HybridCommand, HybridGroup)) and b.app_command is not None:
                     if grupo is not None: grupo.add_command(b.app_command)
                     else: self.tree.add_command(b.app_command); regs.append(("a", b.app_command))
