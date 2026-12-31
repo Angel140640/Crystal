@@ -457,10 +457,14 @@ class XP(commands.Cog):
         cursor = xp_users.find({"guild_id": ctx.guild.id}).sort("total_xp", -1).limit(50)
         raw_docs = await cursor.to_list(length=50)
 
-        member_ids = {m.id for m in ctx.guild.members}
+        # Só filtra por "ainda está no servidor" quando o cache de membros está completo.
+        # Com o cache parcial (gateway compacto / sem chunk) o filtro apagava TODO o ranking.
+        _cache = ctx.guild.members
+        _total = ctx.guild.member_count or 0
+        member_ids = {m.id for m in _cache} if _total and len(_cache) >= _total * 0.9 else None
         todos_docs = []
         for doc in raw_docs:
-            if doc["user_id"] not in member_ids:
+            if member_ids is not None and doc["user_id"] not in member_ids:
                 continue
             total_xp = doc.get("total_xp", 0)
             level, _ = self.calculate_level(total_xp)
